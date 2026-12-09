@@ -22,6 +22,9 @@ public static class Prefs
 
     public static bool Flag(string key, bool fallback) => Get(key) switch { "true" => true, "false" => false, _ => fallback };
 
+    /// <summary>A whole number from 0 to <paramref name="max"/> (a zoom step…), else <paramref name="fallback"/>.</summary>
+    public static int Level(string key, int fallback, int max) => int.TryParse(Get(key), out var v) ? Math.Clamp(v, 0, max) : fallback;
+
     public static void Set(string key, string? value) => Set([(key, value)]);
 
     public static void Set(params (string Key, string? Value)[] values)

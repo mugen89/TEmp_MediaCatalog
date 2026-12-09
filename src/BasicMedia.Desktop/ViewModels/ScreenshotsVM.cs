@@ -35,7 +35,8 @@ public sealed partial class ShotVM(Screenshot shot) : ObservableObject
 /// <summary>
 /// Every screenshot of the profile's catalogs (the container's Screenshots tab). By default only the ones used as a
 /// clip's cover (one picture per clip), shuffled so the first rows span as many catalogs as possible; clicking one
-/// plays its clip from that moment.
+/// plays its clip from that moment. The same page shows inside the Gallery (its Pictures / Screenshots switch), and
+/// one catalog's screenshots fill the Screenshots strip of its page.
 /// </summary>
 public sealed partial class ScreenshotsVM : PageVM
 {
@@ -44,38 +45,74 @@ public sealed partial class ScreenshotsVM : PageVM
 
     private List<ShotVM> _all = [];
     private readonly bool _ready;
+    private readonly long? _catalogId;
     private int _seed = Random.Shared.Next();
 
     /// <summary>What is shown, in order.</summary>
     public List<ShotVM> View { get; private set; } = [];
     public event EventHandler? ViewChanged;
+    /// <summary>A screenshot was deleted or became a clip's cover: a page that shows the clips may refresh them.</summary>
+    public event EventHandler? Changed;
+
+    /// <summary>Shown inside the Gallery page, under its Pictures / Screenshots switch.</summary>
+    public bool IsEmbedded { get; }
+    public string HeaderTitle => IsEmbedded ? "Gallery" : "Screenshots";
+    /// <summary>The Gallery's switch, from inside the screenshots: back to the pictures.</summary>
+    public Action? ShowPictures { get; init; }
+    /// <summary>For the switch's buttons: always "screenshots" here; choosing "pictures" goes back.</summary>
+    public string GalleryShow
+    {
+        get => "screenshots";
+        set
+        {
+            if (value == "pictures") ShowPictures?.Invoke();
+            OnPropertyChanged();
+        }
+    }
+    /// <summary>The catalog page whose strip this is (plays report back to it).</summary>
+    public CatalogVM? Owner { get; init; }
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _coversOnly = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsShuffle))] private string _order = "shuffle";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth))] private string _size;
+    /// <summary>The zoom step: an index into <see cref="ZoomSteps"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth))] private int _zoom;
     [ObservableProperty] private string _summary = "";
     [ObservableProperty] private bool _isLoaded;
 
     public bool IsShuffle => Order == "shuffle";
     public bool HasShots => _all.Count > 0;
     public bool HasCovers => _all.Any(s => s.IsCover);
-    /// <summary>The smallest tile width for the chosen size (tiles stretch to fill the row).</summary>
-    public double TileWidth => Size switch { "sm" => 150, "lg" => 270, "xl" => 350, _ => 200 };
+    public int Count => View.Count;
+    /// <summary>The smallest tile widths, from tiny to very large (tiles stretch to fill the row).</summary>
+    public static readonly double[] ZoomSteps = [100, 125, 155, 200, 240, 290, 350, 420, 510, 620];
+    public const int DefaultZoom = 3;
+    public int ZoomMax => ZoomSteps.Length - 1;
+    public double TileWidth => ZoomSteps[Math.Clamp(Zoom, 0, ZoomMax)];
 
-    public ScreenshotsVM()
+    /// <param name="catalogId">Only this catalog's screenshots, every one, newest first (a catalog page's strip).</param>
+    /// <param name="embedded">Shown inside the Gallery page.</param>
+    public ScreenshotsVM(long? catalogId = null, bool embedded = false)
     {
-        _size = Prefs.Pick("shots.size", "md", "sm", "md", "lg", "xl");
+        _catalogId = catalogId;
+        IsEmbedded = embedded;
+        // zoom steps replaced the S / M / L / XL sizes: carry an old choice over
+        _zoom = Prefs.Level("shots.zoom", Prefs.Get("shots.size") switch { "sm" => 2, "lg" => 5, "xl" => 6, _ => DefaultZoom }, ZoomSteps.Length - 1);
+        if (catalogId is not null)
+        {
+            _coversOnly = false;
+            _order = "newest";
+        }
         _ready = true;
     }
 
     partial void OnSearchChanged(string value) => Apply();
     partial void OnCoversOnlyChanged(bool value) => Apply();
     partial void OnOrderChanged(string value) => Apply();
-    partial void OnSizeChanged(string value)
+    partial void OnZoomChanged(int value)
     {
         if (!_ready) return;
-        Prefs.Set("shots.size", value);
+        Prefs.Set("shots.zoom", value.ToString());
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -84,7 +121,8 @@ public sealed partial class ScreenshotsVM : PageVM
     public async Task ReloadAsync()
     {
         var pid = ProfileId;
-        var shots = await Task.Run(() => Lib.Clips.ProfileScreenshots(pid));
+        var cid = _catalogId;
+        var shots = await Task.Run(() => cid is { } id ? Lib.Clips.CatalogScreenshots(id) : Lib.Clips.ProfileScreenshots(pid));
         _all = shots.Select(s => new ShotVM(s)).ToList();
         OnPropertyChanged(nameof(HasShots));
         OnPropertyChanged(nameof(HasCovers));
@@ -102,6 +140,8 @@ public sealed partial class ScreenshotsVM : PageVM
             q = q.Where(s => words.All(w => s.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || s.Catalog.Contains(w, StringComparison.OrdinalIgnoreCase)));
         var list = q.ToList(); // newest first
         View = IsShuffle ? AcrossCatalogs(list, _seed) : list;
+        OnPropertyChanged(nameof(View));
+        OnPropertyChanged(nameof(Count));
         var catalogs = View.Select(s => s.Shot.CatalogId).Distinct().Count();
         Summary = !HasShots
             ? "Screenshots you take in the player, from every catalog"
@@ -160,7 +200,7 @@ public sealed partial class ScreenshotsVM : PageVM
             await ReloadAsync();
             return;
         }
-        PlayerWindow.Play(clips.Select(c => new ClipVM(c)).ToList(), index, null, fromShot ? Math.Max(0.01, s.Shot.T) : null);
+        PlayerWindow.Play(clips.Select(c => new ClipVM(c)).ToList(), index, Owner, fromShot ? Math.Max(0.01, s.Shot.T) : null);
     }
 
     public void OpenCatalog(ShotVM s)
@@ -172,6 +212,7 @@ public sealed partial class ScreenshotsVM : PageVM
     {
         Lib.Clips.SetCover(s.ClipId, on ? s.Src : null, isShot: on);
         await ReloadAsync();
+        Changed?.Invoke(this, EventArgs.Empty);
         Shell.Toast(on ? "Cover set" : "The clip's cover is back to its default", "ok");
     }
 
@@ -187,6 +228,7 @@ public sealed partial class ScreenshotsVM : PageVM
                 s.IsCover ? $"The screenshot at {s.TimeText} is deleted, and the clip goes back to its default cover." : $"The screenshot at {s.TimeText} is deleted from the clip.")) return false;
         Lib.Clips.DeleteScreenshot(s.Id);
         await ReloadAsync();
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -196,10 +238,11 @@ public sealed partial class ScreenshotsVM : PageVM
         if (Lib.Clips.Get(s.ClipId) is not { } clip) return;
         await ClipShots.ShowAsync(new ClipVM(clip), null);
         await ReloadAsync();
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Full-window viewer over what is shown, from <paramref name="s"/>.</summary>
-    public void Open(ShotVM s)
+    /// <summary>Full-window viewer over what is shown, from <paramref name="s"/> (or a slideshow from there).</summary>
+    public void Open(ShotVM s, bool slideshow = false)
     {
         var shown = View.ToList();
         var index = Math.Max(0, shown.IndexOf(s));
@@ -223,6 +266,11 @@ public sealed partial class ScreenshotsVM : PageVM
                 changed = true;
                 return ViewerAfter.Removed;
             }, Danger: true),
-        ], closed: last => { if (changed) _ = ReloadAsync(); });
+        ], slideshow, closed: last =>
+        {
+            if (!changed) return;
+            _ = ReloadAsync();
+            Changed?.Invoke(this, EventArgs.Empty);
+        });
     }
 }

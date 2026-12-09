@@ -10,6 +10,15 @@ public sealed record FileRefCounts(int CatalogClips, int PlaylistClips, int Dump
 }
 
 /// <summary>
+/// Files the library points at that are gone from disk (<see cref="FileRefRepo.FindMissing"/>): what uses them, and how
+/// many files were left alone because their drive or share is not connected.
+/// </summary>
+public sealed record MissingFiles(IReadOnlyList<string> Paths, int Clips, int Catalogs, int DumpFiles, int Indexed, int Checked, int Offline)
+{
+    public bool Any => Paths.Count > 0;
+}
+
+/// <summary>
 /// The library's references to files on disk: clips that play a file, files on the Dump, and the folder list with its
 /// scanned index. Nothing here deletes a file on disk.
 /// </summary>
@@ -56,10 +65,11 @@ public sealed class FileRefRepo(Db db, AppPaths paths, ClipRepo clips)
     }
 
     /// <summary>
-    /// Files that are gone from disk: every clip that played them (all profiles), their Dump marks and their rows in
-    /// the folder index go too. Returns the number of clips removed.
+    /// Takes files out of the library: every clip that played them (all profiles) and their Dump marks go, and (with
+    /// <paramref name="index"/>, for files that are gone from disk) their rows in the folder index. Returns the number
+    /// of clips removed.
     /// </summary>
-    public int Forget(IReadOnlyCollection<string> files)
+    public int Forget(IReadOnlyCollection<string> files, bool index = true)
     {
         var ids = new List<long>();
         using (var c = db.Open())
@@ -69,7 +79,7 @@ public sealed class FileRefRepo(Db db, AppPaths paths, ClipRepo clips)
             {
                 ids.AddRange(c.Query<long>("SELECT id FROM items WHERE source_type='file' AND path = @f COLLATE NOCASE", new { f }));
                 c.Execute("DELETE FROM file_marks WHERE path = @f COLLATE NOCASE", new { f });
-                indexed += c.Execute("DELETE FROM media_files WHERE path = @f COLLATE NOCASE", new { f });
+                if (index) indexed += c.Execute("DELETE FROM media_files WHERE path = @f COLLATE NOCASE", new { f });
             }
             if (indexed > 0)
                 c.Execute("UPDATE library_folders SET file_count = (SELECT COUNT(*) FROM media_files m WHERE m.folder_id = library_folders.id)");
@@ -77,6 +87,41 @@ public sealed class FileRefRepo(Db db, AppPaths paths, ClipRepo clips)
         ids = ids.Distinct().ToList();
         DeleteClips(ids);
         return ids.Count;
+    }
+
+    /// <summary>
+    /// Every file the library points at (clips in all profiles, the Dump, the folder index) that is gone from disk.
+    /// Files on a drive or share that is not connected are left out (counted in <see cref="MissingFiles.Offline"/>):
+    /// they may well be there once it is back.
+    /// </summary>
+    public MissingFiles FindMissing(CancellationToken ct = default)
+    {
+        List<(long Id, long CatalogId, string Path)> clipRows;
+        List<string> marks, indexed;
+        using (var c = db.Open())
+        {
+            clipRows = c.Query<(long, long, string)>("SELECT id, catalog_id, path FROM items WHERE source_type='file' AND path IS NOT NULL AND path <> ''").ToList();
+            marks = c.Query<string>("SELECT path FROM file_marks").ToList();
+            indexed = c.Query<string>("SELECT path FROM media_files").ToList();
+        }
+        var all = clipRows.Select(r => r.Path).Concat(marks).Concat(indexed).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var roots = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var offline = 0;
+        foreach (var p in all)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? root;
+            try { root = Path.IsPathFullyQualified(p) ? Path.GetPathRoot(p) : null; }
+            catch (ArgumentException) { root = null; }
+            if (string.IsNullOrEmpty(root)) continue; // not a full path: nothing to judge it by
+            if (!roots.TryGetValue(root, out var online)) roots[root] = online = Directory.Exists(root);
+            if (!online) { offline++; continue; }
+            if (!File.Exists(p)) missing.Add(p);
+        }
+        var gone = clipRows.Where(r => missing.Contains(r.Path)).ToList();
+        return new MissingFiles(missing.Order(StringComparer.OrdinalIgnoreCase).ToList(), gone.Count, gone.Select(r => r.CatalogId).Distinct().Count(),
+            marks.Count(missing.Contains), indexed.Count(missing.Contains), all.Count, offline);
     }
 
     private void DeleteClips(List<long> ids)

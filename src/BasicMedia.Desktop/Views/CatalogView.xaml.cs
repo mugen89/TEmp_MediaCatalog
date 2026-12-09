@@ -21,7 +21,7 @@ public partial class CatalogView : UserControl
     private readonly Debouncer _rebuild;
     private readonly HashSet<long> _collapsed = [];
     private CatalogVM? _vm;
-    private PageRow? _header, _gallery, _toolbar, _seasons, _journal;
+    private PageRow? _header, _gallery, _shots, _toolbar, _seasons, _journal;
     private double _lastWidth;
 
     public CatalogView()
@@ -41,13 +41,16 @@ public partial class CatalogView : UserControl
         {
             _vm.Groups.CollectionChanged -= OnCollection;
             _vm.PropertyChanged -= OnVm;
+            _vm.Shots.PropertyChanged -= OnShots;
         }
         _vm = vm;
         if (vm is null) return;
         vm.Groups.CollectionChanged += OnCollection;
         vm.PropertyChanged += OnVm;
+        vm.Shots.PropertyChanged += OnShots;
         _header = new PageRow(vm, "header");
         _gallery = new PageRow(vm, "gallery");
+        _shots = new PageRow(vm, "shots");
         _toolbar = new PageRow(vm, "toolbar");
         _seasons = new PageRow(vm, "seasons");
         _journal = new PageRow(vm, "journal");
@@ -57,6 +60,12 @@ public partial class CatalogView : UserControl
     }
 
     private void OnCollection(object? sender, NotifyCollectionChangedEventArgs e) => _rebuild.Run();
+
+    /// <summary>The Screenshots strip shows once the catalog has a screenshot (and goes with the last one).</summary>
+    private void OnShots(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ScreenshotsVM.Count) && _vm is { } vm && (vm.Shots.Count > 0) != _rows.Contains(_shots!)) _rebuild.Run();
+    }
 
     private void OnVm(object? sender, PropertyChangedEventArgs e)
     {
@@ -79,7 +88,8 @@ public partial class CatalogView : UserControl
 
         // General pages show the gallery right under the header; series and course pages get to their episodes first.
         var rows = new List<object> { _header };
-        if (vm.IsGeneral && !vm.IsPlaylist) rows.Add(_gallery!);
+        var shots = vm.Shots.Count > 0; // the Screenshots strip, apart from the gallery's pictures
+        if (vm.IsGeneral && !vm.IsPlaylist) { rows.Add(_gallery!); if (shots) rows.Add(_shots!); }
         rows.Add(_toolbar!);
         if (vm.IsSeries)
         {
@@ -110,7 +120,7 @@ public partial class CatalogView : UserControl
             }
             if (vm.FlatClips.Count == 0) rows.Add(Empty(vm));
         }
-        if (!vm.IsGeneral && !vm.IsPlaylist) rows.Add(_gallery!);
+        if (!vm.IsGeneral && !vm.IsPlaylist) { rows.Add(_gallery!); if (shots) rows.Add(_shots!); }
         if (!vm.IsPlaylist) rows.Add(_journal!);
         rows.Add(new SpacerRow(96)); // room for the selection bar
         Rows.Sync(_rows, rows);
@@ -142,6 +152,7 @@ public partial class CatalogView : UserControl
             Menus.Item("Add a link…", Glyph.Link, () => vm.AddLinkCommand.Execute(null)),
             Menus.Item(vm.IsSeries ? "Add a season…" : vm.IsCourse ? "Add a module…" : "Add a section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
             Menus.Sep(),
+            Menus.Item("Play together", "\uF0E2", () => vm.PlayTogetherCommand.Execute(null)),
             vm.IsPlaylist ? null : Menus.Item("Rank the clips…", Glyph.Trophy, () => ShellVM.Instance.Go(new RankingsVM(vm.Id))),
             vm.IsPlaylist ? null : Menus.Item("Tournament of these clips…", "", () => ShellVM.Instance.Go(new TournamentsVM(vm.Id))),
             Menus.Item(vm.IsPlaylist ? "Delete playlist…" : "Delete catalog…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
@@ -204,6 +215,31 @@ public partial class CatalogView : UserControl
                 return vm.Gallery.Contains(Of(i)) ? ViewerAfter.Stay : ViewerAfter.Removed;
             }, Danger: true),
         ], slideshow);
+    }
+
+    // ---- screenshots strip ---------------------------------------------------------------------------
+
+    private void Shot_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ShotVM s } && _vm is { } vm) _ = vm.Shots.Play(s);
+    }
+
+    private void Shot_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ShotVM s } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe, ScreenshotsView.MenuFor(vm.Shots, s));
+    }
+
+    private void ShotsSlideshow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is { Shots.View.Count: > 0 } vm) vm.Shots.Open(vm.Shots.View[0], slideshow: true);
+    }
+
+    /// <summary>Ctrl + wheel over the Gallery or Screenshots strip: their pictures get bigger or smaller.</summary>
+    private void Strip_Wheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_vm is { } vm && ZoomBar.Wheel(e, vm.StripZoom, vm.StripZoomMax) is { } z) vm.StripZoom = z;
     }
 
     private void Gallery_Menu(object sender, MouseButtonEventArgs e)
@@ -380,6 +416,7 @@ public partial class CatalogView : UserControl
 
     private List<ClipVM> Selection() => _vm?.SelectedClips() ?? [];
 
+    private void BulkTogether_Click(object sender, RoutedEventArgs e) => _vm?.PlaySelectedTogether();
     private void BulkWatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = true, Progress = 0 });
     private void BulkUnwatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = false });
     private void BulkFavorite_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Favorite = true });

@@ -27,6 +27,9 @@ public sealed partial class WebLinkVM : ObservableObject
     public bool HasDuration => Item.Duration > 0;
     public string Status => Item.Status;
     public bool IsError => Item.Status == "error";
+    /// <summary>For the link frame and badge styles (every item here is a link; dead ones are amber).</summary>
+    public bool IsLink => true;
+    public bool IsDeadLink => IsError;
     public bool HasEmbed => !string.IsNullOrWhiteSpace(Item.EmbedHtml);
     public int UsedIn => Item.UsedIn;
     /// <summary>The profile's catalogs and playlists that have this link.</summary>
@@ -84,6 +87,8 @@ public sealed partial class WebLinksVM : PageVM, IAssignHost
     public WebLinksVM()
     {
         _showStrip = Prefs.Flag("web.strip", true);
+        _layout = Prefs.Pick("web.layout", "list", "list", "grid");
+        _size = Prefs.Pick("web.size", "md", "sm", "md", "lg");
         Assign = new AssignPanelVM(this);
         Assign.HideRequested += (_, _) => ShowStrip = false;
         _ready = true;
@@ -102,6 +107,16 @@ public sealed partial class WebLinksVM : PageVM, IAssignHost
     [ObservableProperty] private int _dumpCount;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowWeb2))] private int _web2Count;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelection))] private int _selectedCount;
+    /// <summary>"list" (rows with the play mode) or "grid" (tiles).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGrid))] private string _layout;
+    /// <summary>The tiles' size: sm, md or lg.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth))] private string _size;
+
+    public bool IsGrid => Layout == "grid";
+    /// <summary>The smallest tile width for the chosen size (tiles stretch to fill the row).</summary>
+    public double TileWidth => Size switch { "sm" => 190, "lg" => 300, _ => 236 };
+    /// <summary>The tiles must lay out again (layout or size changed).</summary>
+    public event EventHandler? ViewChanged;
 
     /// <summary>Web 2 is the Docker app's second shelf: shown when it has links.</summary>
     public bool ShowWeb2 => Web2Count > 0 || Bucket == Shelves.Web2;
@@ -157,6 +172,8 @@ public sealed partial class WebLinksVM : PageVM, IAssignHost
     partial void OnErrorsOnlyChanged(bool value) => Apply();
     partial void OnUnfiledOnlyChanged(bool value) => Apply();
     partial void OnShowStripChanged(bool value) { if (_ready) Prefs.Set("web.strip", value); }
+    partial void OnLayoutChanged(string value) { if (_ready) { Prefs.Set("web.layout", value); ViewChanged?.Invoke(this, EventArgs.Empty); } }
+    partial void OnSizeChanged(string value) { if (_ready) { Prefs.Set("web.size", value); ViewChanged?.Invoke(this, EventArgs.Empty); } }
 
     private void Apply()
     {

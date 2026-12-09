@@ -5,7 +5,79 @@
              xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
              xmlns:v="clr-namespace:BasicMedia.Desktop.Views"
              xmlns:glob="clr-namespace:System.Globalization;assembly=System.Runtime"
-             PreviewKeyDown="Page_KeyDown">
+             Focusable="True" FocusVisualStyle="{x:Null}" PreviewKeyDown="Page_KeyDown">
+    <UserControl.Resources>
+        <v:RowTemplateSelector x:Key="RowSelector" />
+
+        <!-- ===================== one tile (the grid layout) ===================== -->
+        <DataTemplate x:Key="WebTile" DataType="{x:Type vm:WebLinkVM}">
+            <Border x:Name="bd" CornerRadius="12" Padding="6" Background="Transparent" Cursor="Hand" BorderThickness="1" BorderBrush="Transparent"
+                    Width="{Binding DataContext.TileWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                    Margin="{Binding DataContext.ItemMargin, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                    PreviewMouseLeftButtonDown="Tile_Down" MouseMove="Tile_Move" MouseLeftButtonUp="Tile_Up" MouseRightButtonUp="Tile_Menu"
+                    ToolTip="{Binding Title}" ToolTipService.InitialShowDelay="900">
+                <StackPanel>
+                    <Grid Height="{Binding DataContext.ThumbHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                        <c:CoverView Source="{Binding Thumb}" Fallback="{Binding Fallback}" Initials="&#xE774;" IsIcon="True" Radius="8" />
+                        <Border Style="{StaticResource BadgePill}" Margin="6" VerticalAlignment="Top" HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding Provider}" FontSize="9" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <Border Style="{StaticResource Pill}" Margin="6" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Visibility="{Binding HasDuration, Converter={StaticResource Vis}}">
+                            <TextBlock Text="{Binding DurationText}" FontSize="10" Foreground="White" />
+                        </Border>
+                        <Border Style="{StaticResource Pill}" Margin="6" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="{DynamicResource B.Accent}"
+                                Visibility="{Binding HasEmbed, Converter={StaticResource Vis}}" ToolTip="Plays with your own embed code">
+                            <TextBlock Text="CUSTOM EMBED" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}" />
+                        </Border>
+                        <Border Style="{StaticResource Pill}" Margin="6" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource B.Danger}"
+                                ToolTip="The page could not be read" Visibility="{Binding IsError, Converter={StaticResource Vis}}">
+                            <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="White" />
+                        </Border>
+                        <!-- play, on hover -->
+                        <Border x:Name="play" Width="40" Height="40" CornerRadius="20" Background="#E6FFFFFF" Opacity="0" Cursor="Hand"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MouseLeftButtonUp="TilePlay_Click" ToolTip="Play">
+                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="#FF0F172A" Margin="2,0,0,0"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border CornerRadius="8" Style="{StaticResource LinkFrame}" />
+                    </Grid>
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap" MaxHeight="36"
+                               TextTrimming="CharacterEllipsis" Margin="2,7,2,0" LineHeight="18" />
+                    <StackPanel Orientation="Horizontal" Margin="2,4,2,2" ToolTip="{Binding UsedTip}">
+                        <TextBlock x:Name="inIcon" Text="&#xE8F1;" FontFamily="{StaticResource IconFont}" FontSize="10" Margin="0,0,5,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource B.TextMute}" />
+                        <TextBlock x:Name="inText" Text="{Binding UsedText}" FontSize="11" Foreground="{DynamicResource B.TextMute}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Added, StringFormat='  ·  {0}'}" FontSize="11" Foreground="{DynamicResource B.TextMute}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="bd" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.Hover}" />
+                    <Setter TargetName="play" Property="Opacity" Value="1" />
+                </Trigger>
+                <DataTrigger Binding="{Binding Filed}" Value="True">
+                    <Setter TargetName="inIcon" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                    <Setter TargetName="inText" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                    <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource B.AccentSoft2}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type v:WebTileRow}">
+            <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource WebTile}" Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+        </DataTemplate>
+    </UserControl.Resources>
     <Grid>
     <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
@@ -79,11 +151,34 @@
             <ToggleButton Style="{StaticResource Chip}" Content="Not in a catalog" c:Ui.Icon="&#xE71C;" IsChecked="{Binding UnfiledOnly}" Margin="0,0,8,6"
                           ToolTip="Only links no catalog or playlist of this profile has" />
             <ToggleButton Style="{StaticResource Chip}" Content="Problems only" c:Ui.Icon="&#xE7BA;" IsChecked="{Binding ErrorsOnly}" Margin="0,0,10,6" />
+            <Border Style="{StaticResource SegmentHost}" Margin="0,0,8,6">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource Segment}" c:Ui.Icon="&#xE8FD;" ToolTip="List"
+                                 IsChecked="{Binding Layout, Converter={StaticResource Eq}, ConverterParameter=list}" />
+                    <RadioButton Style="{StaticResource Segment}" c:Ui.Icon="&#xF0E2;" ToolTip="Tiles"
+                                 IsChecked="{Binding Layout, Converter={StaticResource Eq}, ConverterParameter=grid}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SegmentHost}" Margin="0,0,8,6" Visibility="{Binding IsGrid, Converter={StaticResource Vis}}">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource Segment}" Content="S" ToolTip="Small" Padding="9,5"
+                                 IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=sm}" />
+                    <RadioButton Style="{StaticResource Segment}" Content="M" ToolTip="Medium" Padding="9,5"
+                                 IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=md}" />
+                    <RadioButton Style="{StaticResource Segment}" Content="L" ToolTip="Large" Padding="9,5"
+                                 IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=lg}" />
+                </StackPanel>
+            </Border>
             <TextBlock Text="Double-click to play · Ctrl/Shift-click to select several" Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="4,0,0,6" />
         </WrapPanel>
 
         <!-- list -->
+        <!-- tiles -->
+        <ItemsControl x:Name="Tiles" Grid.Row="3" Style="{StaticResource RowList}" ItemTemplateSelector="{StaticResource RowSelector}"
+                      Visibility="{Binding IsGrid, Converter={StaticResource Vis}}" />
+
         <ListBox x:Name="List" Grid.Row="3" ItemsSource="{Binding Items}" SelectionMode="Extended" Background="Transparent" BorderThickness="0"
+                 Visibility="{Binding IsGrid, Converter={StaticResource Vis}, ConverterParameter=not}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                  VirtualizingPanel.ScrollUnit="Pixel" SelectionChanged="List_SelectionChanged">
             <ListBox.ItemContainerStyle>

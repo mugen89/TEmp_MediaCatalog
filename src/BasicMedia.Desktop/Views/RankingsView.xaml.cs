@@ -92,6 +92,8 @@ public partial class RankingsView : UserControl
 
     private static BattleCardVM? Card(object sender) => (sender as FrameworkElement)?.DataContext as BattleCardVM;
 
+    private void SideBySide_Click(object sender, RoutedEventArgs e) => _vm?.WatchTogether();
+
     private void Watch_Click(object sender, MouseButtonEventArgs e)
     {
         if (Card(sender) is { } card) _vm?.Watch(card);

@@ -12,13 +12,24 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
   ratings, favorites, watched state with resume, a journal and a spotlight. Links wear a red frame and a red badge so
   they stand apart from files (amber when the page is gone), here, on the Dump and on Home.
+- **Catalog filters** on Home: category, tags, favorites, rating, and how many clips or gallery images a catalog has
+  (none, 1–4, 5–9, 10–24, 25–49, 50 or more). Sort by most or fewest items or images too.
 - **Continue watching** on Home: clips you are partway through. **Clear** empties the strip, and right-click takes one
   clip off; resume positions are kept, and playing a clip again brings it back.
 - **Files stay where they are.** A clip is a shortcut to its file. **Delete the file from disk…** (on a clip, a Dump
   file or a Folders file) sends the original to the Recycle Bin and removes every clip that played it.
+- **Play together.** 2, 3, 4, 6 or 9 clips at once in one window, laid out to fill it. Only the tile you choose is
+  heard (1–9, or its number badge); Space plays or pauses them all, F goes fullscreen. Each tile has its own rating,
+  favorite, watched mark, screenshot, **Another clip here…**, next clip and **Open in the player**; the clips panel
+  shows the list with a search. Loop on: a clip starts over when it ends; off: the next clip from the list takes its
+  tile. Start it from a catalog (**Together**, or the selection bar's **Play together**), the Dump, a tournament
+  match or the rankings battle (**Side by side**). Resume points and watched marks stay as they are unless you change
+  them there.
 - **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
-  so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and three sizes. Click a
-  picture to view it full-window with next/previous and a slideshow; drag pictures in from Explorer to add them.
+  so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and ten zoom steps (the
+  zoom bar, Ctrl + mouse wheel or Ctrl + plus / minus; Ctrl + 0 resets). Click a picture to view it full-window with
+  next/previous and a slideshow; drag pictures in from Explorer to add them. The **Pictures / Screenshots** switch
+  shows the profile's screenshots in the Gallery too.
 - **Pictures are encrypted.** Gallery pictures, covers, backdrops, screenshots and link thumbnails are stored encrypted
   (AES-256), so only BasicMedia can open them: Explorer, photo viewers and Windows search see nothing. **Save a copy…**
   (right-click a picture, or in the viewer) and **Export pictures…** (Settings › Storage: every picture of the profile,
@@ -30,7 +41,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   catalog clips, from files, streams, YouTube embeds and site pages alike. Right-click a clip › **Screenshots…** to view
   them, make one the clip's cover, play the clip from that moment, save a copy or delete one. The **Screenshots** page
   shows every screenshot of the profile: covers only at first (one per clip), shuffled across catalogs or newest first,
-  in four sizes, with the clip's rating; click one to play its clip from that moment.
+  with zoom and a slideshow, and the clip's rating; click one to play its clip from that moment. A catalog's page has
+  its own **Screenshots** strip, apart from its picture gallery, once it has screenshots; both strips zoom
+  (Ctrl + mouse wheel over them).
 - **Rankings.** ELO battles between your clips: 2, 4, 6 or 8 clips from different catalogs, the least-played first so
   the standings settle. Pick the best and it beats every other clip shown. Filter by rating, watched and cover; click a
   picture to watch the clip first; keys 1–8 pick and Space skips. **Random** is the same screen with clips drawn at
@@ -49,7 +62,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
-  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**).
+  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**). **Delete**
+  takes links and files out of the library, with the catalog clips that play them; files stay on disk unless you tick
+  **Also send the file(s) to the Recycle Bin**.
 - **File into… strip.** A panel on the right of the Gallery, the Dump and Web links: pick where the selection goes.
   Search it (Ctrl+K, arrows, Enter), see recent targets and where the selection already is, create a catalog or
   playlist from the search text, or drag the selection onto a target. Every filing can be undone from its message.
@@ -58,8 +73,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - *Series*: seasons, the next episode, watched marks.
   - *Course*: modules, lessons with checkboxes, course progress.
 - **Web links from any site.** Paste one link or many at once: a list, notes, a chat, a page's source. Every link in
-  the text is added once. Links sit on three shelves, as in the web app: Inbox, Dump and Web 2. **Import…** reads the links from a text, CSV, HTML or Excel file. Each link's title, picture
-  and length are read from its page. Choose how a link plays:
+  the text is added once. Links sit on three shelves, as in the web app: Inbox, Dump and Web 2. **Import…** reads the
+  links from a text, CSV, HTML or Excel file. Each link's title, picture and length are read from its page. Show them
+  as a list or as tiles in three sizes. Choose how a link plays:
   - the media file directly (MP4, WebM, HLS `.m3u8` streams…), found by yt-dlp or in the page's own details;
   - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own). YouTube
     embeds resume where you left off, count as watched and go on to the next clip. When YouTube refuses one (an age
@@ -79,6 +95,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - Light: Daylight, Mint and Paper.
 - **Portable.** The library, images and caches live in the `Data` folder next to `BasicMedia.exe`. Copy the folder to
   move everything.
+- **Maintenance** (Settings): **Clean up missing files…** finds every clip, Dump file and folder entry whose file is
+  gone (moved, renamed or deleted outside BasicMedia) in all profiles, lists them and, once you confirm, takes them
+  out of the library. Files on a drive that isn't connected are left alone, and a copy of the library is saved first.
 - **Developer tools** (Settings): **Remove all files…** takes every file out of the library (file clips, the Dump's
   files and, if you tick it, the folder list) in all profiles, to connect files again from scratch. Links stay, files on
   disk are not touched, and a copy of the library is saved in `Data\backups` first. **Encrypt pictures** encrypts the

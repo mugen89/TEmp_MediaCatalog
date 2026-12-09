@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BasicMedia · play together</title>
+<style>
+  :root { --accent: #3b82f6; }
+  html, body { margin: 0; height: 100%; background: #000; color: #e5e7eb; font: 13px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #grid { position: fixed; inset: 0; display: grid; gap: 4px; padding: 4px; box-sizing: border-box; }
+  .tile { position: relative; min-width: 0; min-height: 0; background: #0b0b0c; border-radius: 6px; overflow: hidden; container-type: inline-size; }
+  .tile::after { content: ''; position: absolute; inset: 0; border: 2px solid transparent; border-radius: 6px; pointer-events: none; z-index: 3; }
+  .tile.heard::after { border-color: var(--accent); }
+  .tile.empty { background: #08080a; }
+  .tile.empty::after { border: 1px dashed #2c2c30; }
+  .media { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .media video, .media iframe { width: 100%; height: 100%; border: 0; background: #000; }
+  video { object-fit: contain; outline: none; }
+  .media .html { width: 100%; height: 100%; }
+  .media .html > * { width: 100% !important; height: 100% !important; }
+
+  /* the tile's bar: shown on hover */
+  .top { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 6px 6px 22px 46px;
+         background: linear-gradient(rgba(0,0,0,.8), rgba(0,0,0,0)); opacity: 0; transition: opacity .15s; pointer-events: none; }
+  .tile:hover .top, .tile.pinned .top { opacity: 1; pointer-events: auto; }
+  .title { flex: 1; min-width: 0; line-height: 1.25; text-shadow: 0 1px 2px #000; }
+  .title b, .title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title small { color: #b5b5b5; font-size: 11px; }
+  .g, .i, .s { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-weight: 400; }
+  .i { font-size: 14px; width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+       border: 0; border-radius: 6px; background: transparent; color: #e5e7eb; cursor: pointer; padding: 0; }
+  .i:hover { background: rgba(255,255,255,.18); }
+  .i.on { color: var(--accent); }
+  .i.fav.on { color: #f43f5e; }
+  .stars { display: flex; flex: none; margin: 0 4px 0 6px; }
+  .s { font-size: 12px; width: 16px; height: 26px; border: 0; background: none; padding: 0; cursor: pointer; color: #8a8a8a; }
+  .s.on { color: #fbbf24; }
+  .s:hover { color: #fde68a; }
+
+  /* the tile's number (press it to hear that tile): always shown */
+  .n { position: absolute; left: 7px; top: 8px; z-index: 4; height: 26px; min-width: 26px; padding: 0 8px; box-sizing: border-box; border-radius: 13px; border: 0;
+       background: rgba(0,0,0,.6); color: #e5e7eb; font: 600 12px "Segoe UI", sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .n:hover { background: rgba(0,0,0,.85); }
+  .n .g { font-size: 12px; }
+  .tile.heard .n { background: var(--accent); color: #fff; }
+  .tile.empty .n { display: none; }
+
+  .msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 16px 22px; }
+  .msg b { font-size: 15px; }
+  .msg span { color: #a3a3a3; max-width: 440px; line-height: 1.45; }
+  .msg .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+  .msg button { background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  .msg button:hover { background: #374151; }
+  .msg .spin { width: 22px; height: 22px; border: 2px solid #3f3f46; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .tile.capturing .top, .tile.capturing .n { opacity: 0 !important; transition: none; }
+  .tile.capturing::after { display: none; }
+  .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; animation: flash .35s ease-out; }
+  @keyframes flash { from { opacity: .55; } to { opacity: 0; } }
+
+  #toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: rgba(15,23,42,.9); padding: 8px 14px; border-radius: 10px; z-index: 9;
+           opacity: 0; transition: opacity .2s; pointer-events: none; font-weight: 600; }
+  #toast.on { opacity: 1; }
+
+  /* small tiles: fewer things on the bar */
+  @container (max-width: 470px) { .stars, .title small { display: none; } }
+  @container (max-width: 340px) { .i.open, .i.next, .i.watched { display: none; } }
+  @container (max-width: 250px) { .title { visibility: hidden; } .i.fav { display: none; } }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<div id="toast"></div>
+<script>
+(() => {
+  const grid = document.getElementById('grid');
+  const toastEl = document.getElementById('toast');
+  const post = (m) => window.chrome?.webview?.postMessage(m);
+  const G = { vol: '', star: '', starOn: '', heart: '', heartOn: '', check: '', cam: '',
+              swap: '', next: '', open: '', close: '', add: '' };
+  const tiles = []; // { i, el, media, data, video, yt, ... }
+  let heard = -1, loop = true, lastPlaying = null, toastTimer = 0;
+  const ASPECT = 16 / 9, GAP = 4;
+  // The player's volume, read only: the grid never changes what the player remembers.
+  const baseVolume = (() => { const v = parseFloat(localStorage.getItem('bm.volume') || '1'); return isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; })();
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('on'), 1500);
+  }
+
+  function iconButton(cls, glyph, title, onclick) {
+    const b = el('button', 'i ' + cls, glyph);
+    b.title = title;
+    b.addEventListener('click', (e) => { e.stopPropagation(); onclick(); });
+    return b;
+  }
+
+  function makeTile(i) {
+    const t = { i, el: el('div', 'tile empty'), media: el('div', 'media'), data: null, video: null, yt: null };
+    t.n = el('button', 'n');
+    t.n.addEventListener('click', (e) => { e.stopPropagation(); hear(heard === t.i ? -1 : t.i); });
+    t.top = el('div', 'top');
+    t.title = el('div', 'title');
+    t.name = el('b');
+    t.sub = el('small');
+    t.title.append(t.name, t.sub);
+    t.stars = el('div', 'stars');
+    for (let v = 1; v <= 5; v++) {
+      const s = el('button', 's', G.star);
+      s.title = v === 1 ? '1 star' : v + ' stars';
+      s.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!t.data) return;
+        t.data.rating = t.data.rating === v ? 0 : v; // the same star again clears the rating
+        paintState(t);
+        post({ type: 'rate', i: t.i, v: t.data.rating });
+      });
+      t.stars.appendChild(s);
+    }
+    t.fav = iconButton('fav', G.heart, 'Favorite', () => post({ type: 'fav', i: t.i }));
+    t.watched = iconButton('watched', G.check, 'Mark as watched', () => post({ type: 'watched', i: t.i }));
+    t.shot = iconButton('shot', G.cam, 'Screenshot (saved on the clip)', () => screenshot(t));
+    t.swap = iconButton('swap', G.swap, 'Another clip here…', () => post({ type: 'pick', i: t.i }));
+    t.next = iconButton('next', G.next, 'Next clip here', () => post({ type: 'next', i: t.i }));
+    t.open = iconButton('open', G.open, 'Open in the player', () => post({ type: 'open', i: t.i, t: timeOf(t) }));
+    t.close = iconButton('close', G.close, 'Empty this tile', () => post({ type: 'remove', i: t.i }));
+    t.top.append(t.title, t.stars, t.fav, t.watched, t.shot, t.swap, t.next, t.open, t.close);
+    t.el.append(t.media, t.top, t.n);
+    return t;
+  }
+
+  // The column count that shows the most picture for this window (16:9 clips).
+  function layout() {
+    const n = tiles.length;
+    if (!n) return;
+    const W = window.innerWidth - 2 * GAP, H = window.innerHeight - 2 * GAP;
+    let best = 1, bestArea = -1;
+    for (let c = 1; c <= n; c++) {
+      const r = Math.ceil(n / c);
+      const w = (W - (c - 1) * GAP) / c, h = (H - (r - 1) * GAP) / r;
+      const fw = Math.max(0, Math.min(w, h * ASPECT));
+      const area = fw * (fw / ASPECT);
+      if (area > bestArea * 1.001) { bestArea = area; best = c; }
+    }
+    grid.style.gridTemplateColumns = `repeat(${best}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, minmax(0, 1fr))`;
+  }
+  window.addEventListener('resize', layout);
+
+  function setSlots(n) {
+    while (tiles.length > n) { const t = tiles.pop(); stop(t); t.el.remove(); }
+    while (tiles.length < n) { const t = makeTile(tiles.length); tiles.push(t); grid.appendChild(t.el); setEmpty(t); }
+    if (heard >= n) heard = -1;
+    tiles.forEach(paintNumber);
+    layout();
+    reportPlaying();
+  }
+
+  function stop(t) {
+    if (t.video) {
+      try { t.video.pause(); t.video.removeAttribute('src'); t.video.load(); } catch (e) { } // let the stream go
+    }
+    if (t.yt) clearInterval(t.yt.listen);
+    t.video = null;
+    t.yt = null;
+    t.media.innerHTML = '';
+  }
+
+  function setEmpty(t) {
+    stop(t);
+    t.data = null;
+    t.el.classList.add('empty');
+    t.el.classList.remove('capturing');
+    message(t, '', '', [['Add a clip', () => post({ type: 'pick', i: t.i })]]);
+    paint(t);
+  }
+
+  function load(t, d) {
+    stop(t);
+    t.data = d;
+    t.el.classList.remove('empty');
+    if (d.mode === 'video') playVideo(t, d);
+    else if (d.mode === 'embed') playEmbed(t, d);
+    else if (d.mode === 'html') playHtml(t, d);
+    else if (d.mode === 'loading') { const m = message(t, '', '', []); m.prepend(el('div', 'spin')); }
+    else message(t, d.msgTitle || '', d.msgText || '', d.button ? [[d.button, () => post({ type: 'open', i: t.i, t: 0 })], ['Next clip', () => post({ type: 'next', i: t.i })]] : [['Next clip', () => post({ type: 'next', i: t.i })]]);
+    paint(t);
+    reportPlaying();
+  }
+
+  function message(t, title, text, buttons) {
+    const m = el('div', 'msg');
+    if (title) m.appendChild(el('b', '', title));
+    if (text) m.appendChild(el('span', '', text));
+    if (buttons.length) {
+      const row = el('div', 'row');
+      for (const [label, fn] of buttons) {
+        const b = el('button', '', label);
+        b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+        row.appendChild(b);
+      }
+      m.appendChild(row);
+    }
+    t.media.innerHTML = '';
+    t.media.appendChild(m);
+    return m;
+  }
+
+  function paint(t) {
+    const d = t.data;
+    t.top.style.display = d ? '' : 'none';
+    t.name.textContent = d ? d.title || '' : '';
+    t.sub.textContent = d ? d.sub || '' : '';
+    t.title.title = d ? [d.title, d.sub].filter(Boolean).join('\n') : '';
+    const own = !!(d && d.clip); // a catalog clip: it can be rated, marked and get screenshots
+    for (const b of [t.stars, t.fav, t.watched, t.shot]) b.style.display = own ? '' : 'none';
+    paintState(t);
+    paintNumber(t);
+  }
+
+  function paintState(t) {
+    const d = t.data;
+    if (!d) return;
+    [...t.stars.children].forEach((s, k) => {
+      const on = k < (d.rating || 0);
+      s.classList.toggle('on', on);
+      s.textContent = on ? G.starOn : G.star;
+    });
+    t.fav.classList.toggle('on', !!d.fav);
+    t.fav.textContent = d.fav ? G.heartOn : G.heart;
+    t.fav.title = d.fav ? 'Favorite (click to unmark)' : 'Favorite';
+    t.watched.classList.toggle('on', !!d.watched);
+    t.watched.title = d.watched ? 'Watched (click to unmark)' : 'Mark as watched';
+  }
+
+  function paintNumber(t) {
+    const on = heard === t.i;
+    t.el.classList.toggle('heard', on);
+    t.n.textContent = '';
+    if (on) t.n.appendChild(el('span', 'g', G.vol));
+    t.n.appendChild(document.createTextNode(String(t.i + 1)));
+    t.n.title = on ? `You hear this one: click or press ${t.i + 1} to mute it` : `Hear this one (${t.i + 1})`;
+  }
+
+  function timeOf(t) {
+    if (t.video) return t.video.currentTime || 0;
+    if (t.yt) return t.yt.t || 0;
+    return 0;
+  }
+
+  function playVideo(t, d) {
+    const v = el('video');
+    v.controls = true;
+    v.autoplay = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.crossOrigin = 'anonymous'; // the app's stream server allows this page, so frames can be read for screenshots
+    v.loop = loop;
+    v.volume = baseVolume;
+    v.muted = heard !== t.i;
+    v.src = d.src;
+    v.addEventListener('loadedmetadata', () => {
+      if (!isFinite(v.duration)) return;
+      if (d.at > 0) v.currentTime = Math.min(d.at, Math.max(0, v.duration - 0.5));
+      else if (d.start > 0.02 && d.start < 0.95) v.currentTime = d.start * v.duration; // where the player would resume
+      post({ type: 'meta', i: t.i, d: v.duration });
+    });
+    v.addEventListener('ended', () => { if (!loop) post({ type: 'ended', i: t.i }); });
+    v.addEventListener('play', reportPlaying);
+    v.addEventListener('pause', reportPlaying);
+    // the video's own sound button: unmuting one makes it the tile you hear; muting it hears none
+    v.addEventListener('volumechange', () => {
+      if (!v.muted && heard !== t.i) hear(t.i);
+      else if (v.muted && heard === t.i) { heard = -1; tiles.forEach(paintNumber); }
+    });
+    v.addEventListener('error', () => {
+      if (t.video !== v) return;
+      t.video = null;
+      message(t, d.web ? "This stream can't play here" : "This file can't play here",
+        d.web ? 'The stream failed or uses a format the built-in player does not support.' : 'The built-in player does not support its format or codec.',
+        [['Open in the player', () => post({ type: 'open', i: t.i, t: 0 })], ['Next clip', () => post({ type: 'next', i: t.i })]]);
+      reportPlaying();
+    });
+    t.video = v;
+    t.media.innerHTML = '';
+    t.media.appendChild(v);
+  }
+
+  function playHtml(t, d) {
+    const h = el('div', 'html');
+    h.appendChild(document.createRange().createContextualFragment(d.html));
+    t.media.innerHTML = '';
+    t.media.appendChild(h);
+    for (const f of h.querySelectorAll('iframe')) {
+      f.allow = f.allow || 'autoplay; fullscreen; picture-in-picture; encrypted-media';
+      f.allowFullscreen = true;
+    }
+    const v = h.querySelector('video');
+    if (v) {
+      t.video = v;
+      v.controls = true;
+      v.autoplay = true;
+      v.loop = loop;
+      v.muted = heard !== t.i;
+      v.addEventListener('play', reportPlaying);
+      v.addEventListener('pause', reportPlaying);
+    }
+  }
+
+  // ---- the YouTube embeds: each one is driven through the IFrame API's postMessage protocol, like the player's ----
+  const YT_HOST = /^(www\.)?(youtube\.com|youtube-nocookie\.com)$/i;
+  const YT_ERRORS = {
+    2: 'YouTube did not accept the video address',
+    5: "YouTube's player could not play this video here",
+    100: 'The video is gone or private',
+    101: "YouTube won't play it outside its own site",
+    150: "YouTube won't play it outside its own site",
+    152: 'YouTube refused to play it in an embedded player',
+    153: 'YouTube refused to play it in an embedded player',
+  };
+
+  function playEmbed(t, d) {
+    const f = el('iframe');
+    f.allow = 'autoplay; fullscreen; picture-in-picture; encrypted-media';
+    f.allowFullscreen = true;
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    let src = d.src;
+    try {
+      const u = new URL(d.src);
+      if (YT_HOST.test(u.hostname) && u.pathname.startsWith('/embed/')) {
+        u.searchParams.set('enablejsapi', '1');
+        u.searchParams.set('origin', location.origin);
+        u.searchParams.set('playsinline', '1');
+        u.searchParams.set('autoplay', '1');
+        if (heard !== t.i) u.searchParams.set('mute', '1');
+        t.yt = { frame: f, origin: u.origin, ready: false, state: -1, t: 0, d: 0, at: d.at || 0, start: d.start || 0, resumed: false, listen: 0 };
+        src = u.toString();
+        f.addEventListener('load', () => ytListen(t));
+      }
+    } catch (e) { }
+    f.src = src;
+    t.media.innerHTML = '';
+    t.media.appendChild(f);
+  }
+
+  function ytSend(t, msg) {
+    const y = t.yt;
+    if (!y || !y.frame.contentWindow) return;
+    try { y.frame.contentWindow.postMessage(JSON.stringify({ ...msg, id: t.i + 1, channel: 'widget' }), y.origin); } catch (e) { }
+  }
+
+  function ytCommand(t, func, args) { ytSend(t, { event: 'command', func, args: args || [] }); }
+
+  // The embed answers only once it is ready, so say "listening" until it does.
+  function ytListen(t) {
+    const y = t.yt;
+    if (!y) return;
+    clearInterval(y.listen);
+    let n = 0;
+    ytSend(t, { event: 'listening' });
+    y.listen = setInterval(() => {
+      if (t.yt !== y || y.ready || ++n > 60) { clearInterval(y.listen); return; }
+      ytSend(t, { event: 'listening' });
+    }, 250);
+  }
+
+  window.addEventListener('message', (e) => {
+    const t = tiles.find((x) => x.yt && e.source === x.yt.frame.contentWindow);
+    if (!t) return;
+    const y = t.yt;
+    let m;
+    try { m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+    if (!m || typeof m !== 'object') return;
+    if (!y.ready) {
+      y.ready = true;
+      clearInterval(y.listen);
+      ytCommand(t, 'addEventListener', ['onStateChange']);
+      ytCommand(t, 'addEventListener', ['onError']);
+      ytCommand(t, heard === t.i ? 'unMute' : 'mute');
+    }
+    if (m.event === 'onError') { ytError(t, m.info); return; }
+    if (m.event === 'onStateChange' && typeof m.info === 'number') ytState(t, m.info);
+    const info = m.info && typeof m.info === 'object' ? m.info : null;
+    if (!info) return;
+    if (typeof info.duration === 'number' && info.duration > 0) {
+      if (!(y.d > 0)) post({ type: 'meta', i: t.i, d: info.duration });
+      y.d = info.duration;
+    }
+    if (typeof info.currentTime === 'number') y.t = info.currentTime;
+    if (typeof info.playerState === 'number') ytState(t, info.playerState);
+    if (y.state === 1) ytResume(t);
+  });
+
+  function ytResume(t) {
+    const y = t.yt;
+    if (!y || y.resumed || !(y.d > 0)) return;
+    y.resumed = true;
+    const at = y.at > 0 ? y.at : y.start > 0.02 && y.start < 0.95 ? y.start * y.d : 0;
+    if (at > 0) { ytCommand(t, 'seekTo', [at, true]); y.t = at; }
+  }
+
+  function ytState(t, s) {
+    const y = t.yt;
+    if (!y || s === y.state) return;
+    y.state = s;
+    if (s === 1) ytResume(t);
+    if (s === 0) {
+      if (loop) { ytCommand(t, 'seekTo', [0, true]); ytCommand(t, 'playVideo'); }
+      else post({ type: 'ended', i: t.i });
+    }
+    reportPlaying();
+  }
+
+  function ytError(t, code) {
+    if (!t.yt) return;
+    clearInterval(t.yt.listen);
+    t.yt = null;
+    message(t, "YouTube won't play it here", (YT_ERRORS[code] || 'YouTube could not play this video (error ' + code + ')') + '. The player can open its page.',
+      [['Open in the player', () => post({ type: 'open', i: t.i, t: 0 })], ['Next clip', () => post({ type: 'next', i: t.i })]]);
+    reportPlaying();
+  }
+
+  // ---- sound, play / pause ----
+
+  function hear(i) {
+    heard = i >= 0 && i < tiles.length ? i : -1;
+    for (const t of tiles) {
+      const on = heard === t.i;
+      if (t.video) t.video.muted = !on;
+      if (t.yt && t.yt.ready) ytCommand(t, on ? 'unMute' : 'mute');
+      paintNumber(t);
+    }
+  }
+
+  function anyPlaying() {
+    return tiles.some((t) => (t.video && !t.video.paused && !t.video.ended) || (t.yt && t.yt.state === 1));
+  }
+
+  function reportPlaying() {
+    const p = anyPlaying();
+    if (p === lastPlaying) return;
+    lastPlaying = p;
+    post({ type: 'playing', on: p });
+  }
+
+  function all(play) {
+    for (const t of tiles) {
+      if (t.video) { if (play) t.video.play().catch(() => { }); else t.video.pause(); }
+      if (t.yt && t.yt.ready) ytCommand(t, play ? 'playVideo' : 'pauseVideo');
+    }
+    setTimeout(reportPlaying, 60);
+  }
+
+  // ---- screenshots ----
+
+  // A frame read from the video, or (embeds, which are cross-origin) a picture the app takes of the tile.
+  function screenshot(t) {
+    const v = t.video;
+    if (v && v.videoWidth) {
+      try {
+        const c = document.createElement('canvas');
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0);
+        const data = c.toDataURL('image/jpeg', 0.92);
+        post({ type: 'shot', i: t.i, t: v.currentTime, data });
+        flash(t);
+        return;
+      } catch (e) { }
+    }
+    t.el.classList.add('capturing'); // without the bar, the number and the outline
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const r = t.media.getBoundingClientRect();
+      post({ type: 'shot-native', i: t.i, t: timeOf(t), x: r.left, y: r.top, w: r.width, h: r.height });
+    }));
+  }
+
+  function flash(t) {
+    const f = el('div', 'flash');
+    t.el.appendChild(f);
+    setTimeout(() => f.remove(), 400);
+  }
+
+  // ---- keys: 1–9 hear a tile, 0 or M none, Space play / pause all, F fullscreen ----
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key.toLowerCase();
+    if (k >= '1' && k <= '9') { const i = +k - 1; if (i < tiles.length) hear(heard === i ? -1 : i); }
+    else if (k === '0' || k === 'm') hear(-1);
+    else if (k === ' ' || k === 'k') all(!anyPlaying());
+    else if (k === 'f') post({ type: 'fullscreen' });
+    else if (k === 'escape') post({ type: 'escape' });
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  window.chrome?.webview?.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    const t = typeof m.i === 'number' ? tiles[m.i] : null;
+    switch (m.type) {
+      case 'slots': setSlots(m.n); break;
+      case 'set': if (t) { if (m.tile) load(t, m.tile); else setEmpty(t); } break;
+      case 'state': if (t && t.data) { Object.assign(t.data, m.state); paintState(t); } break;
+      case 'hear': hear(m.i); break;
+      case 'all': all(!!m.play); break;
+      case 'toggle': all(!anyPlaying()); break;
+      case 'loop': loop = !!m.on; for (const x of tiles) if (x.video) x.video.loop = loop; break;
+      case 'shot': if (t) screenshot(t); break;
+      case 'shot-done': if (t) { t.el.classList.remove('capturing'); if (m.ok) flash(t); } break;
+      case 'accent': if (m.color) document.documentElement.style.setProperty('--accent', m.color); break;
+      case 'pin': for (const x of tiles) x.el.classList.toggle('pinned', x.i === m.i); break; // dev screenshots: a bar without the mouse
+      case 'toast': toast(m.text); break;
+    }
+  });
+
+  // For the app's dev screenshots (--dev-shot): what each tile plays.
+  window.__bmTiles = () => tiles.map((t) => t.video
+    ? { t: +t.video.currentTime.toFixed(1), paused: t.video.paused, muted: t.video.muted, w: t.video.videoWidth, h: t.video.videoHeight }
+    : t.yt ? { yt: t.yt.state, ready: t.yt.ready } : { mode: t.data ? t.data.mode : 'empty' });
+
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

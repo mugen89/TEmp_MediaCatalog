@@ -10,9 +10,23 @@
         <!-- ===================== header and toolbar ===================== -->
         <DataTemplate x:Key="Row.head">
             <StackPanel DataContext="{Binding Page}" Margin="0,22,0,16">
-                <TextBlock Text="Screenshots" Style="{StaticResource H1}" />
-                <TextBlock Text="{Binding Summary}" Style="{StaticResource Dim}" Margin="1,4,0,0" />
+                <Grid>
+                    <StackPanel>
+                        <TextBlock Text="{Binding HeaderTitle}" Style="{StaticResource H1}" />
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Dim}" Margin="1,4,0,0" />
+                    </StackPanel>
+                    <Button Content="Slideshow" c:Ui.Icon="&#xE768;" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Slideshow_Click"
+                            ToolTip="Show what is shown one after another (Space pauses)" Visibility="{Binding Count, Converter={StaticResource Vis}}" />
+                </Grid>
                 <WrapPanel Margin="0,16,0,0">
+                    <Border Style="{StaticResource SegmentHost}" Margin="0,0,10,6" Visibility="{Binding IsEmbedded, Converter={StaticResource Vis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource Segment}" Content="Pictures" Padding="10,5" ToolTip="The gallery's pictures"
+                                         IsChecked="{Binding GalleryShow, Converter={StaticResource Eq}, ConverterParameter=pictures}" />
+                            <RadioButton Style="{StaticResource Segment}" Content="Screenshots" Padding="10,5" ToolTip="Screenshots taken in the player"
+                                         IsChecked="{Binding GalleryShow, Converter={StaticResource Eq}, ConverterParameter=screenshots}" />
+                        </StackPanel>
+                    </Border>
                     <TextBox Width="240" Margin="0,0,8,6" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Search clips and catalogs"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=150}" />
                     <ToggleButton Style="{StaticResource ToolToggle}" Content="Covers only" c:Ui.Icon="&#xEB9F;" IsChecked="{Binding CoversOnly}" Margin="0,0,8,6"
@@ -26,18 +40,7 @@
                         </StackPanel>
                     </Border>
                     <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8B1;" Margin="0,0,8,6" Command="{Binding ReshuffleCommand}" ToolTip="Shuffle again" />
-                    <Border Style="{StaticResource SegmentHost}" Margin="0,0,12,6">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton Style="{StaticResource Segment}" Content="S" ToolTip="Small" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=sm}" />
-                            <RadioButton Style="{StaticResource Segment}" Content="M" ToolTip="Medium" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=md}" />
-                            <RadioButton Style="{StaticResource Segment}" Content="L" ToolTip="Large" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=lg}" />
-                            <RadioButton Style="{StaticResource Segment}" Content="XL" ToolTip="Extra large" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=xl}" />
-                        </StackPanel>
-                    </Border>
+                    <v:ZoomBar Level="{Binding Zoom}" Max="{Binding ZoomMax}" Margin="0,0,12,6" />
                     <TextBlock Text="Click to play from that moment · right-click for more" Style="{StaticResource Mute}"
                                VerticalAlignment="Center" Margin="0,0,0,6" />
                 </WrapPanel>

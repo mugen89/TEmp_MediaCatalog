@@ -80,8 +80,11 @@ public sealed partial class GalleryVM : PageVM, IAssignHost
     public GalleryVM()
     {
         _sort = Prefs.Pick("gallery.sort", "shuffle", "shuffle", "newest", "oldest", "name", "catalog");
-        _size = Prefs.Pick("gallery.size", "md", "sm", "md", "lg");
+        // zoom steps replaced the S / M / L sizes: carry an old choice over
+        _zoom = Prefs.Level("gallery.zoom", Prefs.Get("gallery.size") switch { "sm" => 3, "lg" => 6, _ => DefaultZoom }, ZoomSteps.Length - 1);
         _showStrip = Prefs.Flag("gallery.strip", true);
+        _show = Prefs.Pick("gallery.show", "pictures", "pictures", "screenshots");
+        Shots = new ScreenshotsVM(embedded: true) { ShowPictures = () => Show = "pictures" };
         Assign = new AssignPanelVM(this);
         Assign.HideRequested += (_, _) => ShowStrip = false;
         _ready = true;
@@ -107,8 +110,17 @@ public sealed partial class GalleryVM : PageVM, IAssignHost
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _scope = "all";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsShuffle))] private string _sort;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(RowHeight))] private string _size;
-    [ObservableProperty] private bool _showStrip;
+    /// <summary>The zoom step: an index into <see cref="ZoomSteps"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(RowHeight))] private int _zoom;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StripShown))] private bool _showStrip;
+    /// <summary>"pictures" (the gallery) or "screenshots" (every screenshot of the profile, as on the Screenshots page).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsShots), nameof(IsPictures), nameof(StripShown))] private string _show;
+    public bool IsShots => Show == "screenshots";
+    public bool IsPictures => !IsShots;
+    /// <summary>The filing strip is for pictures; screenshots belong to their clips.</summary>
+    public bool StripShown => ShowStrip && IsPictures;
+    /// <summary>The screenshots side of the page.</summary>
+    public ScreenshotsVM Shots { get; }
     [ObservableProperty] private string _summary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelection), nameof(SelectionText), nameof(AnyAssignedSelected))] private int _selectedCount;
     [ObservableProperty] private bool _isLoaded;
@@ -119,16 +131,32 @@ public sealed partial class GalleryVM : PageVM, IAssignHost
     public string SelectionText => $"{LinkActions.Count(SelectedCount, "image", "images")} selected";
     public bool AnyAssignedSelected => View.Any(v => v.IsSelected && v.IsAssigned);
     public bool HasImages => _all.Count > 0;
-    public double RowHeight => Size switch { "sm" => 150, "lg" => 300, _ => 210 };
+    /// <summary>Row heights from tiny thumbnails to near full width.</summary>
+    public static readonly double[] ZoomSteps = [72, 96, 124, 156, 200, 250, 310, 390, 480, 600];
+    public const int DefaultZoom = 4;
+    public int ZoomMax => ZoomSteps.Length - 1;
+    public double RowHeight => ZoomSteps[Math.Clamp(Zoom, 0, ZoomMax)];
 
     partial void OnSearchChanged(string value) => Apply();
     partial void OnScopeChanged(string value) => Apply();
     partial void OnSortChanged(string value) { if (_ready) { Prefs.Set("gallery.sort", value); Apply(); } }
-    partial void OnSizeChanged(string value) { if (_ready) { Prefs.Set("gallery.size", value); ViewChanged?.Invoke(this, EventArgs.Empty); } }
+    partial void OnZoomChanged(int value) { if (_ready) { Prefs.Set("gallery.zoom", value.ToString()); ViewChanged?.Invoke(this, EventArgs.Empty); } }
     partial void OnShowStripChanged(bool value) { if (_ready) Prefs.Set("gallery.strip", value); }
+
+    partial void OnShowChanged(string value)
+    {
+        if (!_ready) return;
+        Prefs.Set("gallery.show", value);
+        if (IsShots)
+        {
+            ClearSelection();
+            _ = Shots.ActivateAsync();
+        }
+    }
 
     public override async Task ActivateAsync()
     {
+        if (IsShots) _ = Shots.ActivateAsync();
         await ReloadAsync();
         await Assign.LoadAsync();
         _ = MeasureAsync();

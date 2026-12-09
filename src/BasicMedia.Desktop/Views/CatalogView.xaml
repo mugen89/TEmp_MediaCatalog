@@ -416,6 +416,8 @@
                         </Button>
                         <Button Style="{StaticResource BtnPrimary}" Content="{Binding PrimaryPlayText}" c:Ui.Icon="&#xE768;" Command="{Binding PrimaryPlayCommand}" Margin="10,0,0,0" />
                         <Button Content="Shuffle" c:Ui.Icon="&#xE8B1;" Command="{Binding ShuffleCommand}" Margin="8,0,0,0" />
+                        <Button Content="Together" c:Ui.Icon="&#xF0E2;" Command="{Binding PlayTogetherCommand}" Margin="8,0,0,0"
+                                ToolTip="Play together: 2 to 9 clips at once, side by side (select clips first to choose which)" />
                         <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="CatalogMore_Click" Margin="6,0,0,0" />
                     </StackPanel>
                 </Grid>
@@ -594,7 +596,7 @@
 
         <!-- ===================== gallery: after the header on general pages, after the clips on series and course pages ===================== -->
         <DataTemplate x:Key="Row.gallery">
-            <Border Style="{StaticResource Card}" DataContext="{Binding Page}" Margin="0,8,0,22">
+            <Border Style="{StaticResource Card}" DataContext="{Binding Page}" Margin="0,8,0,22" PreviewMouseWheel="Strip_Wheel">
                 <StackPanel>
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -604,6 +606,8 @@
                             </Border>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <v:ZoomBar Level="{Binding StripZoom}" Max="{Binding StripZoomMax}" Margin="0,0,10,0" VerticalAlignment="Center"
+                                       Visibility="{Binding Gallery.Count, Converter={StaticResource Vis}}" />
                             <Button Content="Slideshow" c:Ui.Icon="&#xE768;" Click="GallerySlideshow_Click" Margin="0,0,8,0"
                                     Visibility="{Binding Gallery.Count, Converter={StaticResource Vis}}" ToolTip="Show the pictures one after another (Space pauses)" />
                             <Button Content="Add images" c:Ui.Icon="&#xE710;" Command="{Binding AddImagesCommand}" />
@@ -619,7 +623,9 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid x:Name="g" Width="128" Height="128" Margin="0,0,10,0" Cursor="Hand" Background="Transparent"
+                                    <Grid x:Name="g" Margin="0,0,10,0" Cursor="Hand" Background="Transparent"
+                                          Width="{Binding DataContext.StripSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                          Height="{Binding DataContext.StripSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                           MouseLeftButtonUp="Gallery_Click" MouseRightButtonUp="Gallery_Menu">
                                         <c:CoverView Source="{Binding Path}" Radius="8" Fallback="{DynamicResource B.Surface3}" />
                                         <Border x:Name="h" CornerRadius="8" BorderThickness="2" BorderBrush="{DynamicResource B.Accent}" Opacity="0" />
@@ -633,8 +639,70 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <TextBlock Text="No images yet. Add posters, stills or artwork; any image can become the cover or the backdrop." Style="{StaticResource Mute}"
+                    <TextBlock Text="No images yet. Add posters, stills or artwork; any image can become the cover or the backdrop. Screenshots taken in the player get a strip of their own." Style="{StaticResource Mute}"
                                TextWrapping="Wrap" Margin="0,10,0,0" Visibility="{Binding Gallery.Count, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- ===================== screenshots: the clips' screenshots, apart from the gallery ===================== -->
+        <DataTemplate x:Key="Row.shots">
+            <Border Style="{StaticResource Card}" DataContext="{Binding Page}" Margin="0,-8,0,22" PreviewMouseWheel="Strip_Wheel">
+                <StackPanel>
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Screenshots" Style="{StaticResource H3}" />
+                            <Border Style="{StaticResource SoftPill}" Margin="8,0,0,0">
+                                <TextBlock Text="{Binding Shots.Count}" FontSize="11" Foreground="{DynamicResource B.TextDim}" />
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <v:ZoomBar Level="{Binding StripZoom}" Max="{Binding StripZoomMax}" Margin="0,0,10,0" VerticalAlignment="Center"
+                                       Visibility="{Binding Shots.Count, Converter={StaticResource Vis}}" />
+                            <Button Content="Slideshow" c:Ui.Icon="&#xE768;" Click="ShotsSlideshow_Click"
+                                    Visibility="{Binding Shots.Count, Converter={StaticResource Vis}}" ToolTip="Show the screenshots one after another (Space pauses)" />
+                        </StackPanel>
+                    </Grid>
+                    <ScrollViewer Margin="0,12,0,0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" v:Behave.WheelToParent="True" Padding="0,0,0,6">
+                        <ItemsControl ItemsSource="{Binding Shots.View}" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid x:Name="g" Margin="0,0,10,0" Cursor="Hand" Background="Transparent" ToolTip="{Binding Tip}" ToolTipService.InitialShowDelay="900"
+                                          Width="{Binding DataContext.StripShotWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                          Height="{Binding DataContext.StripSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                          MouseLeftButtonUp="Shot_Click" MouseRightButtonUp="Shot_Menu">
+                                        <c:CoverView Source="{Binding Src}" Radius="8" Fallback="{DynamicResource B.Surface3}" />
+                                        <StackPanel Orientation="Horizontal" Margin="6" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                                            <Border Background="#99000000" CornerRadius="4" Padding="5,1">
+                                                <TextBlock Text="{Binding TimeText}" FontSize="10.5" Foreground="White" />
+                                            </Border>
+                                            <Border Background="{DynamicResource B.Accent}" CornerRadius="4" Padding="5,1" Margin="4,0,0,0"
+                                                    Visibility="{Binding IsCover, Converter={StaticResource Vis}}">
+                                                <TextBlock Text="cover" FontSize="10.5" Foreground="White" />
+                                            </Border>
+                                        </StackPanel>
+                                        <Border x:Name="play" Width="34" Height="34" CornerRadius="17" Background="#E6FFFFFF" Opacity="0" IsHitTestVisible="False"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="#FF0F172A" Margin="2,0,0,0"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border x:Name="h" CornerRadius="8" BorderThickness="2" BorderBrush="{DynamicResource B.Accent}" Opacity="0" IsHitTestVisible="False" />
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="g" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="h" Property="Opacity" Value="1" />
+                                            <Setter TargetName="play" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -756,6 +824,7 @@
                 <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Margin="6,0,14,0" Foreground="{DynamicResource B.Text}">
                     <Run Text="{Binding SelectedCount, Mode=OneWay}" /><Run Text=" selected" />
                 </TextBlock>
+                <Button Content="Play together" c:Ui.Icon="&#xF0E2;" Click="BulkTogether_Click" Margin="0,0,6,0" ToolTip="Play the selected clips at once, side by side" />
                 <Button Content="Watched" c:Ui.Icon="&#xE73E;" Click="BulkWatched_Click" />
                 <Button Content="Not watched" Style="{StaticResource BtnGhost}" Click="BulkUnwatched_Click" Margin="6,0,0,0" />
                 <Button Content="Favorite" c:Ui.Icon="&#xEB51;" Click="BulkFavorite_Click" Margin="6,0,0,0" />

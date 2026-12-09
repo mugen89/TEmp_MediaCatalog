@@ -314,6 +314,24 @@
                 </StackPanel>
             </Border>
 
+            <!-- ============ maintenance ============ -->
+            <TextBlock Text="Maintenance" Style="{StaticResource Section}" />
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Missing files" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                        <TextBlock Text="{Binding MissingText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="Clean up missing files…" c:Ui.Icon="&#xE90F;" VerticalAlignment="Center"
+                            ToolTip="Check every file the library points to (all profiles), then remove what points to the ones that are gone"
+                            Command="{Binding CleanMissingCommand}" IsEnabled="{Binding CanCleanMissing}" />
+                </Grid>
+            </Border>
+
             <!-- ============ developer tools ============ -->
             <TextBlock Text="Developer tools" Style="{StaticResource Section}" />
             <Border Style="{StaticResource Card}">

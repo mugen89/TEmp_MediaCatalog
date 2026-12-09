@@ -27,6 +27,9 @@
     <!-- Served to the player's WebView2 as https://bm.local/player.html -->
     <EmbeddedResource Include="Player\player.html" LogicalName="BasicMedia.Desktop.Player.player.html" />
     <None Remove="Player\player.html" />
+    <!-- Served to the Play together window as https://bm.local/grid.html -->
+    <EmbeddedResource Include="Player\grid.html" LogicalName="BasicMedia.Desktop.Player.grid.html" />
+    <None Remove="Player\grid.html" />
     <!-- Injected into site pages ("page" mode) to fill the window with the page's video -->
     <EmbeddedResource Include="Player\focus.js" LogicalName="BasicMedia.Desktop.Player.focus.js" />
     <None Remove="Player\focus.js" />

@@ -45,10 +45,11 @@ public partial class GalleryView : UserControl
         _rebuild = new Debouncer(Rebuild);
         List.ItemsSource = _rows;
         DataContextChanged += (_, _) => Attach(DataContext as GalleryVM);
-        Loaded += (_, _) => { if (_vm is null) Attach(DataContext as GalleryVM); Focus(); };
+        Loaded += (_, _) => { if (_vm is null) Attach(DataContext as GalleryVM); FocusSide(); };
         Unloaded += (_, _) => Attach(null);
         List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
         PreviewKeyDown += OnKey;
+        PreviewMouseWheel += (_, e) => { if (_vm is { IsPictures: true } vm && ZoomBar.Wheel(e, vm.Zoom, vm.ZoomMax) is { } z) vm.Zoom = z; };
     }
 
     private void Attach(GalleryVM? vm)
@@ -74,6 +75,14 @@ public partial class GalleryView : UserControl
     private void OnVm(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(GalleryVM.IsLoaded)) _rebuild.Run();
+        if (e.PropertyName is nameof(GalleryVM.IsShots)) Dispatcher.BeginInvoke(FocusSide, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Keys go to the side that is shown (pictures here, or the screenshots view).</summary>
+    private void FocusSide()
+    {
+        if (_vm?.IsShots == true) ShotsView.Focus();
+        else Focus();
     }
 
     private void Rebuild()
@@ -288,11 +297,12 @@ public partial class GalleryView : UserControl
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (_vm is not { } vm || Dialogs.OpenCount > 0) return;
+        if (_vm is not { } vm || Dialogs.OpenCount > 0 || vm.IsShots) return; // the screenshots side has its own keys
         var typing = Keyboard.FocusedElement is TextBox;
         var ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (ctrl && e.Key == Key.K) { FocusStrip(); e.Handled = true; return; }
         if (typing) return;
+        if (ZoomBar.KeyStep(e, vm.Zoom, vm.ZoomMax, GalleryVM.DefaultZoom) is { } z) { vm.Zoom = z; return; }
         switch (e.Key)
         {
             case Key.A when ctrl: vm.SelectAll(); break;

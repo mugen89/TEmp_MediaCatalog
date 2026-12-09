@@ -1,0 +1,14 @@
+<UserControl x:Class="BasicMedia.Desktop.Views.ZoomBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+             Focusable="False">
+    <Border Style="{StaticResource SegmentHost}" Padding="2,0" ToolTip="Zoom: Ctrl + mouse wheel, or Ctrl + plus / minus (Ctrl + 0 resets)">
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="OutBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE71F;" Click="Out_Click" Focusable="False" ToolTip="Smaller (Ctrl + minus)" />
+            <Slider x:Name="S" Width="104" Minimum="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" LargeChange="1"
+                    VerticalAlignment="Center" Margin="2,0" Focusable="False" Background="{DynamicResource B.BorderStrong}" />
+            <Button x:Name="InBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A3;" Click="In_Click" Focusable="False" ToolTip="Larger (Ctrl + plus)" />
+        </StackPanel>
+    </Border>
+</UserControl>

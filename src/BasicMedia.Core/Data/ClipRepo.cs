@@ -272,17 +272,22 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
     }
 
     /// <summary>All screenshots of a profile (the Screenshots page), newest first.</summary>
-    public List<Screenshot> ProfileScreenshots(long profileId)
+    public List<Screenshot> ProfileScreenshots(long profileId) => ShotsWhere("k.profile_id = @profileId", new { profileId });
+
+    /// <summary>The screenshots of one catalog's clips, newest first (with the same details as the profile's list).</summary>
+    public List<Screenshot> CatalogScreenshots(long catalogId) => ShotsWhere("i.catalog_id = @catalogId", new { catalogId });
+
+    private List<Screenshot> ShotsWhere(string where, object args)
     {
         using var c = db.Open();
-        return c.Query<Screenshot>("""
+        return c.Query<Screenshot>($"""
             SELECT s.id, s.item_id, i.catalog_id, s.path, s.t, s.created_at, k.name AS catalog_name,
                    COALESCE(NULLIF(i.title, ''), w.title, i.path, i.url) AS clip_title,
                    (i.cover_is_shot = 1 AND i.cover_path = s.path) AS is_cover, i.rating
             FROM screenshots s JOIN items i ON i.id = s.item_id JOIN catalogs k ON k.id = i.catalog_id
             LEFT JOIN web_items w ON w.id = i.web_item_id
-            WHERE k.profile_id = @profileId ORDER BY s.created_at DESC, s.id DESC
-            """, new { profileId }).ToList();
+            WHERE {where} ORDER BY s.created_at DESC, s.id DESC
+            """, args).ToList();
     }
 
     public Screenshot AddScreenshot(long itemId, byte[] jpeg, double t)

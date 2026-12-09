@@ -19,7 +19,25 @@ public sealed partial class CatalogVM : PageVM
     private bool _opened;
     private bool _loading;
 
-    public CatalogVM(long id) { Id = id; }
+    public CatalogVM(long id)
+    {
+        Id = id;
+        Shots = new ScreenshotsVM(catalogId: id) { Owner = this };
+        Shots.Changed += (_, _) => _ = ActivateAsync(); // a cover changed or a screenshot went: the clips show it
+    }
+
+    /// <summary>The catalog's screenshots (newest first), for its Screenshots strip.</summary>
+    public ScreenshotsVM Shots { get; }
+
+    /// <summary>The Gallery and Screenshots strips' picture height: an index into <see cref="StripSteps"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StripSize), nameof(StripShotWidth))]
+    private int _stripZoom = Prefs.Level("catalog.strip.zoom", DefaultStripZoom, StripSteps.Length - 1);
+    public static readonly double[] StripSteps = [72, 96, 128, 168, 216, 280];
+    public const int DefaultStripZoom = 2;
+    public int StripZoomMax => StripSteps.Length - 1;
+    public double StripSize => StripSteps[Math.Clamp(StripZoom, 0, StripZoomMax)];
+    public double StripShotWidth => Math.Round(StripSize * 16 / 9);
+    partial void OnStripZoomChanged(int value) => Prefs.Set("catalog.strip.zoom", value.ToString());
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(IsPlaylist), nameof(NavKey))]
     private Catalog? _catalog;
@@ -186,6 +204,7 @@ public sealed partial class CatalogVM : PageVM
         Rebuild();
         PickSpotlight(keep: true);
         NotifyHero();
+        _ = Shots.ReloadAsync();
     }
 
     private void NotifyHero()
@@ -391,6 +410,18 @@ public sealed partial class CatalogVM : PageVM
         if (q.Count > 0) PlayerWindow.Play(q, 0, this);
     }
 
+    /// <summary>Several clips at once (what the page shows), side by side.</summary>
+    [RelayCommand]
+    private void PlayTogether() => GridWindow.Open(VisibleOrder(), this);
+
+    /// <summary>The selected clips at once, side by side (one selected: it comes first, then the page's other clips).</summary>
+    public void PlaySelectedTogether()
+    {
+        var picked = Selected();
+        var list = picked.Count >= 2 ? picked : picked.Concat(VisibleOrder().Except(picked)).ToList();
+        GridWindow.Open(list, this);
+    }
+
     [RelayCommand] private void PlayNext() { if (NextUp is not null) Play(NextUp); }
     [RelayCommand] private void PlaySpotlight() { if (Spotlight is not null) Play(Spotlight); }
 
@@ -401,6 +432,7 @@ public sealed partial class CatalogVM : PageVM
         if (vm is null) return;
         if (Lib.Clips.Get(clipId) is { } fresh) vm.Reload(fresh);
         Recount();
+        _ = Shots.ReloadAsync(); // the player may have taken a screenshot
     }
 
     // ---- catalog edits ------------------------------------------------------------------------

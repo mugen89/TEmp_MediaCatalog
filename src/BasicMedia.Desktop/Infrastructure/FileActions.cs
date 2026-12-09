@@ -41,6 +41,45 @@ public static class FileActions
     }
 
     /// <summary>
+    /// Takes files out of the library after asking: they come off the Dump, and every clip that plays them (in any
+    /// catalog, playlist or profile) goes too. The files stay on disk unless the box to recycle them is ticked. Returns
+    /// false when cancelled.
+    /// </summary>
+    public static async Task<bool> DeleteFromLibraryAsync(IReadOnlyCollection<string> files)
+    {
+        var list = files.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (list.Count == 0) return false;
+        var clips = await Task.Run(() => App.Lib.FileRefs.ClipsUsing(list));
+        var one = list.Count == 1;
+        var what = one ? $"“{LinkActions.Short(Path.GetFileName(list[0]), 70)}”" : $"These {list.Count:N0} files";
+        var f = new Form();
+        f.Note(clips == 0
+            ? $"{what} {(one ? "comes" : "come")} off the Dump. No catalog or playlist plays {(one ? "it" : "them")}."
+            : $"{what} {(one ? "comes" : "come")} off the Dump, and {(clips == 1 ? "the clip that plays it leaves its catalog" : $"the {clips:N0} clips that play {(one ? "it" : "them")} leave their catalogs and playlists")}, "
+              + "with ratings, notes, screenshots and bookmarks.");
+        var recycle = f.Check(one ? "Also send the file to the Recycle Bin" : "Also send the files to the Recycle Bin", false,
+            one ? "Leave this off to keep the file on disk: only the library forgets it." : "Leave this off to keep the files on disk: only the library forgets them.");
+        if (!await Dialogs.Show(one ? "Delete the file from the library?" : $"Delete {list.Count:N0} files from the library?", f.Panel, "Delete", danger: true, width: 540))
+            return false;
+
+        List<string> gone = [];
+        if (recycle())
+        {
+            var owner = Application.Current.MainWindow is { } w ? new WindowInteropHelper(w).Handle : IntPtr.Zero;
+            gone = Recycle(list, owner);
+        }
+        var kept = list.Except(gone, StringComparer.OrdinalIgnoreCase).ToList();
+        var removed = await Task.Run(() => App.Lib.FileRefs.Forget(gone) + App.Lib.FileRefs.Forget(kept, index: false));
+        var head = one ? $"Deleted “{LinkActions.Short(Path.GetFileName(list[0]), 50)}” from the library" : $"Deleted {list.Count:N0} files from the library";
+        var tail = removed == 0 ? "" : $" ({LinkActions.Count(removed, "clip", "clips")})";
+        if (!recycle()) ShellVM.Instance.Toast(head + tail, "ok");
+        else if (kept.Count == 0) ShellVM.Instance.Toast($"{head}{tail}; {(one ? "the file is" : "the files are")} in the Recycle Bin", "ok");
+        else ShellVM.Instance.Toast($"{head}{tail}; {kept.Count:N0} stayed on disk (in use, or the deletion was cancelled)", "error");
+        ShellVM.Instance.RefreshDumpCount();
+        return true;
+    }
+
+    /// <summary>
     /// Moves files to the Recycle Bin through the Windows shell. Where a file can't be recycled, Windows asks before
     /// deleting it for good. Returns the files that are gone afterwards (missing ones count as gone).
     /// </summary>

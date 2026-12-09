@@ -32,7 +32,7 @@
                     <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
                 </Border>
                 <!-- completion + count (top-right) -->
-                <Border Style="{StaticResource Pill}" Margin="9" VerticalAlignment="Top" HorizontalAlignment="Right">
+                <Border Style="{StaticResource Pill}" Margin="9" VerticalAlignment="Top" HorizontalAlignment="Right" ToolTip="{Binding CountTip}">
                     <StackPanel Orientation="Horizontal">
                         <c:Ring Width="12" Height="12" Thickness="2" Value="{Binding Completion}" Fill="{DynamicResource B.Accent}" Margin="0,0,5,0"
                                 Visibility="{Binding ShowRing, Converter={StaticResource Vis}}" />
@@ -90,7 +90,7 @@
                         <ColumnDefinition Width="56" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="140" />
                         <ColumnDefinition Width="90" />
                         <ColumnDefinition Width="110" />
                         <ColumnDefinition Width="Auto" />
@@ -101,9 +101,12 @@
                         <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
                     </StackPanel>
                     <TextBlock Grid.Column="2" Text="{Binding Category}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent" ToolTip="{Binding CountTip}">
                         <c:Ring Width="14" Height="14" Value="{Binding Completion}" Fill="{DynamicResource B.Accent}" Track="{DynamicResource B.Surface3}" Margin="0,0,6,0" />
                         <TextBlock Text="{Binding CountText}" Style="{StaticResource Dim}" />
+                        <TextBlock Text="&#xEB9F;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.TextMute}" Margin="12,0,5,0"
+                                   VerticalAlignment="Center" Visibility="{Binding HasImages, Converter={StaticResource Vis}}" />
+                        <TextBlock Text="{Binding ImageCount}" Style="{StaticResource Dim}" Visibility="{Binding HasImages, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <c:StarRating Grid.Column="4" Value="{Binding Rating, Mode=OneWay}" IsReadOnly="True" StarSize="11" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="5" Text="{Binding UpdatedAgo}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
@@ -170,6 +173,11 @@
                         <ComboBoxItem Content="★ 4 or more" />
                         <ComboBoxItem Content="★ 5" />
                     </ComboBox>
+                    <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ClipCountChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                              SelectedValue="{Binding ClipCount}" ToolTip="How many clips" />
+                    <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ImageCountChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                              SelectedValue="{Binding ImageCount}" ToolTip="How many images in the gallery"
+                              Visibility="{Binding IsCatalogs, Converter={StaticResource Vis}}" />
                     <Button Style="{StaticResource BtnGhost}" Content="Clear filters" c:Ui.Icon="&#xE894;" Command="{Binding ClearFiltersCommand}" Margin="0,0,6,6"
                             Visibility="{Binding HasFilters, Converter={StaticResource Vis}}" />
                 </WrapPanel>

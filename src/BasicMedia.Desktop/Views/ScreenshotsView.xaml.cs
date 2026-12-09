@@ -45,6 +45,17 @@ public partial class ScreenshotsView : UserControl
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as ScreenshotsVM); Focus(); };
         Unloaded += (_, _) => Attach(null);
         List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+        PreviewMouseWheel += (_, e) => { if (_vm is { } vm && ZoomBar.Wheel(e, vm.Zoom, vm.ZoomMax) is { } z) vm.Zoom = z; };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (_vm is not { } vm || Dialogs.OpenCount > 0 || Keyboard.FocusedElement is TextBox) return;
+            if (ZoomBar.KeyStep(e, vm.Zoom, vm.ZoomMax, ScreenshotsVM.DefaultZoom) is { } z) vm.Zoom = z;
+        };
+    }
+
+    private void Slideshow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is { View.Count: > 0 } vm) vm.Open(vm.View[0], slideshow: true);
     }
 
     private void Attach(ScreenshotsVM? vm)
@@ -123,11 +134,15 @@ public partial class ScreenshotsView : UserControl
     {
         if (sender is not FrameworkElement { DataContext: ShotVM s } fe || _vm is not { } vm) return;
         e.Handled = true;
-        Menus.Show(fe,
+        Menus.Show(fe, MenuFor(vm, s));
+    }
+
+    /// <summary>A screenshot's menu (here and in a catalog page's Screenshots strip).</summary>
+    public static IEnumerable<object?> MenuFor(ScreenshotsVM vm, ShotVM s) =>
         [
             Menus.Item($"Play from {s.TimeText}", Glyph.Play, () => _ = vm.Play(s)),
             Menus.Item("Play the clip", Glyph.Video, () => _ = vm.Play(s, fromShot: false)),
-            Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(s)),
+            vm.Owner is null ? Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(s)) : null,
             Menus.Sep(),
             Menus.Item("View", Glyph.View, () => vm.Open(s)),
             s.IsCover
@@ -138,6 +153,5 @@ public partial class ScreenshotsView : UserControl
             Menus.Sep(),
             Menus.Item("Save a copy…", Glyph.Save, () => _ = PictureExport.SaveCopyAsync(s.Src)),
             Menus.Item("Delete…", Glyph.Delete, () => _ = vm.Delete(s)),
-        ]);
-    }
+        ];
 }

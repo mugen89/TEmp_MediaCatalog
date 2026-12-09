@@ -26,11 +26,11 @@ public sealed class MediaServer : IDisposable
     /// <summary>Is this a request for the media server (the player must not block or intercept it)?</summary>
     public bool IsStream(string uri) => uri.StartsWith(_streams.Origin + "/", StringComparison.Ordinal);
 
-    /// <summary>Answers a https://bm.local request.</summary>
+    /// <summary>Answers a https://bm.local request: the player's page, or the page that plays clips together.</summary>
     public void Handle(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var path = new Uri(e.Request.Uri).AbsolutePath.Trim('/');
-        if (path == "player.html" && Assembly.GetExecutingAssembly().GetManifestResourceStream("BasicMedia.Desktop.Player.player.html") is { } s)
+        if (path is "player.html" or "grid.html" && Assembly.GetExecutingAssembly().GetManifestResourceStream($"BasicMedia.Desktop.Player.{path}") is { } s)
             e.Response = env.CreateWebResourceResponse(s, 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
         else
             e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", "");

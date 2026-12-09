@@ -539,6 +539,16 @@ public sealed partial class DumpVM : PageVM, IAssignHost
         PlayerWindow.Play(queue.Select(e => e.ToClipVM()).ToList(), Math.Max(0, queue.IndexOf(start)), null);
     }
 
+    /// <summary>Several at once, side by side: the selection (two or more), else everything shown.</summary>
+    [RelayCommand]
+    private void PlayTogether()
+    {
+        var picked = View.Where(e => e.IsSelected && e.Playable).ToList();
+        var list = picked.Count >= 2 ? picked : View.Where(e => e.Playable).ToList();
+        if (list.Count == 0) { Shell.Toast("Nothing here can be played"); return; }
+        GridWindow.Open(list.Select(e => e.ToClipVM()).ToList(), null, "Play together · Dump");
+    }
+
     /// <summary>Play everything shown, from the first selected (or the top).</summary>
     [RelayCommand]
     private void PlayAll()
@@ -586,8 +596,8 @@ public sealed partial class DumpVM : PageVM, IAssignHost
     }
 
     /// <summary>
-    /// The Delete key: links are deleted from the library (after asking; their catalog clips go too) and files come off
-    /// the Dump (the files themselves are never deleted).
+    /// The Delete key: links and files are deleted from the library, each after asking, and their catalog clips go too.
+    /// Files stay on disk unless the box to recycle them is ticked ("Off the Dump" only takes things off the Dump).
     /// </summary>
     public async Task RemoveAsync(IReadOnlyList<DumpEntryVM> entries)
     {
@@ -598,8 +608,8 @@ public sealed partial class DumpVM : PageVM, IAssignHost
             var used = links.Sum(e => e.Link!.UsedIn);
             if (!await LinkActions.DeleteAsync(links.Select(e => e.Link!).ToList(), used)) return;
         }
-        if (files.Count > 0) await TakeOffAsync(files);
-        else await ReloadAsync();
+        if (files.Count > 0) await FileActions.DeleteFromLibraryAsync(files.Select(e => e.File!.Path).ToList());
+        await ReloadAsync();
         Shell.RefreshDumpCount();
     }
 

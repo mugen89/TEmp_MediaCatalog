@@ -53,6 +53,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
     `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals). It never deletes a file on disk;
     the Desktop's `FileActions.DeleteFromDiskAsync` does that, through the Recycle Bin (`SHFileOperation`).
+    `Forget(files, index: false)` keeps the Folders index rows (the Dump's "Delete from the library" when the file
+    stays on disk). `FindMissing` (Settings › Maintenance) collects every path the library points at (clips, Dump
+    marks, index rows; all profiles), skips paths on a drive root that doesn't exist (counted as `Offline`) and returns
+    those whose file is gone, with counts; the UI backs up, then calls `Forget`.
   - `AssetVault` (`Library.Vault`): the app's own pictures (`assets/` and the link thumbnails in `cache/web/`) are sealed
     with AES-256-GCM: magic `89 42 4D 58 0D 0A 1A 0A`, version, 4-byte key id, nonce, tag, ciphertext. File names don't
     change, so no path in the DB moves. Write pictures only through it (`WriteAllBytes`, `CopyIn`); read through
@@ -140,6 +144,16 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     "play from here" on a screenshot.
   - `focus.js` (embedded, injected only for page plans, runs in every frame): once the main video plays, its player
     fills the window and the rest of the page is hidden; an iframe player asks its parent to show the iframe.
+  - `GridWindow` + `grid.html` (embedded, served by `MediaServer` like `player.html`): **Play together**, 2–9 clips at
+    once. `GridWindow.Open(pool, owner, title, slots)` reuses one window. Tiles are filled from the pool in order
+    (`NextFromPool`: not shown yet, not `IsMissing`); each tile resolves its own `PlaybackPlan` (resolves run in
+    parallel; the plan caches are concurrent). The page lays the tiles out for the most picture (16:9) at the window's
+    size, keeps every tile muted except the heard one (`hear`), and has its own YouTube bridge per tile (`mute=1` until
+    heard, `mute`/`unMute` commands, loop by `seekTo 0`). It never writes `bm.volume`/`bm.muted` (the player's), and
+    the grid saves no progress: ratings, favorite, watched and screenshots go through `ClipRepo` like the player's.
+    Video screenshots are a canvas JPEG saved as is; embeds hide the tile's overlay (`capturing`) and the app crops
+    `CapturePreviewAsync` to the tile (CSS px × zoom × pixels per DIP). The clips panel sits beside the web view (WPF
+    can't draw over it). Blocking as in the player, with each embed's site exempt. Prefs: `grid.slots`, `grid.loop`.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
     `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
@@ -148,6 +162,14 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `UpdatesVM` is the updater UI and logic.
   - `ScreenshotsVM`/`ScreenshotsView`: the Screenshots page (`ClipRepo.ProfileScreenshots`, with `IsCover` and the
     clip's `Rating`; the container's shuffle across catalogs). `Views/ClipShots`: one clip's screenshots panel.
+    `ScreenshotsVM(catalogId)` is one catalog's screenshots (`ClipRepo.CatalogScreenshots`, all, newest first), the
+    catalog page's Screenshots strip (`CatalogVM.Shots`, row `shots`, shown only when it has some; its `Changed` event
+    reloads the page). `ScreenshotsVM(embedded: true)` is the Gallery's Screenshots side (`GalleryVM.Show`/`Shots`,
+    pref `gallery.show`): the Gallery hosts a `ScreenshotsView` whose header then shows the Pictures / Screenshots switch.
+  - `Views/ZoomBar`: the − / slider / + zoom control (`Level`, `Max`) with `ZoomBar.Wheel` (Ctrl + wheel) and
+    `ZoomBar.KeyStep` (Ctrl + plus / minus / 0) for the page's handlers. Zoom levels index a step table:
+    `GalleryVM.ZoomSteps` (row heights, pref `gallery.zoom`), `ScreenshotsVM.ZoomSteps` (tile widths, `shots.zoom`),
+    `CatalogVM.StripSteps` (both strips of a catalog page, `catalog.strip.zoom`). Old S/M/L prefs are carried over.
   - `RankingsVM`/`RankingsView`: ELO battles and standings. `ClipRepo.DrawBattle` (ranked: fewest `elo_matches`
     first; random: `random()`; different catalogs first, then backfill; `RankFilter`; catalogs with
     `exclude_from_rankings` only when battled alone), `ApplyBattle` (the pick beats each other clip in turn, K=32),
@@ -164,7 +186,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     the data format `AssignPanel.DragFormat` with the host page as the value.
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
-  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
+  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.zoom`, `catalog.strip.zoom`, `grid.*`, `web.layout`, `web.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
     `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
@@ -199,8 +221,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   header, or canvas screenshots of streams break.
 - Runtime 158 plays HLS natively; DASH and HEVC do not play.
 - `AddScriptToExecuteOnDocumentCreatedAsync` runs in iframes too; `NavigationStarting` fires only for the top level.
-- A syntax error anywhere in `player.html`'s script silently breaks all built-in playback (the page never posts
-  `ready`). Run `node --check` on the script after editing; watch for apostrophes inside single-quoted strings.
+- A syntax error anywhere in `player.html`'s (or `grid.html`'s) script silently breaks all built-in playback (the page
+  never posts `ready`). Run `node --check` on the script after editing; watch for apostrophes inside single-quoted strings.
 
 ## WPF traps (learned the hard way)
 

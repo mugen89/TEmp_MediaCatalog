@@ -98,6 +98,8 @@ public sealed class CatalogCard
     public string? UpdatedAt { get; set; }
     public int ItemCount { get; set; }
     public int WatchedCount { get; set; }
+    /// <summary>Pictures in the catalog's gallery.</summary>
+    public int ImageCount { get; set; }
     /// <summary>Up to 12 gallery image paths (for the collage when there is no cover).</summary>
     public List<string> Thumbs { get; set; } = [];
     public List<string> Tags { get; set; } = [];

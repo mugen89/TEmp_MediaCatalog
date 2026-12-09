@@ -91,6 +91,8 @@ public partial class TournamentsView : UserControl
 
     // ---- the match ----
 
+    private void SideBySide_Click(object sender, RoutedEventArgs e) => _vm?.WatchTogether();
+
     private void Watch_Click(object sender, MouseButtonEventArgs e)
     {
         if (Item<ContenderVM>(sender) is { } side) _vm?.Watch(side);

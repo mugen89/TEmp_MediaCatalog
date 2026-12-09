@@ -26,7 +26,8 @@ public static class DevShot
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
                                      "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
-                                     "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament";
+                                     "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
+                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -53,6 +54,7 @@ public static class DevShot
                 {
                     if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
                     if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
+                    if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -102,6 +104,38 @@ public static class DevShot
         PlayerWindow.Play([new ClipVM(clip)], 0, null);
         await Task.Delay(TimeSpan.FromSeconds(args.Wait));
         return PlayerWindow.Instance is { } pw ? $"ok   {file} | {await pw.DevCaptureAsync(file)}" : "fail player: no window";
+    }
+
+    /// <summary>
+    /// Play together: <c>--play &lt;video file&gt;</c> becomes a clip of the first catalog and plays in four tiles
+    /// (named Test pattern 1–4), with that catalog's other clips to choose from. After <c>--wait</c> seconds tile 1
+    /// shows its bar, tile 2 takes a screenshot (saved on the clip) and the window is saved. grid-panel also opens the
+    /// clips panel for tile 3; grid-9 plays nine tiles (the catalog's clips after the four). It changes the library under --data.
+    /// </summary>
+    private static async Task<string> GridShot(StartupArgs args, string file, string theme, string shot)
+    {
+        if (args.Play is not { Length: > 0 } target || !File.Exists(target)) return $"skip {shot}: give --play <video file>";
+        ThemeManager.Apply(theme);
+        var lib = App.Lib;
+        if ((ShellVM.Instance.Profile ?? lib.Profiles.All().FirstOrDefault()) is not { } profile
+            || lib.Catalogs.Cards(profile.Id).FirstOrDefault() is not { } card) return $"skip {shot}: no catalog";
+        var path = Path.GetFullPath(target);
+        lib.Clips.AssignFiles(card.Id, [path]);
+        var clip = lib.Clips.ForCatalog(card.Id).Last(c => string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase));
+        var tiles = Enumerable.Range(1, 4).Select(k => new ClipVM(lib.Clips.Get(clip.Id)!) { Title = $"Test pattern {k}" }).ToList();
+        var others = lib.Clips.ForCatalog(card.Id).Where(c => c.Id != clip.Id).Take(12).Select(c => new ClipVM(c));
+        GridWindow.Open([.. tiles, .. others], null, "Play together · Demo", slots: shot == "grid-9" ? 9 : 4);
+        await Task.Delay(TimeSpan.FromSeconds(args.Wait));
+        if (GridWindow.Instance is not { } gw) return $"fail {shot}: no window";
+        var before = lib.Clips.Screenshots(clip.Id).Count;
+        gw.DevPin(0);
+        gw.DevShot(1);
+        if (shot == "grid-panel") gw.DevOpenPanel(2);
+        await Task.Delay(1500);
+        var after = lib.Clips.Screenshots(clip.Id).Count;
+        var note = await gw.DevCaptureAsync(file);
+        gw.Close();
+        return $"ok   {file} | {note} | screenshots of the clip: {before} -> {after}";
     }
 
     /// <summary>
@@ -209,6 +243,15 @@ public static class DevShot
         "tournament-standings" => ("tournaments", "tourn-standings"),
         "tournament-history" => ("tournaments", "tourn-history"),
         "catalog-tournament" => ("catalog-general", "tourn-catalog"),
+        "web-tiles" => ("web", "web-tiles"),
+        "gallery-shots" => ("gallery", "gallery-shots"),
+        "gallery-zoom" => ("gallery", "gallery-zoom"),
+        "screenshots-zoom" => ("screenshots", "shots-zoom"),
+        "catalog-shots" => ("catalog-general", "catalog-shots"),
+        "home-counts" => ("home", "home-counts"),
+        "settings-maint" => ("settings", "maint"),
+        "settings-missing" => ("settings", "maint-missing"),
+        "dump-delete" => ("dump", "dump-delete"),
         _ => (shot, null),
     };
 
@@ -318,6 +361,75 @@ public static class DevShot
                 if (extra == "seal-pictures") _ = s.SealPicturesCommand.ExecuteAsync(null); // the dialog (or "nothing to encrypt")
                 await Task.Delay(400);
                 return $"{s.FileRefsText} | {s.PicturesText} | {s.SealText}";
+            }
+            case "web-tiles" when page is WebLinksVM w:
+                w.Layout = "grid";
+                await Task.Delay(300);
+                return $"{w.Items.Count} links, {w.Size} tiles";
+            case "gallery-shots" when page is GalleryVM g:
+                g.Show = "screenshots";
+                for (var i = 0; i < 60 && !g.Shots.IsLoaded; i++) await Task.Delay(50);
+                return g.Shots.Summary;
+            case "gallery-zoom" when page is GalleryVM g:
+                g.Show = "pictures";
+                g.Zoom = 1;
+                return $"zoom {g.Zoom}: rows {g.RowHeight}px";
+            case "shots-zoom" when page is ScreenshotsVM s:
+                s.Zoom = 7;
+                return $"zoom {s.Zoom}: tiles from {s.TileWidth}px";
+            case "catalog-shots" when page is CatalogVM c:
+            {
+                // the catalog with the most screenshots, scrolled to its Gallery and Screenshots strips
+                var best = App.Lib.Clips.ProfileScreenshots(shell.Profile!.Id).Where(s => s.CatalogId is not null)
+                    .GroupBy(s => s.CatalogId!.Value).OrderByDescending(x => x.Count()).FirstOrDefault();
+                if (best is not null && best.Key != c.Id)
+                {
+                    c = new CatalogVM(best.Key);
+                    shell.Go(c);
+                }
+                for (var i = 0; i < 80 && !(c.Catalog is not null && c.Shots.IsLoaded); i++) await Task.Delay(50);
+                await Task.Delay(400);
+                var main = Application.Current.MainWindow;
+                if (Find<System.Windows.Controls.ContentPresenter>(main, cp => cp.Content is PageRow { Kind: "gallery" } r && ReferenceEquals(r.Page, c)) is { } row
+                    && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, c) && v.ScrollableHeight > 0) is { } sv)
+                    sv.ScrollToVerticalOffset(sv.VerticalOffset + row.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 8);
+                return $"{c.Shots.Count} screenshots, {c.Gallery.Count} pictures, strip zoom {c.StripZoom}";
+            }
+            case "home-counts" when page is HomeVM h:
+            {
+                foreach (var range in new[] { "5-9", "10-24", "1-4", "25-49" })
+                {
+                    h.ClipCount = range;
+                    await Task.Delay(200);
+                    if (h.Tiles.Count > 1) break;
+                }
+                h.Sort = "fewitems";
+                await Task.Delay(200);
+                return $"clips {h.ClipCount}: {h.Tiles.Count} catalogs";
+            }
+            case "maint" or "maint-missing" when page is SettingsVM s:
+            {
+                await Task.Delay(300);
+                var main = Application.Current.MainWindow;
+                if (Find<System.Windows.Controls.TextBlock>(main, t => t.Text == "Maintenance") is { } title
+                    && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
+                    sv.ScrollToVerticalOffset(sv.VerticalOffset + title.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 40);
+                if (extra == "maint-missing")
+                {
+                    _ = s.CleanMissingCommand.ExecuteAsync(null); // the dialog; closed (cancelled) after the shot
+                    await Task.Delay(800);
+                }
+                return s.MissingText;
+            }
+            case "dump-delete" when page is DumpVM d:
+            {
+                d.UnfiledOnly = false;
+                await Task.Delay(200);
+                if (d.View.FirstOrDefault(e => e.IsFile) is not { } f) return null;
+                d.SelectOnly(f);
+                _ = d.RemoveAsync([f]); // the dialog; closed (cancelled) after the shot
+                await Task.Delay(300);
+                return "";
             }
             case "clear-continue" when page is HomeVM h && h.ContinueClips.Count > 0:
             {

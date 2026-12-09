@@ -20,6 +20,9 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Content="Play all" c:Ui.Icon="&#xE768;" Command="{Binding PlayAllCommand}" ToolTip="Play what is shown, from the first selected"
                                 Visibility="{Binding HasAny, Converter={StaticResource Vis}}" />
+                        <Button Content="Together" c:Ui.Icon="&#xF0E2;" Command="{Binding PlayTogetherCommand}" Margin="8,0,0,0"
+                                ToolTip="Play together: 2 to 9 at once, side by side (the selection, or what is shown)"
+                                Visibility="{Binding HasAny, Converter={StaticResource Vis}}" />
                         <Button Content="Add files" c:Ui.Icon="&#xE8B7;" Command="{Binding AddFilesCommand}" Margin="8,0,0,0"
                                 ToolTip="Put local video, audio or picture files on the Dump (they stay where they are)" />
                         <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8A0;" IsChecked="{Binding ShowStrip}" Margin="8,0,0,0"
@@ -291,12 +294,12 @@
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="{Binding SelectionText}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="6,0,14,0" Foreground="{DynamicResource B.Text}" />
                     <Button Content="Play" c:Ui.Icon="&#xE768;" Command="{Binding PlayAllCommand}" ToolTip="Play from the first selected (Enter)" />
+                    <Button Content="Together" c:Ui.Icon="&#xF0E2;" Command="{Binding PlayTogetherCommand}" Margin="6,0,0,0" ToolTip="Play the selection at once, side by side" />
                     <Button Content="File into…" c:Ui.Icon="&#xE8B9;" Click="FileInto_Click" Margin="6,0,0,0" ToolTip="Pick a catalog in the strip (Ctrl+K)" />
                     <Button Content="Off the Dump" c:Ui.Icon="&#xE7B8;" Command="{Binding TakeOffSelectedCommand}" Margin="6,0,0,0"
                             ToolTip="Links go back to the Inbox; files come off the Dump (the files stay where they are)" />
                     <Button Content="Delete…" Style="{StaticResource BtnDanger}" c:Ui.Icon="&#xE74D;" Command="{Binding RemoveSelectedCommand}" Margin="6,0,0,0"
-                            ToolTip="Delete the selected links from the library (Del). Files only come off the Dump."
-                            Visibility="{Binding HasSelectedLinks, Converter={StaticResource Vis}}" />
+                            ToolTip="Delete the selection from the library (Del): their catalog clips go too. Files stay on disk unless you tick the Recycle Bin box." />
                     <Button Content="Select all" Style="{StaticResource BtnGhost}" Command="{Binding SelectAllCommand}" Margin="6,0,0,0" ToolTip="Ctrl+A" />
                     <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Command="{Binding ClearSelectionCommand}" Margin="2,0,0,0" />
                 </StackPanel>

@@ -581,6 +581,14 @@ public sealed partial class TournamentsVM : PageVM
     }
 
     /// <summary>Watch a contender in the player, with the other one next in its queue.</summary>
+    /// <summary>Both clips of the match at once, side by side.</summary>
+    public void WatchTogether()
+    {
+        var clips = new[] { SideA?.Clip, SideB?.Clip }.OfType<ClipVM>().ToList();
+        if (clips.Count == 0) return;
+        GridWindow.Open(clips, null, MatchLabel.Length > 0 ? $"Play together · {MatchLabel}" : null, slots: 2);
+    }
+
     public void Watch(ContenderVM side)
     {
         if (side.Clip is not { } clip)

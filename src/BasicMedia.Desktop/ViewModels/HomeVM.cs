@@ -31,6 +31,9 @@ public sealed partial class CatalogTileVM : ObservableObject
     public string? Category => Card.CategoryName;
     public int ItemCount => Card.ItemCount;
     public int WatchedCount => Card.WatchedCount;
+    public int ImageCount => Card.ImageCount;
+    public bool HasImages => Card.ImageCount > 0;
+    public string CountTip => $"{Card.ItemCount:N0} {(Card.ItemCount == 1 ? "clip" : "clips")}, {Card.WatchedCount:N0} watched · {Card.ImageCount:N0} {(Card.ImageCount == 1 ? "image" : "images")} in the gallery";
     public double Completion => Card.ItemCount == 0 ? 0 : (double)Card.WatchedCount / Card.ItemCount;
     public bool ShowRing => Card.WatchedCount > 0;
     public string Subtitle
@@ -87,6 +90,10 @@ public sealed partial class HomeVM : PageVM
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _sort = "recent";
+    /// <summary>How many clips a catalog has: "any", or a range key of <see cref="CountOptions"/>.</summary>
+    [ObservableProperty] private string _clipCount = "any";
+    /// <summary>How many gallery images a catalog has: "any", or a range key of <see cref="CountOptions"/>.</summary>
+    [ObservableProperty] private string _imageCount = "any";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles))]
     private string _tileStyle = "poster";
     public bool IsTiles => TileStyle != "list";
@@ -111,8 +118,24 @@ public sealed partial class HomeVM : PageVM
     public Size ItemSize => new(TileWidth + 14, TileHeight + 14);
 
     public static readonly (string Value, string Label)[] SortOptions =
-        [("recent", "Recently updated"), ("opened", "Recently opened"), ("name", "Name A–Z"), ("items", "Most items"), ("category", "Category"), ("rating", "Rating")];
+        [("recent", "Recently updated"), ("opened", "Recently opened"), ("name", "Name A–Z"), ("items", "Most items"), ("fewitems", "Fewest items"),
+         ("images", "Most images"), ("fewimages", "Fewest images"), ("category", "Category"), ("rating", "Rating")];
     public IEnumerable<KeyValuePair<string, string>> SortChoices => SortOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+
+    /// <summary>The count filters' ranges (key, lowest, highest).</summary>
+    public static readonly (string Key, int Min, int Max)[] CountOptions =
+        [("any", 0, int.MaxValue), ("0", 0, 0), ("1-4", 1, 4), ("5-9", 5, 9), ("10-24", 10, 24), ("25-49", 25, 49), ("50+", 50, int.MaxValue)];
+    private static string RangeLabel(string key, string one, string many) => key switch
+    {
+        "any" => $"Any number of {many}",
+        "0" => $"No {many}",
+        "50+" => $"50 or more {many}",
+        _ => $"{key.Replace("-", "–")} {many}",
+    };
+    public IEnumerable<KeyValuePair<string, string>> ClipCountChoices => CountOptions.Select(o => new KeyValuePair<string, string>(o.Key, RangeLabel(o.Key, "clip", Kind == "playlist" ? "items" : "clips")));
+    public IEnumerable<KeyValuePair<string, string>> ImageCountChoices => CountOptions.Select(o => new KeyValuePair<string, string>(o.Key, RangeLabel(o.Key, "image", "images")));
+    private static bool InRange(string key, int n) => CountOptions.FirstOrDefault(o => o.Key == key) is { Key: not null } o ? n >= o.Min && n <= o.Max : true;
+
     public static readonly int[] RatingOptions = [0, 1, 2, 3, 4, 5];
 
     public override async Task ActivateAsync()
@@ -149,6 +172,8 @@ public sealed partial class HomeVM : PageVM
     partial void OnMinRatingChanged(int value) => Apply(save: true);
     partial void OnGroupedChanged(bool value) => Apply(save: true);
     partial void OnCategoryIdChanged(long? value) => Apply(save: true);
+    partial void OnClipCountChanged(string value) => Apply(save: true);
+    partial void OnImageCountChanged(string value) => Apply(save: true);
 
     [RelayCommand]
     private void PickCategory(ChipVM chip)
@@ -170,13 +195,14 @@ public sealed partial class HomeVM : PageVM
     private void ClearFilters()
     {
         _loading = true;
-        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; _tags.Clear();
+        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; ClipCount = "any"; ImageCount = "any"; _tags.Clear();
         foreach (var t in TagChips) t.IsChecked = false;
         _loading = false;
         Apply(save: true);
     }
 
-    public bool HasFilters => !string.IsNullOrWhiteSpace(Search) || FavoritesOnly || MinRating > 0 || CategoryId is not null || _tags.Count > 0;
+    public bool HasFilters => !string.IsNullOrWhiteSpace(Search) || FavoritesOnly || MinRating > 0 || CategoryId is not null || _tags.Count > 0
+                              || ClipCount != "any" || ImageCount != "any";
 
     private void Apply(bool save = false)
     {
@@ -186,6 +212,8 @@ public sealed partial class HomeVM : PageVM
         if (CategoryId is long cid) q = cid == -1 ? q.Where(t => t.Card.CategoryId is null) : q.Where(t => t.Card.CategoryId == cid);
         if (FavoritesOnly) q = q.Where(t => t.Favorite);
         if (MinRating > 0) q = q.Where(t => t.Rating >= MinRating);
+        if (ClipCount != "any") q = q.Where(t => InRange(ClipCount, t.ItemCount));
+        if (ImageCount != "any") q = q.Where(t => InRange(ImageCount, t.ImageCount));
         if (_tags.Count > 0) q = q.Where(t => _tags.All(tag => t.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)));
         var s = Search.Trim();
         if (s.Length > 0)
@@ -197,6 +225,9 @@ public sealed partial class HomeVM : PageVM
             "opened" => q.OrderByDescending(t => t.Card.LastOpenedAt ?? ""),
             "name" => q.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
             "items" => q.OrderByDescending(t => t.ItemCount),
+            "fewitems" => q.OrderBy(t => t.ItemCount).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
+            "images" => q.OrderByDescending(t => t.ImageCount).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
+            "fewimages" => q.OrderBy(t => t.ImageCount).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
             "category" => q.OrderBy(t => t.Category ?? "￿", StringComparer.CurrentCultureIgnoreCase).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
             "rating" => q.OrderByDescending(t => t.Rating).ThenByDescending(t => t.Card.UpdatedAt),
             _ => q.OrderByDescending(t => t.Card.UpdatedAt ?? ""),
@@ -233,6 +264,8 @@ public sealed partial class HomeVM : PageVM
             Grouped = S("grouped") == "true";
             FavoritesOnly = S("favorites") == "true";
             MinRating = int.TryParse(S("minRating"), out var r) ? r : 0;
+            ClipCount = CountOptions.Any(o => o.Key == S("clips")) ? S("clips")! : "any";
+            ImageCount = CountOptions.Any(o => o.Key == S("images")) ? S("images")! : "any";
             var cat = S("category");
             if (long.TryParse(cat, out var id)) CategoryId = id;
             else if (!string.IsNullOrEmpty(cat) && Shell.Profile is { } p)
@@ -251,6 +284,8 @@ public sealed partial class HomeVM : PageVM
         prefs[P("grouped")] = Grouped ? "true" : "false";
         prefs[P("favorites")] = FavoritesOnly ? "true" : "false";
         prefs[P("minRating")] = MinRating.ToString();
+        prefs[P("clips")] = ClipCount;
+        prefs[P("images")] = ImageCount;
         prefs[P("category")] = CategoryId?.ToString() ?? "";
         p.Prefs = Json.Write(prefs);
         Lib.Profiles.SavePrefs(p.Id, p.Prefs);

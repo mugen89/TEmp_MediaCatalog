@@ -26,6 +26,14 @@
                     </StackPanel>
                 </Grid>
                 <WrapPanel Margin="0,16,0,0">
+                    <Border Style="{StaticResource SegmentHost}" Margin="0,0,10,6">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource Segment}" Content="Pictures" Padding="10,5" ToolTip="The gallery's pictures"
+                                         IsChecked="{Binding Show, Converter={StaticResource Eq}, ConverterParameter=pictures}" />
+                            <RadioButton Style="{StaticResource Segment}" Content="Screenshots" Padding="10,5" ToolTip="Screenshots taken in the player"
+                                         IsChecked="{Binding Show, Converter={StaticResource Eq}, ConverterParameter=screenshots}" />
+                        </StackPanel>
+                    </Border>
                     <TextBox Width="240" Margin="0,0,8,6" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Search names, catalogs, categories"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=150}" />
                     <ComboBox Width="200" Margin="0,0,8,6" ItemsSource="{Binding ScopeChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
@@ -33,16 +41,7 @@
                     <ComboBox Width="150" Margin="0,0,4,6" ItemsSource="{Binding SortChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
                               SelectedValue="{Binding Sort}" ToolTip="Order" />
                     <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8B1;" Margin="0,0,8,6" Command="{Binding ReshuffleCommand}" ToolTip="Shuffle again" />
-                    <Border Style="{StaticResource SegmentHost}" Margin="0,0,12,6">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton Style="{StaticResource Segment}" Content="S" ToolTip="Small" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=sm}" />
-                            <RadioButton Style="{StaticResource Segment}" Content="M" ToolTip="Medium" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=md}" />
-                            <RadioButton Style="{StaticResource Segment}" Content="L" ToolTip="Large" Padding="9,5"
-                                         IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=lg}" />
-                        </StackPanel>
-                    </Border>
+                    <v:ZoomBar Level="{Binding Zoom}" Max="{Binding ZoomMax}" Margin="0,0,12,6" />
                     <TextBlock Text="Click to view · Ctrl-click or the corner check to select · drag onto a catalog to file" Style="{StaticResource Mute}"
                                VerticalAlignment="Center" Margin="0,0,0,6" />
                 </WrapPanel>
@@ -136,7 +135,12 @@
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <Grid>
+        <!-- the screenshots side (the Pictures / Screenshots switch) -->
+        <Border Visibility="{Binding IsShots, Converter={StaticResource Vis}}">
+            <v:ScreenshotsView x:Name="ShotsView" DataContext="{Binding Shots}" />
+        </Border>
+
+        <Grid Visibility="{Binding IsPictures, Converter={StaticResource Vis}}">
             <ItemsControl x:Name="List" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" />
 
             <!-- what to do with the selection -->
@@ -170,7 +174,7 @@
             </Border>
         </Grid>
 
-        <Border Grid.Column="1" Visibility="{Binding ShowStrip, Converter={StaticResource Vis}}">
+        <Border Grid.Column="1" Visibility="{Binding StripShown, Converter={StaticResource Vis}}">
             <v:AssignPanel x:Name="Strip" DataContext="{Binding Assign}" />
         </Border>
     </Grid>

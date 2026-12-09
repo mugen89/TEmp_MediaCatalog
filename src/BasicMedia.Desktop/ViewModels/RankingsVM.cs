@@ -213,6 +213,13 @@ public sealed partial class RankingsVM : PageVM
 
     public void Play(ClipVM clip) => PlayerWindow.Play([clip], 0, null);
 
+    /// <summary>The drawn clips at once, side by side.</summary>
+    public void WatchTogether()
+    {
+        var clips = Cards.Select(c => c.Clip).ToList();
+        if (clips.Count > 0) GridWindow.Open(clips, null, slots: clips.Count);
+    }
+
     public void Rate(ClipVM clip, int value)
     {
         clip.Rating = value;

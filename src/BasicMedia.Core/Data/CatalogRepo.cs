@@ -27,7 +27,8 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
                    k.cover_path, k.backdrop_path, k.rating, k.favorite, k.exclude_from_rankings, k.page_style,
                    k.open_count, k.last_opened_at, k.created_at, k.updated_at,
                    (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id) AS item_count,
-                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) AS watched_count
+                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) AS watched_count,
+                   (SELECT COUNT(*) FROM gallery_images gi WHERE gi.catalog_id = k.id) AS image_count
             FROM catalogs k LEFT JOIN categories g ON g.id = k.category_id
             WHERE k.profile_id = @profileId AND k.kind = @kind
             ORDER BY k.updated_at DESC

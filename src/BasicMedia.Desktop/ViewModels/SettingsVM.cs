@@ -70,6 +70,10 @@ public sealed partial class SettingsVM : PageVM
     [ObservableProperty] private bool _ytDlpBusy;
     [ObservableProperty] private string _fileRefsText = "";
     [ObservableProperty] private bool _devBusy;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanCleanMissing))] private bool _maintBusy;
+    public bool CanCleanMissing => !MaintBusy;
+    [ObservableProperty] private string _missingText =
+        "Clips, Dump files and folder entries whose file is gone: moved, renamed or deleted outside BasicMedia. Files on a drive that isn't connected are left alone.";
     [ObservableProperty] private string _picturesText = "";
     [ObservableProperty] private string _sealText = "";
     [ObservableProperty] private string _sealButton = "Encrypt pictures…";
@@ -307,6 +311,71 @@ public sealed partial class SettingsVM : PageVM
         finally
         {
             DevBusy = false;
+            await LoadFileRefs();
+        }
+    }
+
+    // ---- maintenance ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// Finds every file the library points at (all profiles) that is gone from disk and, after asking, removes what
+    /// points at it: clips, Dump files and folder entries. Drives that are not connected are skipped. Backs up first.
+    /// </summary>
+    [RelayCommand]
+    private async Task CleanMissing()
+    {
+        if (MaintBusy || DevBusy) return;
+        MaintBusy = true;
+        var before = MissingText;
+        MissingText = "Checking every file the library points to…";
+        try
+        {
+            var m = await Task.Run(() => Lib.FileRefs.FindMissing());
+            var offline = m.Offline == 0 ? "" : $" {LinkActions.Count(m.Offline, "file is", "files are")} on a drive that isn't connected, so {(m.Offline == 1 ? "it was" : "they were")} left alone.";
+            if (!m.Any)
+            {
+                MissingText = $"Last check: all {LinkActions.Count(m.Checked, "file is", "files are")} where the library expects {(m.Checked == 1 ? "it" : "them")}.{offline}";
+                await Dialogs.Info("Nothing is missing", $"Every file the library points to is where it should be ({m.Checked:N0} checked).{offline}");
+                return;
+            }
+            var f = new Form();
+            var uses = new List<string>();
+            if (m.Clips > 0) uses.Add($"{LinkActions.Count(m.Clips, "clip", "clips")} in {LinkActions.Count(m.Catalogs, "catalog or playlist", "catalogs and playlists")}");
+            if (m.DumpFiles > 0) uses.Add(LinkActions.Count(m.DumpFiles, "file on the Dump", "files on the Dump"));
+            if (m.Indexed > 0) uses.Add(LinkActions.Count(m.Indexed, "entry in Folders", "entries in Folders"));
+            f.Note($"{LinkActions.Count(m.Paths.Count, "file the library points to is", "files the library points to are")} gone from disk: "
+                   + $"{string.Join(", ", uses)} {(m.Clips + m.DumpFiles + m.Indexed == 1 ? "uses" : "use")} {(m.Paths.Count == 1 ? "it" : "them")}. "
+                   + $"Cleaning up removes {(m.Clips + m.DumpFiles + m.Indexed == 1 ? "it" : "them")}; clips go with their ratings, notes, screenshots and bookmarks. "
+                   + $"A copy of the library is saved in the backups folder first.{offline}");
+            var sample = string.Join("\n", m.Paths.Take(6).Select(p => "•  " + LinkActions.Short(p, 90)))
+                         + (m.Paths.Count > 6 ? $"\n…and {m.Paths.Count - 6:N0} more" : "");
+            var list = new System.Windows.Controls.TextBlock { Text = sample, TextWrapping = System.Windows.TextWrapping.Wrap, FontSize = 12 };
+            list.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "B.TextDim");
+            f.Panel.Children.Add(list);
+            if (!await Dialogs.Show(m.Paths.Count == 1 ? "Clean up a missing file?" : $"Clean up {m.Paths.Count:N0} missing files?", f.Panel, "Clean up", danger: true, width: 600))
+            {
+                MissingText = before;
+                return;
+            }
+            var (backup, clips) = await Task.Run(() => (Lib.FileRefs.Backup("before-cleaning-up"), Lib.FileRefs.Forget(m.Paths)));
+            Shell.RefreshDumpCount();
+            MissingText = $"Last clean-up: {LinkActions.Count(m.Paths.Count, "missing file", "missing files")} taken out of the library.";
+            Shell.Toast($"Cleaned up {LinkActions.Count(m.Paths.Count, "missing file", "missing files")} ({LinkActions.Count(clips, "clip", "clips")}). A copy of the library was saved first.",
+                "ok", "Show the copy", () =>
+                {
+                    LinkActions.Reveal(backup);
+                    return Task.CompletedTask;
+                });
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            MissingText = before;
+            Shell.Toast($"Could not check the files: {e.Message}", "error");
+        }
+        finally
+        {
+            MaintBusy = false;
             await LoadFileRefs();
         }
     }
