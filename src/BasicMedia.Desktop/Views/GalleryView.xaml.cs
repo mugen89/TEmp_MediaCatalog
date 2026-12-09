@@ -279,7 +279,7 @@ public partial class GalleryView : UserControl
             v.IsAssigned && !many ? Menus.Item("Use as the catalog's backdrop", Glyph.Palette, () => vm.UseAs(v, "backdrop_path", "backdrop")) : null,
             sel.Any(x => x.IsAssigned) ? Menus.Item(many ? "Take out of their catalogs" : "Take out of the catalog", Glyph.Close, () => vm.UnassignCommand.Execute(null)) : null,
             Menus.Sep(),
-            !many ? Menus.Item("Show in folder", Glyph.Folder, () => LinkActions.Reveal(ImageLoader.ResolveFile(v.Src))) : null,
+            Menus.Item(many ? $"Export {sel.Count} pictures…" : "Save a copy…", Glyph.Save, () => _ = PictureExport.ExportAsync(sel.Select(x => x.Src).ToList())),
             Menus.Item(many ? $"Delete {sel.Count} pictures…" : "Delete…", Glyph.Delete, () => vm.DeleteSelectedCommand.Execute(null), gesture: "Del"),
         ]);
     }

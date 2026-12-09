@@ -6,12 +6,15 @@ using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BasicMedia.Core;
+using BasicMedia.Core.Data;
 
 namespace BasicMedia.Desktop.Controls;
 
 /// <summary>
 /// Decodes images off the UI thread, sized to what is shown, with a byte-budgeted LRU cache.
 /// Sources: asset-relative paths ("cat12/a.jpg"), absolute file paths, or http(s) URLs (cached under Data\cache\web).
+/// The app's own pictures are sealed (<see cref="AssetVault"/>): every file is read through <see cref="Vault"/>, which
+/// opens sealed files and passes plain ones (the user's own files, pictures from before sealing) through.
 /// </summary>
 public static class ImageLoader
 {
@@ -28,6 +31,8 @@ public static class ImageLoader
     private static HttpClient? _http;
 
     public static AppPaths? Paths { get; set; }
+    /// <summary>Opens sealed pictures and seals downloaded link thumbnails.</summary>
+    public static AssetVault? Vault { get; set; }
     /// <summary>When set, every image is replaced by a neutral placeholder (dev screenshots of private libraries).</summary>
     public static bool Placeholders { get; set; }
     /// <summary>Allow fetching web thumbnails (off = only already-cached ones).</summary>
@@ -109,16 +114,21 @@ public static class ImageLoader
         if (file is null || !File.Exists(file)) return null;
         try
         {
-            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 12);
+            using var fs = OpenFile(file);
             var frame = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
             return frame.PixelWidth > 0 && frame.PixelHeight > 0 ? (frame.PixelWidth, frame.PixelHeight) : null;
         }
         catch { return null; }
     }
 
+    /// <summary>A picture's plain bytes as a seekable stream (sealed ones are opened in memory).</summary>
+    private static Stream OpenFile(string file) => Vault is { } v
+        ? v.OpenRead(file)
+        : new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
+
     private static BitmapSource? Decode(string file, int w, int h, bool fit = false)
     {
-        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
+        using var fs = OpenFile(file);
         int pw = 0, ph = 0;
         try
         {
@@ -165,7 +175,9 @@ public static class ImageLoader
         }
     }
 
-    /// <summary>Web thumbnails are cached on disk (Data\cache\web\&lt;sha1&gt;) so the app works offline after one fetch.</summary>
+    /// <summary>
+    /// Web thumbnails are cached on disk (Data\cache\web\&lt;sha1&gt;, sealed) so the app works offline after one fetch.
+    /// </summary>
     public static Task<string?> DownloadAsync(string url, CancellationToken ct)
     {
         if (Paths is null) return Task.FromResult<string?>(null);
@@ -181,15 +193,31 @@ public static class ImageLoader
         try
         {
             using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            if (!resp.IsSuccessStatusCode) { FailedUrls[url] = 1; return null; }
-            var tmp = file + ".part";
-            await using (var fs = File.Create(tmp)) await resp.Content.CopyToAsync(fs);
-            File.Move(tmp, file, true);
+            if (!resp.IsSuccessStatusCode || resp.Content.Headers.ContentLength > MaxThumbBytes) { FailedUrls[url] = 1; return null; }
+            using var body = new MemoryStream();
+            await using (var net = await resp.Content.ReadAsStreamAsync())
+            {
+                var buffer = new byte[81920];
+                int n;
+                while ((n = await net.ReadAsync(buffer)) > 0)
+                {
+                    body.Write(buffer, 0, n);
+                    if (body.Length > MaxThumbBytes) { FailedUrls[url] = 1; return null; }
+                }
+            }
+            var bytes = body.ToArray();
+            await Task.Run(() =>
+            {
+                if (Vault is { } v) v.WriteAllBytes(file, bytes);
+                else File.WriteAllBytes(file, bytes);
+            });
             return file;
         }
         catch { FailedUrls[url] = 1; return null; }
         finally { NetGate.Release(); Downloads.TryRemove(url, out _); }
     }
+
+    private const long MaxThumbBytes = 32L * 1024 * 1024;
 
     private static string Hash(string s) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 

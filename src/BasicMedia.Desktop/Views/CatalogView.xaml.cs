@@ -195,6 +195,7 @@ public partial class CatalogView : UserControl
         [
             new("Use as cover", Glyph.Photo, i => { vm.SetCover(Of(i).Path); ShellVM.Instance.Toast("Cover set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
             new("Use as backdrop", Glyph.Palette, i => { vm.SetBackdrop(Of(i).Path); ShellVM.Instance.Toast("Backdrop set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
+            new("Save a copy…", Glyph.Save, async i => { await PictureExport.SaveCopyAsync(Of(i).Path); return ViewerAfter.Stay; }),
             new("Delete", Glyph.Delete, async i =>
             {
                 await vm.DeleteImage(Of(i));
@@ -214,6 +215,7 @@ public partial class CatalogView : UserControl
             vm.SectionList.Count == 0 ? null : Menus.Sub("Use as section cover", Glyph.Section,
                 vm.Groups.Where(x => x.Section is not null).Select(x => (object?)Menus.Item(x.Title, null, () => vm.SetSectionCover(x, g.Path)))),
             Menus.Sep(),
+            Menus.Item("Save a copy…", Glyph.Save, () => _ = PictureExport.SaveCopyAsync(g.Path)),
             Menus.Item("Delete image…", Glyph.Delete, () => _ = vm.DeleteImage(g)),
         ]);
     }

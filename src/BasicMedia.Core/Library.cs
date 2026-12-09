@@ -15,6 +15,9 @@ public sealed class Library
     public DumpRepo Dump { get; }
     public LibraryRepo Folders { get; }
     public SettingsRepo Settings { get; }
+    /// <summary>Seals and opens the app's own pictures (see <see cref="AssetVault"/>).</summary>
+    public AssetVault Vault { get; }
+    public PictureRepo Pictures { get; }
     public FileRefRepo FileRefs { get; }
 
     public Library(AppPaths paths)
@@ -24,12 +27,15 @@ public sealed class Library
         Db.Migrate();
         Profiles = new ProfileRepo(Db);
         Categories = new CategoryRepo(Db);
-        Catalogs = new CatalogRepo(Db, paths);
-        Clips = new ClipRepo(Db, paths);
+        Vault = new AssetVault(Db, paths);
+        try { Vault.LoadKeys(); } catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException) { } // made on first use instead
+        Catalogs = new CatalogRepo(Db, paths, Vault);
+        Clips = new ClipRepo(Db, paths, Vault);
         Web = new WebRepo(Db);
         Dump = new DumpRepo(Db);
         Folders = new LibraryRepo(Db);
         Settings = new SettingsRepo(Db);
         FileRefs = new FileRefRepo(Db, paths, Clips);
+        Pictures = new PictureRepo(Db, paths, Vault);
     }
 }

@@ -737,7 +737,10 @@ public sealed class BasicMediaImporter(Library lib)
 
         private string CopyFile(string file, string rel) => Place(rel, new FileInfo(file).Length, () => File.OpenRead(file));
 
-        /// <summary>Write to assets/&lt;rel&gt;; an identical existing file is reused, a different one gets a unique name.</summary>
+        /// <summary>
+        /// Write to assets/&lt;rel&gt;, sealed (<see cref="AssetVault"/>); an existing file with the same picture is
+        /// reused, a different one gets a unique name.
+        /// </summary>
         private string Place(string rel, long length, Func<Stream> open)
         {
             var target = _lib.Paths.AssetAbs(rel)!;
@@ -745,25 +748,35 @@ public sealed class BasicMediaImporter(Library lib)
             Directory.CreateDirectory(dir);
             if (File.Exists(target))
             {
-                if (new FileInfo(target).Length == length && SameContent(target, open))
+                if (SameContent(target, length, open))
                 {
                     Result.AssetsReused++;
                     return _lib.Paths.ToAssetRel(target);
                 }
                 target = Path.Combine(dir, AppPaths.UniqueFileName(dir, Path.GetFileName(target)));
             }
+            byte[] data;
             using (var src = open())
-            using (var dst = File.Create(target))
-                src.CopyTo(dst);
+            using (var buffer = new MemoryStream(length > 0 ? (int)Math.Min(length, int.MaxValue) : 0))
+            {
+                src.CopyTo(buffer);
+                data = buffer.ToArray();
+            }
+            _lib.Vault.WriteAllBytes(target, data);
             _createdFiles.Add(target);
             Result.AssetsCopied++;
-            Result.AssetBytes += Math.Max(0, length);
+            Result.AssetBytes += data.Length;
             return _lib.Paths.ToAssetRel(target);
         }
 
-        private static bool SameContent(string file, Func<Stream> open)
+        /// <summary>Whether the stored file (sealed or not) holds the same picture as the source.</summary>
+        private bool SameContent(string file, long length, Func<Stream> open)
         {
-            using var a = File.OpenRead(file);
+            byte[] stored;
+            try { stored = _lib.Vault.ReadAllBytes(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            if (length >= 0 && stored.Length != length) return false;
+            using var a = new MemoryStream(stored, writable: false);
             using var b = open();
             var ba = new byte[81920];
             var bb = new byte[81920];

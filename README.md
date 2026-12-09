@@ -19,6 +19,12 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
   so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and three sizes. Click a
   picture to view it full-window with next/previous and a slideshow; drag pictures in from Explorer to add them.
+- **Pictures are encrypted.** Gallery pictures, covers, backdrops, screenshots and link thumbnails are stored encrypted
+  (AES-256), so only BasicMedia can open them: Explorer, photo viewers and Windows search see nothing. **Save a copy…**
+  (right-click a picture, or in the viewer) and **Export pictures…** (Settings › Storage: every picture of the profile,
+  in folders by catalog) make copies any app can open. The key is kept in `library.db` and in `Data\picture-key.txt`;
+  keep them with the library. This keeps pictures out of casual view, like a profile PIN: anyone who can run the app
+  with your Data folder can still see them in the app.
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
@@ -54,7 +60,8 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   move everything.
 - **Developer tools** (Settings): **Remove all files…** takes every file out of the library (file clips, the Dump's
   files and, if you tick it, the folder list) in all profiles, to connect files again from scratch. Links stay, files on
-  disk are not touched, and a copy of the library is saved in `Dataackups` first.
+  disk are not touched, and a copy of the library is saved in `Data\backups` first. **Encrypt pictures** encrypts the
+  pictures added before encryption existed (each one is checked before it replaces the original).
 - **Updates from GitHub Releases.** Each package is verified with SHA-256, and a failed install rolls back.
 
 ## Install
@@ -113,11 +120,12 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `home-cleared`, `catalog-end`, and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `settings-seal`, `home-cleared`, `catalog-end`, and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
 | `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,
-`preview <export>`, `import <export>` and `sql "<query>"`; add `--data <dir>` to pick the library.
+`preview <export>`, `import <export>`, `pictures [--seal] [--export <dir>]` (encrypted and plain counts, encrypt the
+plain ones, plain copies of every picture) and `sql "<query>"`; add `--data <dir>` to pick the library.
 
 ## Releasing
 

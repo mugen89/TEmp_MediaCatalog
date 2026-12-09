@@ -23,7 +23,7 @@ public static class DevShot
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
-                                     "settings-dev,settings-remove,home-cleared,catalog-end";
+                                     "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -114,6 +114,7 @@ public static class DevShot
         "settings-dev" => ("settings", "scroll-end"),
         "catalog-end" => ("catalog-general", "scroll-end"),
         "settings-remove" => ("settings", "remove-files"),
+        "settings-seal" => ("settings", "seal-pictures"),
         "home-cleared" => ("home", "clear-continue"),
         _ => (shot, null),
     };
@@ -173,14 +174,16 @@ public static class DevShot
             case "web-strip" when page is WebLinksVM w:
                 w.Bucket = Core.Models.Shelves.Dump;
                 return "";
-            case "scroll-end" or "remove-files":
+            case "scroll-end" or "remove-files" or "seal-pictures":
             {
                 await Task.Delay(300); // counts and rows load in the background
                 if (Find<System.Windows.Controls.ScrollViewer>(Application.Current.MainWindow, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
                     sv.ScrollToEnd();
                 if (page is not SettingsVM s) return extra == "scroll-end" ? "" : null;
                 if (extra == "remove-files") _ = s.RemoveAllFilesCommand.ExecuteAsync(null); // the dialog; closed after the shot
-                return s.FileRefsText;
+                if (extra == "seal-pictures") _ = s.SealPicturesCommand.ExecuteAsync(null); // the dialog (or "nothing to encrypt")
+                await Task.Delay(400);
+                return $"{s.FileRefsText} | {s.PicturesText} | {s.SealText}";
             }
             case "clear-continue" when page is HomeVM h && h.ContinueClips.Count > 0:
             {

@@ -298,6 +298,19 @@
                     <TextBox Text="{Binding DataDir, Mode=OneWay}" IsReadOnly="True" Margin="0,10,0,0" FontFamily="Consolas" />
                     <TextBlock Text="{Binding StorageText}" Style="{StaticResource Dim}" Margin="0,10,0,0" />
                     <Button Content="Open the data folder" c:Ui.Icon="&#xE8B7;" Command="{Binding OpenDataFolderCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" />
+                    <Grid Margin="0,18,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Pictures" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding PicturesText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Export pictures…" c:Ui.Icon="&#xE74E;" VerticalAlignment="Center"
+                                ToolTip="Copies of this profile's pictures that any app can open, in folders by catalog"
+                                Command="{Binding ExportPicturesCommand}" />
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -305,7 +318,7 @@
             <TextBlock Text="Developer tools" Style="{StaticResource Section}" />
             <Border Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="Big one-off changes to the library. Each one asks first and saves a copy of the library before it changes anything."
+                    <TextBlock Text="Big one-off changes to the library. Each one asks first."
                                Style="{StaticResource Dim}" TextWrapping="Wrap" />
                     <Grid Margin="0,14,0,0">
                         <Grid.ColumnDefinitions>
@@ -318,6 +331,18 @@
                         </StackPanel>
                         <Button Grid.Column="1" Style="{StaticResource BtnDanger}" Content="Remove all files…" c:Ui.Icon="&#xE74D;" VerticalAlignment="Center"
                                 Command="{Binding RemoveAllFilesCommand}" />
+                    </Grid>
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Encrypt pictures" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding SealText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{Binding SealButton}" c:Ui.Icon="&#xE72E;" VerticalAlignment="Center"
+                                IsEnabled="{Binding HasPlainPictures}" Command="{Binding SealPicturesCommand}" />
                     </Grid>
                 </StackPanel>
             </Border>

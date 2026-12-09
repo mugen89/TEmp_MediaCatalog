@@ -51,8 +51,19 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     0.3.0, so new columns need a new step.
   - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
     tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
-    `Backup` (SQLite online backup into `Dataackups`, taken before bulk removals). It never deletes a file on disk;
+    `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals). It never deletes a file on disk;
     the Desktop's `FileActions.DeleteFromDiskAsync` does that, through the Recycle Bin (`SHFileOperation`).
+  - `AssetVault` (`Library.Vault`): the app's own pictures (`assets/` and the link thumbnails in `cache/web/`) are sealed
+    with AES-256-GCM: magic `89 42 4D 58 0D 0A 1A 0A`, version, 4-byte key id, nonce, tag, ciphertext. File names don't
+    change, so no path in the DB moves. Write pictures only through it (`WriteAllBytes`, `CopyIn`); read through
+    `ReadAllBytes`/`OpenRead`, where plain files pass through (the user's own files, pictures from before sealing).
+    - The key ring is in the settings table (`pictures.keys`) and in `Data\picture-key.txt`; loading merges both, so
+      either restores the other (an old DB backup without the key still works).
+    - `Library` calls `LoadKeys()` when it opens. Making the key later, inside another transaction (an import holds the
+      write lock), would wait on itself until it times out.
+    - `SealAll` seals in place: sealed copy, read back and compared, then moved over the original. Counts and the button
+      are in Settings; `bmcli pictures --seal` does the same.
+  - `PictureRepo` (`Library.Pictures`): a profile's pictures sorted into folders by catalog, and the plain-copy export.
   - Shelves (`Models.Shelves`): links sit on `web1` (Inbox), `dump` or `web2`, as in the web app; files on the Dump are
     `file_marks` rows with bucket `dump`. A shelf never changes which catalogs use a link. "Filed" means used by a
     catalog or playlist of the same profile.
@@ -93,6 +104,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Row types: `PageRow`, `SectionRow`, `ClipRow`, `ClipLineRow`, `TileRow`, `EmptyRow`, `SpacerRow`.
   - `RowTemplateSelector` picks `Row.<kind>`, `Line.<kind>` or `Section.<kind>`.
   - Code-behind rebuilds the rows through a `Debouncer` and diffs them with `Rows.Sync`; `Rows.Fit` computes grid columns.
+- `Controls/ImageLoader` decodes every picture through `ImageLoader.Vault`; `Infrastructure/PictureExport` is **Save a
+  copy…** and **Export pictures…** (pictures have no "Show in folder": the files there open nowhere else).
 - `Player/`: `PlayerWindow` hosts WebView2.
   - `MediaServer` serves `player.html` (an embedded resource) on `https://bm.local` by interception; media goes through
     the `StreamServer`, never through interception (see WebView2 traps).

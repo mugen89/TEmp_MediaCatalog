@@ -21,7 +21,7 @@ public sealed class ClipPatch
     public long? SectionId { get; set; }
 }
 
-public sealed class ClipRepo(Db db, AppPaths paths)
+public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
 {
     private const string ClipSelect = """
         SELECT i.*,
@@ -177,7 +177,7 @@ public sealed class ClipRepo(Db db, AppPaths paths)
             c.Execute("UPDATE catalogs SET updated_at=@now WHERE id IN (SELECT DISTINCT catalog_id FROM items WHERE id IN @itemIds)", new { itemIds, now = Db.Now() });
             c.Execute("DELETE FROM items WHERE id IN @itemIds", new { itemIds });
         }
-        var catalogs = new CatalogRepo(db, paths);
+        var catalogs = new CatalogRepo(db, paths, vault);
         foreach (var s in shots) catalogs.DeleteAssetIfUnused(s);
     }
 
@@ -218,7 +218,7 @@ public sealed class ClipRepo(Db db, AppPaths paths)
                 if (abs is not null && File.Exists(abs))
                 {
                     var name = AppPaths.UniqueFileName(shotDir, $"shot-{newId}{Path.GetExtension(abs)}");
-                    File.Copy(abs, Path.Combine(shotDir, name));
+                    vault.CopyIn(abs, Path.Combine(shotDir, name));
                     newRel = $"screenshots/{name}";
                 }
                 map[sh.Path] = newRel;
@@ -269,7 +269,7 @@ public sealed class ClipRepo(Db db, AppPaths paths)
         var dir = Path.Combine(paths.AssetsDir, "screenshots");
         Directory.CreateDirectory(dir);
         var name = AppPaths.UniqueFileName(dir, $"shot-{itemId}.jpg");
-        File.WriteAllBytes(Path.Combine(dir, name), jpeg);
+        vault.WriteAllBytes(Path.Combine(dir, name), jpeg);
         var rel = $"screenshots/{name}";
         using var c = db.Open();
         var catalogId = c.ExecuteScalar<long?>("SELECT catalog_id FROM items WHERE id=@itemId", new { itemId });
@@ -289,7 +289,7 @@ public sealed class ClipRepo(Db db, AppPaths paths)
             c.Execute("DELETE FROM screenshots WHERE id=@shotId", new { shotId });
             c.Execute("UPDATE items SET cover_path=NULL, cover_is_shot=0 WHERE id=@ItemId AND cover_path=@Path", s);
         }
-        new CatalogRepo(db, paths).DeleteAssetIfUnused(rel);
+        new CatalogRepo(db, paths, vault).DeleteAssetIfUnused(rel);
     }
 
     public void SetCover(long itemId, string? path, bool isShot)

@@ -15,7 +15,7 @@ public sealed class ImageMove
     public int Count => Images.Count;
 }
 
-public sealed class CatalogRepo(Db db, AppPaths paths)
+public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
 {
     // ---- listing ------------------------------------------------------------------------------
 
@@ -255,7 +255,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths)
             """, new { profileId }).ToList();
     }
 
-    /// <summary>Copy image files into the store as unassigned images of a profile (assets/gallery/), to be filed later.</summary>
+    /// <summary>Copy image files into the store, sealed, as unassigned images of a profile (assets/gallery/), to be filed later.</summary>
     public List<GalleryImage> AddUnassignedImages(long profileId, IEnumerable<string> files)
     {
         var dir = Path.Combine(paths.AssetsDir, "gallery");
@@ -266,7 +266,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths)
         {
             if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
             var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
-            File.Copy(f, Path.Combine(dir, name));
+            vault.CopyIn(f, Path.Combine(dir, name));
             var rel = $"gallery/{name}";
             var now = Db.Now();
             var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, profile_id, path, position, added_at) VALUES(NULL, @profileId, @rel, 0, @now) RETURNING id",
@@ -334,7 +334,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths)
         });
     }
 
-    /// <summary>Copy picked image files into the asset store (assets/cat&lt;id&gt;/) and append them to the gallery.</summary>
+    /// <summary>Copy picked image files into the asset store, sealed (assets/cat&lt;id&gt;/), and append them to the gallery.</summary>
     public List<GalleryImage> AddImages(long catalogId, IEnumerable<string> files)
     {
         var dir = Path.Combine(paths.AssetsDir, $"cat{catalogId}");
@@ -346,7 +346,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths)
         {
             if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
             var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
-            File.Copy(f, Path.Combine(dir, name));
+            vault.CopyIn(f, Path.Combine(dir, name));
             var rel = $"cat{catalogId}/{name}";
             pos++;
             var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, path, position, added_at) VALUES(@catalogId, @rel, @pos, @now) RETURNING id",

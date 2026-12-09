@@ -501,10 +501,10 @@ public sealed partial class GalleryVM : PageVM, IAssignHost
             }, Show: Assigned),
             new("Use as cover", Glyph.Photo, i => Task.FromResult(UseAs(Of(i), "cover_path", "cover")), Show: Assigned),
             new("Use as backdrop", Glyph.Palette, i => Task.FromResult(UseAs(Of(i), "backdrop_path", "backdrop")), Show: Assigned),
-            new("Show in folder", Glyph.Folder, i =>
+            new("Save a copy…", Glyph.Save, async i =>
             {
-                LinkActions.Reveal(ImageLoader.ResolveFile(i.Src));
-                return Task.FromResult(ViewerAfter.Stay);
+                await PictureExport.SaveCopyAsync(i.Src);
+                return ViewerAfter.Stay;
             }),
             new("Delete", Glyph.Delete, async i => Of(i) is { } v && await DeleteAsync([v]) ? ViewerAfter.Removed : ViewerAfter.Stay, Danger: true),
         ];

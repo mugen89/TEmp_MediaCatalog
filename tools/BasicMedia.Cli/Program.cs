@@ -12,6 +12,8 @@ using Dapper;
 //                                [--no-shelf] [--no-skip]
 //   bmcli [--data <dir>] stats
 //   bmcli [--data <dir>] check          (reads every profile/catalog/clip through the repositories)
+//   bmcli [--data <dir>] pictures [--seal] [--export <dir>]
+//                                       (encrypted / plain counts; seal the plain ones; plain copies of every picture)
 
 var argv = args.ToList();
 string? dataDir = TakeOption(argv, "--data");
@@ -23,6 +25,7 @@ if (argv.Count == 0 || argv[0] is "-h" or "--help" or "help")
           import  <bundle> [options]                import an export (see Program.cs header for options)
           stats                                     row counts per table and per profile
           check                                     read everything through the repositories (mapping test)
+          pictures [--seal] [--export <dir>]        encrypted/plain picture counts; encrypt the plain ones; export copies
         """);
     return 0;
 }
@@ -41,6 +44,7 @@ try
         case "import": return Import(argv);
         case "stats": return Stats();
         case "check": return Check();
+        case "pictures": return Pictures(argv);
         case "sql": return Sql(string.Join(' ', argv));
         default: Console.Error.WriteLine($"Unknown command: {cmd}"); return 2;
     }
@@ -164,6 +168,35 @@ int Check()
     }
     Console.WriteLine($"Checked in {sw.ElapsedMilliseconds} ms, problems: {problems}");
     return problems == 0 ? 0 : 3;
+}
+
+int Pictures(List<string> a)
+{
+    var export = TakeOption(a, "--export");
+    var seal = a.Remove("--seal");
+    var n = lib.Vault.Count();
+    Console.WriteLine($"Pictures: {n.Sealed} encrypted, {n.Plain} plain ({n.PlainBytes / 1048576.0:0.0} MB), {n.Foreign} under a key this library doesn't have");
+    Console.WriteLine($"Key file: {(File.Exists(lib.Vault.KeyFile) ? "present" : "missing")}");
+    if (seal)
+    {
+        var r = lib.Vault.SealAll();
+        Console.WriteLine($"Sealed {r.Sealed}, already {r.Already}, other key {r.Foreign}, failed {r.Failed}");
+        foreach (var e in r.Errors) Console.WriteLine($"  ! {e}");
+        if (r.Failed > 0) return 3;
+    }
+    if (export is not null)
+    {
+        // Every file of the store, in its own folder structure (assets/cat12/a.jpg -> <dir>/cat12/a.jpg).
+        var files = lib.Vault.StoreFiles()
+            .Where(f => f.StartsWith(paths.AssetsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            .Select(f => new BasicMedia.Core.Data.PictureFile(f, Path.GetDirectoryName(Path.GetRelativePath(paths.AssetsDir, f)) ?? ""))
+            .ToList();
+        var r = lib.Pictures.Export(files, Path.GetFullPath(export));
+        Console.WriteLine($"Exported {r.Exported} to {Path.GetFullPath(export)}; missing {r.Missing}, failed {r.Failed}");
+        foreach (var e in r.Errors) Console.WriteLine($"  ! {e}");
+        if (r.Failed > 0) return 3;
+    }
+    return 0;
 }
 
 int Sql(string sql)

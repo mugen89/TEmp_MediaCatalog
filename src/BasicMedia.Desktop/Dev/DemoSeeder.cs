@@ -188,7 +188,7 @@ public static class DemoSeeder
                 .Select((s, i) =>
                 {
                     var f = Path.Combine(_src, $"loose-{i + 1}.jpg");
-                    Draw(f, s.W, s.H, Next());
+                    File.WriteAllBytes(f, Draw(s.W, s.H, Next())); // a plain "picked" file: the gallery seals its copy
                     return f;
                 }).ToList();
             lib.Catalogs.AddUnassignedImages(pid, loose);
@@ -224,7 +224,7 @@ public static class DemoSeeder
                 var files = Enumerable.Range(1, gallery).Select(i =>
                 {
                     var f = Path.Combine(_src, $"still-{id}-{i}.jpg");
-                    Draw(f, i % 2 == 0 ? 900 : 1280, i % 2 == 0 ? 1200 : 720, Next());
+                    File.WriteAllBytes(f, Draw(i % 2 == 0 ? 900 : 1280, i % 2 == 0 ? 1200 : 720, Next()));
                     return f;
                 }).ToList();
                 lib.Catalogs.AddImages(id, files);
@@ -305,12 +305,12 @@ public static class DemoSeeder
         {
             var abs = lib.Paths.AssetAbs(rel)!;
             Directory.CreateDirectory(Path.GetDirectoryName(abs)!);
-            Draw(abs, w, h, seed);
+            lib.Vault.WriteAllBytes(abs, Draw(w, h, seed));
             return rel;
         }
 
-        /// <summary>An abstract landscape: gradient sky, a sun, stars and layered hills.</summary>
-        private static void Draw(string path, int w, int h, int seed)
+        /// <summary>An abstract landscape (JPEG bytes): gradient sky, a sun, stars and layered hills.</summary>
+        private static byte[] Draw(int w, int h, int seed)
         {
             var rnd = new Random(seed);
             var hue = rnd.NextDouble() * 360;
@@ -350,8 +350,9 @@ public static class DemoSeeder
             bmp.Render(dv);
             var enc = new JpegBitmapEncoder { QualityLevel = 86 };
             enc.Frames.Add(BitmapFrame.Create(bmp));
-            using var fs = File.Create(path);
-            enc.Save(fs);
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            return ms.ToArray();
         }
 
         private static Color Hsl(double h, double s, double l)

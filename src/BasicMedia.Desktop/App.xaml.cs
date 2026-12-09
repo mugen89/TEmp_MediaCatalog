@@ -86,6 +86,7 @@ public partial class App : Application
             var paths = AppPaths.Resolve(Args.Data);
             Lib = new Library(paths);
             ImageLoader.Paths = paths;
+            ImageLoader.Vault = Lib.Vault;
             ImageLoader.Placeholders = Args.Placeholders;
             ImageLoader.AllowNetwork = !Args.Offline && Args.DevShot is null;
             Tools = new ToolLocator(paths);

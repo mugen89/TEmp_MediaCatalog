@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Media;
+using BasicMedia.Core.Data;
 using BasicMedia.Core.Playback;
 using BasicMedia.Core.Updates;
 using BasicMedia.Core.Web;
@@ -69,6 +70,10 @@ public sealed partial class SettingsVM : PageVM
     [ObservableProperty] private bool _ytDlpBusy;
     [ObservableProperty] private string _fileRefsText = "";
     [ObservableProperty] private bool _devBusy;
+    [ObservableProperty] private string _picturesText = "";
+    [ObservableProperty] private string _sealText = "";
+    [ObservableProperty] private string _sealButton = "Encrypt pictures…";
+    [ObservableProperty] private bool _hasPlainPictures;
     private bool _loading;
 
     public string DataDir => App.Paths.DataDir;
@@ -107,6 +112,7 @@ public sealed partial class SettingsVM : PageVM
         BlockStatus = BlockSummary();
         _ = LoadYtDlpVersion();
         _ = LoadFileRefs();
+        _ = LoadPictures();
         var paths = App.Paths;
         StorageText = "Measuring…";
         StorageText = await Task.Run(() =>
@@ -303,6 +309,79 @@ public sealed partial class SettingsVM : PageVM
             DevBusy = false;
             await LoadFileRefs();
         }
+    }
+
+    // ---- pictures -----------------------------------------------------------------------------
+
+    private async Task LoadPictures()
+    {
+        VaultCounts n;
+        try { n = await Task.Run(() => Lib.Vault.Count()); }
+        catch (Exception e)
+        {
+            App.Log(e);
+            PicturesText = SealText = $"Could not check the pictures: {e.Message}";
+            return;
+        }
+        var foreign = n.Foreign == 0 ? "" : $" {LinkActions.Count(n.Foreign, "picture was", "pictures were")} encrypted with a key this library doesn't have, so they can't be shown.";
+        PicturesText = n.Total == 0
+            ? "Pictures are encrypted as they're added: only BasicMedia can open them. Export makes copies you can open anywhere."
+            : n.Plain == 0
+                ? $"All {LinkActions.Count(n.Sealed, "picture is", "pictures are")} encrypted: only BasicMedia can open them. Export makes copies you can open anywhere.{foreign}"
+                : $"{n.Sealed:N0} of {LinkActions.Count(n.Total, "picture is", "pictures are")} encrypted; {n.Plain:N0} from before can still be opened by other apps (Developer tools › Encrypt pictures).{foreign}";
+        HasPlainPictures = n.Plain > 0;
+        SealButton = n.Plain > 0 ? $"Encrypt {LinkActions.Count(n.Plain, "picture", "pictures")}…" : "Encrypt pictures…";
+        SealText = n.Plain > 0
+            ? $"{LinkActions.Count(n.Plain, "picture", "pictures")} ({MediaFileVM.Bytes(n.PlainBytes)}) from before encryption can still be opened by other apps. New pictures are encrypted as they're added."
+            : "Every picture is encrypted (gallery, covers, screenshots and link thumbnails). New ones are encrypted as they're added.";
+    }
+
+    /// <summary>Seal the pictures added before encryption existed. Files are replaced one by one, each only after its sealed copy checks out.</summary>
+    [RelayCommand]
+    private async Task SealPictures()
+    {
+        if (DevBusy) return;
+        var n = await Task.Run(() => Lib.Vault.Count());
+        if (n.Plain == 0)
+        {
+            await Dialogs.Info("Nothing to encrypt", "Every picture is already encrypted.");
+            await LoadPictures();
+            return;
+        }
+        var f = new Form();
+        f.Note($"{LinkActions.Count(n.Plain, "picture", "pictures")} ({MediaFileVM.Bytes(n.PlainBytes)}) were added before encryption, so other apps can still open them. " +
+               "Each one is encrypted into a copy, the copy is checked, and only then does it replace the original. Afterwards only BasicMedia can open them; " +
+               "Export pictures (Settings › Storage) makes copies you can open anywhere.");
+        f.Note($"The key is kept in library.db and in {Path.GetFileName(Lib.Vault.KeyFile)} in the data folder. Keep them with the library: the pictures can't be opened without the key.");
+        if (!await Dialogs.Show("Encrypt the pictures?", f.Panel, "Encrypt", width: 580)) return;
+        DevBusy = true;
+        try
+        {
+            var progress = new Progress<(int Done, int Total)>(p => SealText = $"Encrypting… {p.Done:N0} / {p.Total:N0}");
+            var r = await Task.Run(() => Lib.Vault.SealAll(progress));
+            foreach (var e in r.Errors) App.Log(new IOException("Encrypt pictures: " + e));
+            Shell.Toast(r.Failed == 0
+                    ? $"Encrypted {LinkActions.Count(r.Sealed, "picture", "pictures")}"
+                    : $"Encrypted {LinkActions.Count(r.Sealed, "picture", "pictures")}; {r.Failed:N0} could not be encrypted and were left as they were (details in the log)",
+                r.Failed == 0 ? "ok" : "error");
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Shell.Toast($"Could not encrypt the pictures: {e.Message}", "error");
+        }
+        finally
+        {
+            DevBusy = false;
+            await LoadPictures();
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportPictures()
+    {
+        try { await PictureExport.ExportProfileAsync(s => PicturesText = s); }
+        finally { await LoadPictures(); }
     }
 
     [RelayCommand]
