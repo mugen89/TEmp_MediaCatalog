@@ -1,0 +1,347 @@
+using BasicMedia.Core.Models;
+using Dapper;
+using Microsoft.Data.Sqlite;
+
+namespace BasicMedia.Core.Data;
+
+/// <summary>A partial update for one or many clips; null members are left unchanged.</summary>
+public sealed class ClipPatch
+{
+    public int? Rating { get; set; }
+    public string? Note { get; set; }
+    public bool? Watched { get; set; }
+    public bool? Favorite { get; set; }
+    public double? Progress { get; set; }
+    public double? Duration { get; set; }
+    public List<string>? Tags { get; set; }
+    public List<string>? Reactions { get; set; }
+    public string? Title { get; set; }
+    /// <summary>Set <see cref="SetSection"/> to apply SectionId (null = ungroup).</summary>
+    public bool SetSection { get; set; }
+    public long? SectionId { get; set; }
+}
+
+public sealed class ClipRepo(Db db, AppPaths paths)
+{
+    private const string ClipSelect = """
+        SELECT i.*,
+               w.title AS w_title, w.url AS w_url, w.thumbnail AS w_thumb, w.provider AS w_provider,
+               w.duration AS w_duration, w.download_path AS w_download, w.download_status AS w_dl_status,
+               w.status AS w_status, w.play_mode AS w_play_mode,
+               (SELECT COUNT(*) FROM bookmarks b WHERE b.item_id = i.id) AS bookmark_count,
+               (SELECT COUNT(*) FROM screenshots s WHERE s.item_id = i.id) AS shot_count,
+               EXISTS (SELECT 1 FROM edit_items e WHERE e.item_id = i.id) AS in_edits
+        FROM items i LEFT JOIN web_items w ON w.id = i.web_item_id
+        """;
+
+    public List<Clip> ForCatalog(long catalogId)
+    {
+        using var c = db.Open();
+        return c.Query<Clip>(ClipSelect + " WHERE i.catalog_id = @catalogId ORDER BY i.position, i.id", new { catalogId }).ToList();
+    }
+
+    public Clip? Get(long id)
+    {
+        using var c = db.Open();
+        return c.QueryFirstOrDefault<Clip>(ClipSelect + " WHERE i.id = @id", new { id });
+    }
+
+    // ---- adding ---------------------------------------------------------------------------------
+
+    public int AddFiles(long catalogId, IEnumerable<string> files, long? sectionId = null) => db.Tx((c, t) =>
+    {
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var n = 0;
+        foreach (var f in files)
+        {
+            var full = Path.GetFullPath(f);
+            c.Execute("""
+                INSERT INTO items(catalog_id, position, source_type, path, title, section_id, added_at)
+                VALUES(@catalogId, @pos, 'file', @full, @title, @sectionId, @now)
+                """, new { catalogId, pos = ++pos, full, title = Path.GetFileName(full), sectionId, now = Db.Now() }, t);
+            n++;
+        }
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() }, t);
+        return n;
+    });
+
+    public int AddWebItems(long catalogId, IEnumerable<long> webItemIds, long? sectionId = null) => db.Tx((c, t) =>
+    {
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var n = 0;
+        foreach (var wid in webItemIds)
+        {
+            var url = c.ExecuteScalar<string?>("SELECT url FROM web_items WHERE id=@wid", new { wid }, t);
+            if (url is null) continue;
+            c.Execute("""
+                INSERT INTO items(catalog_id, position, source_type, web_item_id, url, section_id, added_at)
+                VALUES(@catalogId, @pos, 'url', @wid, @url, @sectionId, @now)
+                """, new { catalogId, pos = ++pos, wid, url, sectionId, now = Db.Now() }, t);
+            n++;
+        }
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() }, t);
+        return n;
+    });
+
+    // ---- editing --------------------------------------------------------------------------------
+
+    public void Patch(long itemId, ClipPatch p) => Bulk([itemId], p);
+
+    public int Bulk(IReadOnlyCollection<long> itemIds, ClipPatch p)
+    {
+        if (itemIds.Count == 0) return 0;
+        var sets = new List<string>();
+        var args = new DynamicParameters();
+        void Add(string col, object? v) { sets.Add($"{col}=@{col}"); args.Add(col, v); }
+        if (p.Rating is int r) Add("rating", Math.Clamp(r, 0, 5));
+        if (p.Note is not null) Add("note", string.IsNullOrWhiteSpace(p.Note) ? null : p.Note);
+        if (p.Watched is bool w) Add("watched", w);
+        if (p.Favorite is bool f) Add("favorite", f);
+        if (p.Progress is double pr) Add("progress", Math.Clamp(pr, 0, 1));
+        if (p.Duration is double d) Add("duration", Math.Max(0, d));
+        if (p.Tags is not null) Add("tags", Json.Write(p.Tags.Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList()));
+        if (p.Reactions is not null) Add("reactions", Json.Write(p.Reactions));
+        if (p.Title is not null) Add("title", string.IsNullOrWhiteSpace(p.Title) ? null : p.Title.Trim());
+        if (p.SetSection) Add("section_id", p.SectionId);
+        if (sets.Count == 0) return 0;
+        args.Add("ids", itemIds.ToArray());
+        args.Add("now", Db.Now());
+        using var c = db.Open();
+        var n = c.Execute($"UPDATE items SET {string.Join(", ", sets)} WHERE id IN @ids", args);
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id IN (SELECT DISTINCT catalog_id FROM items WHERE id IN @ids)", args);
+        return n;
+    }
+
+    public void Delete(IReadOnlyCollection<long> itemIds)
+    {
+        if (itemIds.Count == 0) return;
+        List<string> shots;
+        using (var c = db.Open())
+        {
+            shots = c.Query<string>("SELECT path FROM screenshots WHERE item_id IN @itemIds", new { itemIds }).ToList();
+            c.Execute("UPDATE catalogs SET updated_at=@now WHERE id IN (SELECT DISTINCT catalog_id FROM items WHERE id IN @itemIds)", new { itemIds, now = Db.Now() });
+            c.Execute("DELETE FROM items WHERE id IN @itemIds", new { itemIds });
+        }
+        var catalogs = new CatalogRepo(db, paths);
+        foreach (var s in shots) catalogs.DeleteAssetIfUnused(s);
+    }
+
+    public void Reorder(long catalogId, IReadOnlyList<long> ids) => db.Tx((c, t) =>
+    {
+        for (var i = 0; i < ids.Count; i++)
+            c.Execute("UPDATE items SET position=@p WHERE id=@id AND catalog_id=@catalogId", new { p = i + 1, id = ids[i], catalogId }, t);
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() }, t);
+    });
+
+    /// <summary>Deep-copy clips into another catalog with all enrichment; screenshot files are duplicated.</summary>
+    public int CopyTo(long targetCatalogId, IReadOnlyCollection<long> itemIds) => db.Tx((c, t) =>
+    {
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@targetCatalogId", new { targetCatalogId }, t);
+        var shotDir = Path.Combine(paths.AssetsDir, "screenshots");
+        Directory.CreateDirectory(shotDir);
+        var n = 0;
+        foreach (var srcId in itemIds)
+        {
+            var s = c.QueryFirstOrDefault<Clip>("SELECT * FROM items WHERE id=@srcId", new { srcId }, t);
+            if (s is null) continue;
+            var newId = c.ExecuteScalar<long>("""
+                INSERT INTO items(catalog_id, position, source_type, path, url, web_item_id, title, rating, note, watched,
+                                  favorite, tags, reactions, progress, duration, elo, elo_matches, added_at)
+                VALUES(@targetCatalogId, @pos, @SourceType, @Path, @Url, @WebItemId, @Title, @Rating, @Note, @Watched,
+                       @Favorite, @Tags, @Reactions, @Progress, @Duration, @Elo, @EloMatches, @now) RETURNING id
+                """, new
+            {
+                targetCatalogId, pos = ++pos, s.SourceType, s.Path, s.Url, s.WebItemId, s.Title, s.Rating, s.Note, s.Watched,
+                s.Favorite, s.Tags, s.Reactions, s.Progress, s.Duration, s.Elo, s.EloMatches, now = Db.Now(),
+            }, t);
+
+            var map = new Dictionary<string, string>();
+            foreach (var sh in c.Query<Screenshot>("SELECT * FROM screenshots WHERE item_id=@srcId ORDER BY t, id", new { srcId }, t))
+            {
+                var newRel = sh.Path;
+                var abs = paths.AssetAbs(sh.Path);
+                if (abs is not null && File.Exists(abs))
+                {
+                    var name = AppPaths.UniqueFileName(shotDir, $"shot-{newId}{Path.GetExtension(abs)}");
+                    File.Copy(abs, Path.Combine(shotDir, name));
+                    newRel = $"screenshots/{name}";
+                }
+                map[sh.Path] = newRel;
+                c.Execute("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@newId, @targetCatalogId, @newRel, @T, @now)",
+                    new { newId, targetCatalogId, newRel, sh.T, now = Db.Now() }, t);
+            }
+            string? cover = null;
+            if (s.CoverPath is not null) cover = s.CoverIsShot ? map.GetValueOrDefault(s.CoverPath) : s.CoverPath;
+            if (cover is not null)
+                c.Execute("UPDATE items SET cover_path=@cover, cover_is_shot=@shot WHERE id=@newId", new { cover, shot = s.CoverIsShot, newId }, t);
+            c.Execute("INSERT INTO bookmarks(item_id, t, note, created_at) SELECT @newId, t, note, created_at FROM bookmarks WHERE item_id=@srcId", new { newId, srcId }, t);
+            n++;
+        }
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@targetCatalogId", new { targetCatalogId, now = Db.Now() }, t);
+        return n;
+    });
+
+    public void Open(long itemId)
+    {
+        using var c = db.Open();
+        var now = Db.Now();
+        c.Execute("UPDATE items SET open_count = open_count + 1, last_opened_at=@now WHERE id=@itemId", new { itemId, now });
+        c.Execute("INSERT INTO activity(at, kind, catalog_id, item_id) SELECT @now, 'item_open', catalog_id, id FROM items WHERE id=@itemId", new { itemId, now });
+    }
+
+    // ---- screenshots / clip cover -----------------------------------------------------------------
+
+    public List<Screenshot> Screenshots(long itemId)
+    {
+        using var c = db.Open();
+        return c.Query<Screenshot>("SELECT * FROM screenshots WHERE item_id=@itemId ORDER BY t, id", new { itemId }).ToList();
+    }
+
+    /// <summary>All screenshots of a profile (the Screenshots page), newest first.</summary>
+    public List<Screenshot> ProfileScreenshots(long profileId)
+    {
+        using var c = db.Open();
+        return c.Query<Screenshot>("""
+            SELECT s.*, k.name AS catalog_name, COALESCE(i.title, w.title, i.path) AS clip_title
+            FROM screenshots s JOIN items i ON i.id = s.item_id JOIN catalogs k ON k.id = i.catalog_id
+            LEFT JOIN web_items w ON w.id = i.web_item_id
+            WHERE k.profile_id = @profileId ORDER BY s.created_at DESC, s.id DESC
+            """, new { profileId }).ToList();
+    }
+
+    public Screenshot AddScreenshot(long itemId, byte[] jpeg, double t)
+    {
+        var dir = Path.Combine(paths.AssetsDir, "screenshots");
+        Directory.CreateDirectory(dir);
+        var name = AppPaths.UniqueFileName(dir, $"shot-{itemId}.jpg");
+        File.WriteAllBytes(Path.Combine(dir, name), jpeg);
+        var rel = $"screenshots/{name}";
+        using var c = db.Open();
+        var catalogId = c.ExecuteScalar<long?>("SELECT catalog_id FROM items WHERE id=@itemId", new { itemId });
+        var id = c.ExecuteScalar<long>("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@itemId, @catalogId, @rel, @t, @now) RETURNING id",
+            new { itemId, catalogId, rel, t, now = Db.Now() });
+        return new Screenshot { Id = id, ItemId = itemId, CatalogId = catalogId, Path = rel, T = t };
+    }
+
+    public void DeleteScreenshot(long shotId)
+    {
+        string? rel;
+        using (var c = db.Open())
+        {
+            var s = c.QueryFirstOrDefault<Screenshot>("SELECT * FROM screenshots WHERE id=@shotId", new { shotId });
+            if (s is null) return;
+            rel = s.Path;
+            c.Execute("DELETE FROM screenshots WHERE id=@shotId", new { shotId });
+            c.Execute("UPDATE items SET cover_path=NULL, cover_is_shot=0 WHERE id=@ItemId AND cover_path=@Path", s);
+        }
+        new CatalogRepo(db, paths).DeleteAssetIfUnused(rel);
+    }
+
+    public void SetCover(long itemId, string? path, bool isShot)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE items SET cover_path=@path, cover_is_shot=@isShot WHERE id=@itemId", new { itemId, path, isShot = path is not null && isShot });
+    }
+
+    // ---- bookmarks ------------------------------------------------------------------------------
+
+    public List<Bookmark> Bookmarks(long itemId)
+    {
+        using var c = db.Open();
+        return c.Query<Bookmark>("SELECT * FROM bookmarks WHERE item_id=@itemId ORDER BY t", new { itemId }).ToList();
+    }
+
+    public long AddBookmark(long itemId, double t, string? note)
+    {
+        using var c = db.Open();
+        return c.ExecuteScalar<long>("INSERT INTO bookmarks(item_id, t, note, created_at) VALUES(@itemId, @t, @note, @now) RETURNING id",
+            new { itemId, t = Math.Max(0, t), note = string.IsNullOrWhiteSpace(note) ? null : note, now = Db.Now() });
+    }
+
+    public void DeleteBookmark(long id)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM bookmarks WHERE id=@id", new { id });
+    }
+
+    // ---- Edits (work list of references) --------------------------------------------------------
+
+    public void AddToEdits(IEnumerable<long> itemIds) => db.Tx((c, t) =>
+    {
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM edit_items", transaction: t);
+        foreach (var id in itemIds)
+            c.Execute("INSERT OR IGNORE INTO edit_items(item_id, position, added_at) VALUES(@id, @pos, @now)", new { id, pos = ++pos, now = Db.Now() }, t);
+    });
+
+    public void RemoveFromEdits(IEnumerable<long> itemIds)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM edit_items WHERE item_id IN @ids", new { ids = itemIds.ToArray() });
+    }
+
+    public List<Clip> Edits(long profileId)
+    {
+        using var c = db.Open();
+        return c.Query<Clip>(ClipSelect.Replace("FROM items i", "FROM edit_items e0 JOIN items i ON i.id = e0.item_id")
+            .Replace("SELECT i.*,", "SELECT i.*, k.name AS catalog_name,")
+            .Replace("LEFT JOIN web_items w", "JOIN catalogs k ON k.id = i.catalog_id LEFT JOIN web_items w")
+            + " WHERE k.profile_id = @profileId ORDER BY e0.position, e0.id", new { profileId }).ToList();
+    }
+
+    // ---- smart views (cross-catalog feeds, per profile) -----------------------------------------
+
+    public static readonly (string Kind, string Label)[] SmartKinds =
+        [("continue", "Continue"), ("recent", "Recently added"), ("favorites", "Favorites"), ("top", "Top rated"), ("unwatched", "Unwatched")];
+
+    public List<Clip> Smart(long profileId, string kind, int limit = 60)
+    {
+        var where = kind switch
+        {
+            "favorites" => "i.favorite = 1",
+            "top" => "i.rating >= 4",
+            "unwatched" => "i.watched = 0",
+            "continue" => "i.progress > 0.02 AND i.progress < 0.95",
+            _ => "1=1",
+        };
+        var order = kind switch
+        {
+            "recent" => "i.added_at DESC, i.id DESC",
+            "continue" => "i.last_opened_at DESC, i.id DESC",
+            "top" => "i.rating DESC, i.id DESC",
+            _ => "i.id DESC",
+        };
+        using var c = db.Open();
+        return c.Query<Clip>(ClipSelect.Replace("SELECT i.*,", "SELECT i.*, k.name AS catalog_name,")
+            .Replace("LEFT JOIN web_items w", "JOIN catalogs k ON k.id = i.catalog_id AND k.kind = 'catalog' LEFT JOIN web_items w")
+            + $" WHERE k.profile_id = @profileId AND {where} ORDER BY {order} LIMIT @limit", new { profileId, limit }).ToList();
+    }
+
+    // ---- ELO ------------------------------------------------------------------------------------
+
+    /// <summary>Standard ELO (K=32) for one match; updates both clips and their match counters.</summary>
+    public (int Winner, int Loser) ApplyElo(long winnerId, long loserId)
+    {
+        return db.Tx((c, t) =>
+        {
+            var w = c.ExecuteScalar<double>("SELECT elo FROM items WHERE id=@winnerId", new { winnerId }, t);
+            var l = c.ExecuteScalar<double>("SELECT elo FROM items WHERE id=@loserId", new { loserId }, t);
+            const double K = 32;
+            var expW = 1 / (1 + Math.Pow(10, (l - w) / 400));
+            var newW = w + K * (1 - expW);
+            var newL = l - K * (1 - expW);
+            c.Execute("UPDATE items SET elo=@newW, elo_matches = elo_matches + 1 WHERE id=@winnerId", new { newW, winnerId }, t);
+            c.Execute("UPDATE items SET elo=@newL, elo_matches = elo_matches + 1 WHERE id=@loserId", new { newL, loserId }, t);
+            return ((int)Math.Round(newW), (int)Math.Round(newL));
+        });
+    }
+
+    /// <summary>Paths of file clips that no longer exist on disk (for a "missing files" report).</summary>
+    public List<(long Id, string Path)> MissingFiles(long profileId)
+    {
+        using var c = db.Open();
+        return c.Query<(long, string)>("""
+            SELECT i.id, i.path FROM items i JOIN catalogs k ON k.id = i.catalog_id
+            WHERE k.profile_id=@profileId AND i.source_type='file' AND i.path IS NOT NULL
+            """, new { profileId }).Where(x => !File.Exists(x.Item2)).ToList();
+    }
+}

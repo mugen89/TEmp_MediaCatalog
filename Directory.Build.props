@@ -1,0 +1,12 @@
+<Project>
+  <!-- Shared by every project. Releases override Version from the git tag (publish.ps1 -Version / the release workflow). -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Product>BasicMedia Desktop</Product>
+    <Company>BasicMedia</Company>
+    <Copyright>BasicMedia contributors</Copyright>
+    <!-- Where the app looks for updates: GitHub "owner/repo" whose releases carry BasicMedia-<version>-win-x64.zip. -->
+    <UpdateRepo>mugen89/TEmp_MediaCatalog</UpdateRepo>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

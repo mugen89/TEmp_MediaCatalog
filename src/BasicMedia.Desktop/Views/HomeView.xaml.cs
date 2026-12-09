@@ -1,0 +1,129 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.ViewModels;
+
+namespace BasicMedia.Desktop.Views;
+
+public partial class HomeView : UserControl
+{
+    private const double Gap = 16;
+    private readonly System.Collections.ObjectModel.ObservableCollection<object> _rows = [];
+    private readonly Debouncer _rebuild;
+    private HomeVM? _vm;
+    private PageRow? _filters, _continue;
+    private double _lastWidth;
+
+    public HomeView()
+    {
+        InitializeComponent();
+        _rebuild = new Debouncer(Rebuild);
+        List.ItemsSource = _rows;
+        DataContextChanged += (_, _) => Attach(DataContext as HomeVM);
+        Loaded += (_, _) => { if (_vm is null) Attach(DataContext as HomeVM); };
+        Unloaded += (_, _) => Attach(null);
+        List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+    }
+
+    private void Attach(HomeVM? vm)
+    {
+        if (_vm is not null)
+        {
+            _vm.Tiles.CollectionChanged -= OnCollection;
+            _vm.Groups.CollectionChanged -= OnCollection;
+            _vm.ContinueClips.CollectionChanged -= OnCollection;
+            _vm.PropertyChanged -= OnVm;
+        }
+        _vm = vm;
+        if (vm is null) return;
+        vm.Tiles.CollectionChanged += OnCollection;
+        vm.Groups.CollectionChanged += OnCollection;
+        vm.ContinueClips.CollectionChanged += OnCollection;
+        vm.PropertyChanged += OnVm;
+        _filters = new PageRow(vm, "filters");
+        _continue = new PageRow(vm, "continue");
+        _rows.Clear();
+        _rebuild.Run();
+    }
+
+    private void OnCollection(object? sender, NotifyCollectionChangedEventArgs e) => _rebuild.Run();
+
+    private void OnVm(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(HomeVM.TileStyle) or nameof(HomeVM.TileSize) or nameof(HomeVM.Grouped) or nameof(HomeVM.HasFilters))
+            _rebuild.Run();
+    }
+
+    private void Rebuild()
+    {
+        var vm = _vm;
+        if (vm is null || _filters is null || _continue is null) return;
+        var width = List.ActualWidth;
+        if (width <= 0) return;
+        _lastWidth = width;
+        var avail = width - List.Padding.Left - List.Padding.Right - 14;
+
+        var rows = new List<object> { _filters };
+        if (vm.IsCatalogs && vm.ContinueClips.Count > 0 && !vm.HasFilters) rows.Add(_continue);
+        if (vm.Tiles.Count == 0)
+        {
+            rows.Add(vm.HasFilters
+                ? new EmptyRow("Nothing matches", "Try another search, or clear the filters.")
+                : vm.IsCatalogs
+                    ? new EmptyRow("No catalogs yet", "Create one with New catalog, or bring in your BasicMedia export from Import in the sidebar.")
+                    : new EmptyRow("No playlists yet", "Create one with New playlist."));
+        }
+        else
+        {
+            IEnumerable<(string? Title, IReadOnlyList<CatalogTileVM> Tiles)> groups = vm.Grouped
+                ? vm.Groups.Select(g => ((string?)g.Name, (IReadOnlyList<CatalogTileVM>)g.Tiles)).ToList()
+                : [(null, vm.Tiles.ToList())];
+            var (cols, w) = Rows.Fit(avail, vm.TileWidth, Gap);
+            var h = vm.TileStyle == "wide" ? Math.Round(w * 9 / 16) : Math.Round(w * 1.5);
+            foreach (var (title, tiles) in groups)
+            {
+                if (title is not null) rows.Add(new GroupRow(title, tiles.Count.ToString()));
+                if (vm.TileStyle == "list") foreach (var t in tiles) rows.Add(new TileListRow(t));
+                else foreach (var chunk in Rows.Chunk(tiles, cols)) rows.Add(new TileRow(chunk, w, h, Gap));
+            }
+        }
+        rows.Add(new SpacerRow(28));
+        Rows.Sync(_rows, rows);
+    }
+
+    // ---- input ------------------------------------------------------------------------------------
+
+    private void Tile_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CatalogTileVM t }) _vm?.Open(t);
+    }
+
+    private void Heart_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CatalogTileVM t }) _vm?.ToggleFavorite(t);
+    }
+
+    private void Continue_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.PlayContinue(c);
+    }
+
+    private void Tile_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: CatalogTileVM t } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe,
+        [
+            Menus.Item("Open", Glyph.Forward, () => vm.Open(t)),
+            Menus.Item(t.Favorite ? "Remove from favorites" : "Add to favorites", t.Favorite ? Glyph.HeartFill : Glyph.Heart, () => vm.ToggleFavorite(t)),
+            Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), t.Rating == i, () => vm.Rate(t, i)))),
+            Menus.Sep(),
+            Menus.Item("Edit…", Glyph.Edit, () => _ = vm.Edit(t)),
+            Menus.Sep(),
+            Menus.Item("Delete…", Glyph.Delete, () => _ = vm.Delete(t)),
+        ]);
+    }
+}

@@ -1,0 +1,311 @@
+using BasicMedia.Core.Models;
+using Dapper;
+
+namespace BasicMedia.Core.Data;
+
+public sealed class DuplicateNameException(string message) : Exception(message);
+
+public sealed class CatalogRepo(Db db, AppPaths paths)
+{
+    // ---- listing ------------------------------------------------------------------------------
+
+    public List<CatalogCard> Cards(long profileId, string kind = "catalog")
+    {
+        using var c = db.Open();
+        var cards = c.Query<CatalogCard>("""
+            SELECT k.id, k.profile_id, k.category_id, g.name AS category_name, k.kind, k.name, k.description,
+                   k.cover_path, k.backdrop_path, k.rating, k.favorite, k.exclude_from_rankings, k.page_style,
+                   k.open_count, k.last_opened_at, k.created_at, k.updated_at,
+                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id) AS item_count,
+                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) AS watched_count
+            FROM catalogs k LEFT JOIN categories g ON g.id = k.category_id
+            WHERE k.profile_id = @profileId AND k.kind = @kind
+            ORDER BY k.updated_at DESC
+            """, new { profileId, kind }).ToList();
+        if (cards.Count == 0) return cards;
+        var byId = cards.ToDictionary(x => x.Id);
+
+        foreach (var (catalogId, path) in c.Query<(long, string)>("""
+            SELECT gi.catalog_id, gi.path FROM gallery_images gi JOIN catalogs k ON k.id = gi.catalog_id
+            WHERE k.profile_id = @profileId AND k.kind = @kind ORDER BY gi.catalog_id, gi.position, gi.id
+            """, new { profileId, kind }))
+            if (byId.TryGetValue(catalogId, out var card) && card.Thumbs.Count < 12) card.Thumbs.Add(path);
+
+        foreach (var (catalogId, name) in c.Query<(long, string)>("""
+            SELECT ct.catalog_id, t.name FROM catalog_tags ct JOIN tags t ON t.id = ct.tag_id
+            JOIN catalogs k ON k.id = ct.catalog_id WHERE k.profile_id = @profileId ORDER BY t.name
+            """, new { profileId }))
+            if (byId.TryGetValue(catalogId, out var card)) card.Tags.Add(name);
+        return cards;
+    }
+
+    public Catalog? Get(long id)
+    {
+        using var c = db.Open();
+        return c.QueryFirstOrDefault<Catalog>("SELECT * FROM catalogs WHERE id=@id", new { id });
+    }
+
+    /// <summary>catalog → category → profile page style.</summary>
+    public string EffectivePageStyle(long catalogId)
+    {
+        using var c = db.Open();
+        var s = c.ExecuteScalar<string?>("""
+            SELECT COALESCE(k.page_style, g.page_style, p.page_style)
+            FROM catalogs k JOIN profiles p ON p.id = k.profile_id LEFT JOIN categories g ON g.id = k.category_id
+            WHERE k.id = @catalogId
+            """, new { catalogId });
+        return PageStyles.Normalize(s);
+    }
+
+    // ---- create / update ------------------------------------------------------------------------
+
+    public bool NameTaken(long profileId, string kind, string name, long? exceptId = null)
+    {
+        using var c = db.Open();
+        return c.ExecuteScalar<long>("""
+            SELECT COUNT(*) FROM catalogs WHERE profile_id=@profileId AND kind=@kind
+              AND lower(trim(name)) = lower(trim(@name)) AND (@exceptId IS NULL OR id <> @exceptId)
+            """, new { profileId, kind, name, exceptId }) > 0;
+    }
+
+    public long Create(long profileId, string name, string kind = "catalog", long? categoryId = null)
+    {
+        name = name.Trim();
+        if (name.Length == 0) name = kind == "catalog" ? "Untitled catalog" : "Untitled playlist";
+        if (NameTaken(profileId, kind, name)) throw new DuplicateNameException($"A {kind} named “{name}” already exists in this profile.");
+        using var c = db.Open();
+        var now = Db.Now();
+        return c.ExecuteScalar<long>("""
+            INSERT INTO catalogs(profile_id, category_id, kind, name, created_at, updated_at)
+            VALUES(@profileId, @categoryId, @kind, @name, @now, @now) RETURNING id
+            """, new { profileId, categoryId, kind, name, now });
+    }
+
+    public void Rename(long id, string name)
+    {
+        var cat = Get(id) ?? throw new InvalidOperationException("Catalog not found");
+        name = name.Trim();
+        if (name.Length == 0) throw new ArgumentException("Name required");
+        if (NameTaken(cat.ProfileId, cat.Kind, name, id)) throw new DuplicateNameException($"A {cat.Kind} named “{name}” already exists in this profile.");
+        Set(id, "name", name);
+    }
+
+    private static readonly HashSet<string> Settable =
+    [
+        "name", "description", "category_id", "cover_path", "backdrop_path", "backdrop_opts", "fields", "rating",
+        "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id",
+    ];
+
+    /// <summary>Set one column (whitelisted) and bump updated_at (except for pure view prefs).</summary>
+    public void Set(long id, string column, object? value)
+    {
+        if (!Settable.Contains(column)) throw new ArgumentException($"Column {column} is not settable");
+        using var c = db.Open();
+        var touch = column == "view_prefs" ? "" : ", updated_at=@now";
+        c.Execute($"UPDATE catalogs SET {column}=@value{touch} WHERE id=@id", new { id, value, now = Db.Now() });
+    }
+
+    public void Touch(long id)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@id", new { id, now = Db.Now() });
+    }
+
+    /// <summary>Move to another profile (categories are per profile, so the category is cleared).</summary>
+    public void MoveToProfile(long id, long profileId)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE catalogs SET profile_id=@profileId, category_id=NULL, updated_at=@now WHERE id=@id", new { id, profileId, now = Db.Now() });
+    }
+
+    /// <summary>Deletes the catalog, its clips, sections and gallery rows, and the image files it owned.</summary>
+    public void Delete(long id)
+    {
+        List<string> files;
+        using (var c = db.Open())
+        {
+            files = c.Query<string>("""
+                SELECT path FROM gallery_images WHERE catalog_id=@id
+                UNION SELECT s.path FROM screenshots s JOIN items i ON i.id = s.item_id WHERE i.catalog_id=@id
+                """, new { id }).ToList();
+            c.Execute("DELETE FROM catalogs WHERE id=@id", new { id });
+        }
+        foreach (var rel in files) DeleteAssetIfUnused(rel);
+        try { var dir = Path.Combine(paths.AssetsDir, $"cat{id}"); if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
+    }
+
+    /// <summary>Remove an asset file unless some row still references it (covers can share gallery files).</summary>
+    public void DeleteAssetIfUnused(string? rel)
+    {
+        if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel)) return;
+        using var c = db.Open();
+        var used = c.ExecuteScalar<long>("""
+            SELECT (SELECT COUNT(*) FROM gallery_images WHERE path=@rel) + (SELECT COUNT(*) FROM screenshots WHERE path=@rel)
+                 + (SELECT COUNT(*) FROM catalogs WHERE cover_path=@rel OR backdrop_path=@rel)
+                 + (SELECT COUNT(*) FROM sections WHERE cover_path=@rel) + (SELECT COUNT(*) FROM items WHERE cover_path=@rel)
+                 + (SELECT COUNT(*) FROM profiles WHERE cover_path=@rel)
+            """, new { rel });
+        if (used > 0) return;
+        try { var abs = paths.AssetAbs(rel); if (abs is not null && File.Exists(abs)) File.Delete(abs); } catch { }
+    }
+
+    /// <summary>Bump open tracking; returns the previous last-opened time (for "since last visit").</summary>
+    public string? Open(long id)
+    {
+        using var c = db.Open();
+        var prev = c.ExecuteScalar<string?>("SELECT last_opened_at FROM catalogs WHERE id=@id", new { id });
+        var now = Db.Now();
+        c.Execute("UPDATE catalogs SET open_count = open_count + 1, last_opened_at=@now WHERE id=@id", new { id, now });
+        c.Execute("INSERT INTO activity(at, kind, catalog_id) VALUES(@now, 'catalog_open', @id)", new { id, now });
+        return prev;
+    }
+
+    // ---- tags -----------------------------------------------------------------------------------
+
+    public List<string> TagsOf(long catalogId)
+    {
+        using var c = db.Open();
+        return c.Query<string>("SELECT t.name FROM catalog_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.catalog_id=@catalogId ORDER BY t.name", new { catalogId }).ToList();
+    }
+
+    public void SetTags(long catalogId, IEnumerable<string> tags) => db.Tx((c, t) =>
+    {
+        c.Execute("DELETE FROM catalog_tags WHERE catalog_id=@catalogId", new { catalogId }, t);
+        foreach (var name in tags.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).Distinct())
+        {
+            var tagId = c.ExecuteScalar<long>("INSERT INTO tags(name) VALUES(@name) ON CONFLICT(name) DO UPDATE SET name=excluded.name RETURNING id", new { name }, t);
+            c.Execute("INSERT OR IGNORE INTO catalog_tags(catalog_id, tag_id) VALUES(@catalogId, @tagId)", new { catalogId, tagId }, t);
+        }
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() }, t);
+    });
+
+    // ---- sections -------------------------------------------------------------------------------
+
+    public List<Section> Sections(long catalogId)
+    {
+        using var c = db.Open();
+        return c.Query<Section>("SELECT * FROM sections WHERE catalog_id=@catalogId ORDER BY position, id", new { catalogId }).ToList();
+    }
+
+    public long AddSection(long catalogId, string name)
+    {
+        using var c = db.Open();
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) + 1 FROM sections WHERE catalog_id=@catalogId", new { catalogId });
+        var id = c.ExecuteScalar<long>("INSERT INTO sections(catalog_id, name, position) VALUES(@catalogId, @name, @pos) RETURNING id", new { catalogId, name = name.Trim(), pos });
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() });
+        return id;
+    }
+
+    public void UpdateSection(long id, string name, string? description)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE sections SET name=@name, description=@description WHERE id=@id", new { id, name = name.Trim(), description = string.IsNullOrWhiteSpace(description) ? null : description });
+    }
+
+    public void SetSectionCover(long id, string? path)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE sections SET cover_path=@path WHERE id=@id", new { id, path });
+    }
+
+    /// <summary>Its clips fall back to ungrouped (FK SET NULL).</summary>
+    public void DeleteSection(long id)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM sections WHERE id=@id", new { id });
+    }
+
+    public void ReorderSections(IReadOnlyList<long> ids) => db.Tx((c, t) =>
+    {
+        for (var i = 0; i < ids.Count; i++) c.Execute("UPDATE sections SET position=@p WHERE id=@id", new { p = i + 1, id = ids[i] }, t);
+    });
+
+    // ---- gallery --------------------------------------------------------------------------------
+
+    public List<GalleryImage> Gallery(long catalogId)
+    {
+        using var c = db.Open();
+        return c.Query<GalleryImage>("SELECT * FROM gallery_images WHERE catalog_id=@catalogId ORDER BY position, id", new { catalogId }).ToList();
+    }
+
+    /// <summary>Every gallery image of a profile (the Gallery page), newest first.</summary>
+    public List<GalleryImage> ProfileGallery(long profileId)
+    {
+        using var c = db.Open();
+        return c.Query<GalleryImage>("""
+            SELECT gi.*, k.name AS catalog_name FROM gallery_images gi LEFT JOIN catalogs k ON k.id = gi.catalog_id
+            WHERE k.profile_id = @profileId OR (gi.catalog_id IS NULL AND gi.profile_id = @profileId)
+            ORDER BY gi.added_at DESC, gi.id DESC
+            """, new { profileId }).ToList();
+    }
+
+    /// <summary>Copy picked image files into the asset store (assets/cat&lt;id&gt;/) and append them to the gallery.</summary>
+    public List<GalleryImage> AddImages(long catalogId, IEnumerable<string> files)
+    {
+        var dir = Path.Combine(paths.AssetsDir, $"cat{catalogId}");
+        Directory.CreateDirectory(dir);
+        var added = new List<GalleryImage>();
+        using var c = db.Open();
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM gallery_images WHERE catalog_id=@catalogId", new { catalogId });
+        foreach (var f in files)
+        {
+            if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
+            var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
+            File.Copy(f, Path.Combine(dir, name));
+            var rel = $"cat{catalogId}/{name}";
+            pos++;
+            var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, path, position, added_at) VALUES(@catalogId, @rel, @pos, @now) RETURNING id",
+                new { catalogId, rel, pos, now = Db.Now() });
+            added.Add(new GalleryImage { Id = id, CatalogId = catalogId, Path = rel, Position = (int)pos });
+        }
+        c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() });
+        return added;
+    }
+
+    /// <summary>Remove an image; clears it as cover / backdrop / section cover, then deletes the file if unused.</summary>
+    public void DeleteImage(long imageId)
+    {
+        string? rel;
+        using (var c = db.Open())
+        {
+            var row = c.QueryFirstOrDefault<GalleryImage>("SELECT * FROM gallery_images WHERE id=@imageId", new { imageId });
+            if (row is null) return;
+            rel = row.Path;
+            c.Execute("DELETE FROM gallery_images WHERE id=@imageId", new { imageId });
+            if (row.CatalogId is long cid)
+            {
+                c.Execute("UPDATE catalogs SET cover_path=NULL WHERE id=@cid AND cover_path=@rel", new { cid, rel });
+                c.Execute("UPDATE catalogs SET backdrop_path=NULL WHERE id=@cid AND backdrop_path=@rel", new { cid, rel });
+                c.Execute("UPDATE sections SET cover_path=NULL WHERE catalog_id=@cid AND cover_path=@rel", new { cid, rel });
+            }
+        }
+        DeleteAssetIfUnused(rel);
+    }
+
+    public void ReorderImages(IReadOnlyList<long> ids) => db.Tx((c, t) =>
+    {
+        for (var i = 0; i < ids.Count; i++) c.Execute("UPDATE gallery_images SET position=@p WHERE id=@id", new { p = i + 1, id = ids[i] }, t);
+    });
+
+    // ---- journal --------------------------------------------------------------------------------
+
+    public List<JournalEntry> Journal(long catalogId)
+    {
+        using var c = db.Open();
+        return c.Query<JournalEntry>("SELECT * FROM journal WHERE catalog_id=@catalogId ORDER BY at DESC, id DESC LIMIT 500", new { catalogId }).ToList();
+    }
+
+    public JournalEntry AddJournal(long catalogId, string body)
+    {
+        using var c = db.Open();
+        var now = Db.Now();
+        var id = c.ExecuteScalar<long>("INSERT INTO journal(catalog_id, body, at) VALUES(@catalogId, @body, @now) RETURNING id", new { catalogId, body = body.Trim(), now });
+        return new JournalEntry { Id = id, CatalogId = catalogId, Body = body.Trim(), At = now };
+    }
+
+    public void DeleteJournal(long id)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM journal WHERE id=@id", new { id });
+    }
+}

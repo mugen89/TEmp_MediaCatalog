@@ -1,0 +1,410 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using BasicMedia.Core.Data;
+using BasicMedia.Core.Models;
+using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.Infrastructure;
+using BasicMedia.Desktop.Player;
+using BasicMedia.Desktop.ViewModels;
+
+namespace BasicMedia.Desktop.Views;
+
+public partial class CatalogView : UserControl
+{
+    private const double Gap = 16;
+    private readonly System.Collections.ObjectModel.ObservableCollection<object> _rows = [];
+    private readonly Debouncer _rebuild;
+    private readonly HashSet<long> _collapsed = [];
+    private CatalogVM? _vm;
+    private PageRow? _header, _gallery, _toolbar, _seasons, _journal;
+    private double _lastWidth;
+
+    public CatalogView()
+    {
+        InitializeComponent();
+        _rebuild = new Debouncer(Rebuild);
+        List.ItemsSource = _rows;
+        DataContextChanged += (_, _) => Attach(DataContext as CatalogVM);
+        Loaded += (_, _) => { if (_vm is null) Attach(DataContext as CatalogVM); };
+        Unloaded += (_, _) => Attach(null);
+        List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+    }
+
+    private void Attach(CatalogVM? vm)
+    {
+        if (_vm is not null)
+        {
+            _vm.Groups.CollectionChanged -= OnCollection;
+            _vm.PropertyChanged -= OnVm;
+        }
+        _vm = vm;
+        if (vm is null) return;
+        vm.Groups.CollectionChanged += OnCollection;
+        vm.PropertyChanged += OnVm;
+        _header = new PageRow(vm, "header");
+        _gallery = new PageRow(vm, "gallery");
+        _toolbar = new PageRow(vm, "toolbar");
+        _seasons = new PageRow(vm, "seasons");
+        _journal = new PageRow(vm, "journal");
+        _collapsed.Clear();
+        _rows.Clear();
+        _rebuild.Run();
+    }
+
+    private void OnCollection(object? sender, NotifyCollectionChangedEventArgs e) => _rebuild.Run();
+
+    private void OnVm(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CatalogVM.PageStyle) or nameof(CatalogVM.ClipView) or nameof(CatalogVM.ClipSize)
+            or nameof(CatalogVM.Season) or nameof(CatalogVM.Catalog))
+            _rebuild.Run();
+    }
+
+    private static long KeyOf(SectionGroup g) => g.Id ?? -1;
+
+    private void Rebuild()
+    {
+        var vm = _vm;
+        if (vm is null || _header is null || vm.Catalog is null) return;
+        var width = List.ActualWidth;
+        if (width <= 0) return;
+        _lastWidth = width;
+        var avail = width - List.Padding.Left - List.Padding.Right - 14;
+        foreach (var g in vm.Groups) g.Expanded = !_collapsed.Contains(KeyOf(g));
+
+        // General pages show the gallery right under the header; series and course pages get to their episodes first.
+        var rows = new List<object> { _header };
+        if (vm.IsGeneral && !vm.IsPlaylist) rows.Add(_gallery!);
+        rows.Add(_toolbar!);
+        if (vm.IsSeries)
+        {
+            rows.Add(_seasons!);
+            if (vm.Season is { } season)
+                foreach (var c in season.Clips) rows.Add(new ClipLineRow(c, "episode"));
+            if (vm.Season is null || vm.Season.Clips.Count == 0) rows.Add(Empty(vm));
+        }
+        else if (vm.IsCourse)
+        {
+            foreach (var g in vm.Groups)
+            {
+                if (g.ShowHeader) rows.Add(new SectionRow(g, "module"));
+                if (g.Expanded) foreach (var c in g.Clips) rows.Add(new ClipLineRow(c, "lesson"));
+            }
+            if (vm.FlatClips.Count == 0) rows.Add(Empty(vm));
+        }
+        else
+        {
+            var (cols, w) = Rows.Fit(avail, vm.ClipWidth, Gap);
+            var th = Math.Round(w * 9 / 16);
+            foreach (var g in vm.Groups)
+            {
+                if (g.ShowHeader) rows.Add(new SectionRow(g, "general"));
+                if (!g.Expanded) continue;
+                if (vm.IsClipGrid) foreach (var chunk in Rows.Chunk(g.Clips, cols)) rows.Add(new ClipRow(chunk, w, th, Gap));
+                else foreach (var c in g.Clips) rows.Add(new ClipLineRow(c, "list"));
+            }
+            if (vm.FlatClips.Count == 0) rows.Add(Empty(vm));
+        }
+        if (!vm.IsGeneral && !vm.IsPlaylist) rows.Add(_gallery!);
+        if (!vm.IsPlaylist) rows.Add(_journal!);
+        rows.Add(new SpacerRow(96)); // room for the selection bar
+        Rows.Sync(_rows, rows);
+    }
+
+    private static EmptyRow Empty(CatalogVM vm) => vm.All.Count == 0
+        ? new EmptyRow("No clips yet", "Use Add to bring in files or web links, or send files here from Folders and Web links.")
+        : new EmptyRow("Nothing to show", "No clip matches the search, or every clip is watched and hidden.");
+
+    // ---- header ------------------------------------------------------------------------------------
+
+    private void Rating_Rated(object sender, RoutedEventArgs e)
+    {
+        if (_vm is { } vm) vm.SetRating(vm.Rating);
+    }
+
+    private void CatalogMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        Menus.Drop(fe,
+        [
+            Menus.Item("Edit details…", Glyph.Edit, () => vm.EditCommand.Execute(null)),
+            Menus.Item("Custom fields…", Glyph.List, () => vm.EditFieldsCommand.Execute(null)),
+            Menus.Item("Backdrop…", Glyph.Palette, () => vm.EditBackdropCommand.Execute(null)),
+            Menus.Item("Change cover…", Glyph.Photo, () => _ = PickCover(vm)),
+            Menus.Item("Add images to the gallery…", Glyph.Photo, () => vm.AddImagesCommand.Execute(null)),
+            Menus.Sep(),
+            Menus.Item("Add files…", Glyph.Video, () => vm.AddFilesCommand.Execute(null)),
+            Menus.Item("Add a link…", Glyph.Link, () => vm.AddLinkCommand.Execute(null)),
+            Menus.Item(vm.IsSeries ? "Add a season…" : vm.IsCourse ? "Add a module…" : "Add a section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
+            Menus.Sep(),
+            Menus.Item(vm.IsPlaylist ? "Delete playlist…" : "Delete catalog…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
+        ]);
+    }
+
+    private void Add_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        Menus.Drop(fe,
+        [
+            Menus.Item("Files…", Glyph.Video, () => vm.AddFilesCommand.Execute(null)),
+            Menus.Item("Web link…", Glyph.Link, () => vm.AddLinkCommand.Execute(null)),
+            Menus.Item(vm.IsSeries ? "Season…" : vm.IsCourse ? "Module…" : "Section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
+            vm.IsPlaylist ? null : Menus.Item("Images…", Glyph.Photo, () => vm.AddImagesCommand.Execute(null)),
+        ]);
+    }
+
+    private async Task PickCover(CatalogVM vm)
+    {
+        var rel = await ImagePicker.PickAsync(vm, "Cover image");
+        if (rel is not null) vm.SetCover(rel.Length == 0 ? null : rel);
+    }
+
+    private void Cover_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_vm is { } vm) _ = PickCover(vm);
+    }
+
+    private void Spotlight_Click(object sender, MouseButtonEventArgs e) => _vm?.PlaySpotlightCommand.Execute(null);
+    private void NextUp_Click(object sender, MouseButtonEventArgs e) => _vm?.PlayNextCommand.Execute(null);
+    private void ClearCategory_Click(object sender, RoutedEventArgs e) { if (_vm is { } vm) vm.Category = null; }
+
+    // ---- gallery ------------------------------------------------------------------------------------
+
+    private async void Gallery_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GalleryImage g } || _vm is not { } vm) return;
+        var maxW = Math.Max(420, ActualWidth - 160);
+        var maxH = Math.Max(300, ActualHeight - 230);
+        var img = new Image { Stretch = Stretch.Uniform, MaxWidth = maxW, MaxHeight = maxH, HorizontalAlignment = HorizontalAlignment.Center };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        var panel = new StackPanel();
+        panel.Children.Add(img);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+        Action<bool>? close = null;
+        Button Act(string text, string glyph, Action a)
+        {
+            var b = new Button { Content = text, Margin = new Thickness(4, 0, 4, 0) };
+            Ui.SetIcon(b, glyph);
+            b.Click += (_, _) => { a(); close?.Invoke(true); };
+            return b;
+        }
+        row.Children.Add(Act("Use as cover", Glyph.Photo, () => vm.SetCover(g.Path)));
+        row.Children.Add(Act("Use as backdrop", Glyph.Palette, () => vm.SetBackdrop(g.Path)));
+        panel.Children.Add(row);
+        var shown = Dialogs.Show("Image", panel, "Close", null, width: Math.Min(maxW + 60, 1400), closer: c => close = c);
+        img.Source = await ImageLoader.LoadAsync(g.Path, (int)maxW, (int)maxH, CancellationToken.None);
+        await shown;
+    }
+
+    private void Gallery_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GalleryImage g } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe,
+        [
+            Menus.Item("Use as cover", Glyph.Photo, () => vm.SetCover(g.Path)),
+            Menus.Item("Use as backdrop", Glyph.Palette, () => vm.SetBackdrop(g.Path)),
+            vm.SectionList.Count == 0 ? null : Menus.Sub("Use as section cover", Glyph.Section,
+                vm.Groups.Where(x => x.Section is not null).Select(x => (object?)Menus.Item(x.Title, null, () => vm.SetSectionCover(x, g.Path)))),
+            Menus.Sep(),
+            Menus.Item("Delete image…", Glyph.Delete, () => _ = vm.DeleteImage(g)),
+        ]);
+    }
+
+    // ---- sections ------------------------------------------------------------------------------------
+
+    private void SectionToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: SectionGroup g }) return;
+        if (!_collapsed.Remove(KeyOf(g))) _collapsed.Add(KeyOf(g));
+        g.Expanded = !_collapsed.Contains(KeyOf(g));
+        _rebuild.Run();
+    }
+
+    private void PlayGroup(SectionGroup g)
+    {
+        if (_vm is not { } vm || g.Clips.Count == 0) return;
+        var list = g.Clips.ToList();
+        var start = list.FindIndex(c => c.HasProgress);
+        if (start < 0) start = list.FindIndex(c => !c.Watched);
+        PlayerWindow.Play(list, Math.Max(0, start), vm);
+    }
+
+    private void SectionPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: SectionGroup g }) PlayGroup(g);
+    }
+
+    private void SeasonPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm?.Season is { } g) PlayGroup(g);
+    }
+
+    private void SectionMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: SectionGroup g } fe) ShowSectionMenu(fe, g);
+    }
+
+    private void SeasonMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && _vm?.Season is { } g) ShowSectionMenu(fe, g);
+    }
+
+    private void ShowSectionMenu(FrameworkElement fe, SectionGroup g)
+    {
+        if (_vm is not { } vm) return;
+        var noun = vm.IsSeries ? "season" : vm.IsCourse ? "module" : "section";
+        Menus.Drop(fe,
+        [
+            Menus.Item($"Play this {noun}", Glyph.Play, () => PlayGroup(g)),
+            g.Section is null ? null : Menus.Item("Rename / describe…", Glyph.Edit, () => _ = vm.RenameSection(g)),
+            g.Section is null ? null : Menus.Item("Cover image…", Glyph.Photo, async () =>
+            {
+                var rel = await ImagePicker.PickAsync(vm, $"Cover for “{g.Title}”");
+                if (rel is not null) vm.SetSectionCover(g, rel.Length == 0 ? null : rel);
+            }),
+            g.Section is null ? null : Menus.Item("Move up", Glyph.Up, () => _ = vm.MoveSection(g, -1)),
+            g.Section is null ? null : Menus.Item("Move down", Glyph.Down, () => _ = vm.MoveSection(g, 1)),
+            Menus.Item("Mark all as watched", Glyph.Check, () => vm.Bulk(g.Clips.ToList(), new ClipPatch { Watched = true, Progress = 0 })),
+            Menus.Item("Mark all as not watched", Glyph.Refresh, () => vm.Bulk(g.Clips.ToList(), new ClipPatch { Watched = false })),
+            Menus.Sep(),
+            g.Section is null ? null : Menus.Item($"Delete {noun}…", Glyph.Delete, () => _ = vm.DeleteSection(g)),
+        ]);
+    }
+
+    // ---- clips ---------------------------------------------------------------------------------------
+
+    private void Clip_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ClipVM c } || _vm is not { } vm) return;
+        if (vm.SelectMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            c.IsSelected = !c.IsSelected;
+            if (c.IsSelected && !vm.SelectMode) vm.SelectMode = true;
+            vm.UpdateSelection();
+            return;
+        }
+        vm.Play(c);
+    }
+
+    private void ClipRated(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.Rate(c, c.Rating);
+    }
+
+    private void WatchedBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.ToggleWatched(c);
+    }
+
+    private void LessonCheck_Down(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true; // the view-model owns the state; the box only reflects it
+        if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.ToggleWatched(c);
+    }
+
+    private void Clip_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ClipVM c } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        var selected = vm.SelectedClips();
+        IReadOnlyCollection<ClipVM> targets = c.IsSelected && selected.Count > 1 ? selected : [c];
+        var many = targets.Count > 1;
+        var manual = vm.ClipSort == "position" && !vm.SortReverse;
+        var sectionWord = vm.IsSeries ? "season" : vm.IsCourse ? "module" : "section";
+        Menus.Show(fe,
+        [
+            Menus.Item("Play", Glyph.Play, () => vm.Play(c)),
+            Menus.Sep(),
+            many
+                ? Menus.Item($"Mark {targets.Count} as watched", Glyph.Check, () => vm.Bulk(targets, new ClipPatch { Watched = true, Progress = 0 }))
+                : Menus.Item(c.Watched ? "Mark as not watched" : "Mark as watched", Glyph.Check, () => vm.ToggleWatched(c)),
+            many ? null : Menus.Item(c.Favorite ? "Remove from favorites" : "Add to favorites", c.Favorite ? Glyph.HeartFill : Glyph.Heart, () => vm.ToggleFavorite(c)),
+            many ? null : Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), c.Rating == i, () => vm.Rate(c, i)))),
+            Menus.Sep(),
+            many ? null : Menus.Item("Edit…", Glyph.Edit, () => _ = vm.EditClip(c)),
+            vm.SectionList.Count == 0 ? null : Menus.Sub($"Move to {sectionWord}", Glyph.Section,
+            [
+                Menus.Check("None", !many && c.SectionId is null, () => vm.MoveToSection(targets, null)),
+                .. vm.SectionList.Select(s => (object?)Menus.Check(s.Name, !many && c.SectionId == s.Id, () => vm.MoveToSection(targets, s.Id))),
+            ]),
+            many || !manual ? null : Menus.Item("Move up", Glyph.Up, () => vm.MoveClip(c, -1)),
+            many || !manual ? null : Menus.Item("Move down", Glyph.Down, () => vm.MoveClip(c, 1)),
+            many || vm.IsPlaylist ? null : Menus.Item("Use as spotlight", Glyph.Sparkle, () => vm.SetSpotlight(c)),
+            Menus.Sep(),
+            many ? null : c.IsWeb
+                ? Menus.Item("Open in the browser", Glyph.OpenExternal, () => WebLinksVM.OpenExternal(c.Location ?? ""))
+                : Menus.Item("Show in Explorer", Glyph.Folder, () => Reveal(c.Location)),
+            many ? null : Menus.Item(c.IsWeb ? "Copy link" : "Copy path", Glyph.Copy, () => CopyText(c.Location)),
+            Menus.Item(many ? $"Copy {targets.Count} clips to…" : "Copy to another catalog…", Glyph.Copy, () => _ = CopyTo(targets)),
+            Menus.Sep(),
+            Menus.Item(many ? $"Remove {targets.Count} clips…" : "Remove from this catalog…", Glyph.Delete, () => _ = vm.Remove(targets)),
+        ]);
+    }
+
+    private async Task CopyTo(IReadOnlyCollection<ClipVM> clips)
+    {
+        if (_vm?.Catalog is not { } cat) return;
+        var target = await CatalogPicker.PickAsync(cat.ProfileId, clips.Count == 1 ? "Copy the clip to…" : $"Copy {clips.Count} clips to…");
+        if (target is { } t) _vm.CopyTo(clips, t.Id, t.Name);
+    }
+
+    private static void Reveal(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try { Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { }
+    }
+
+    private static void CopyText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { Clipboard.SetText(text); ShellVM.Instance.Toast("Copied"); } catch { ShellVM.Instance.Toast("The clipboard is busy, try again.", "error"); }
+    }
+
+    // ---- selection bar -------------------------------------------------------------------------------
+
+    private List<ClipVM> Selection() => _vm?.SelectedClips() ?? [];
+
+    private void BulkWatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = true, Progress = 0 });
+    private void BulkUnwatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = false });
+    private void BulkFavorite_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Favorite = true });
+    private void BulkCopy_Click(object sender, RoutedEventArgs e) => _ = CopyTo(Selection());
+    private void BulkRemove_Click(object sender, RoutedEventArgs e) { if (_vm is { } vm) _ = vm.Remove(Selection()); }
+    private void BulkClear_Click(object sender, RoutedEventArgs e) => ClearSelection();
+
+    private void BulkMove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        var sel = Selection();
+        if (vm.SectionList.Count == 0) { ShellVM.Instance.Toast("This catalog has no sections yet. Add one with Add › Section."); return; }
+        Menus.Drop(fe,
+        [
+            Menus.Item("No section", null, () => vm.MoveToSection(sel, null)),
+            .. vm.SectionList.Select(s => (object?)Menus.Item(s.Name, null, () => vm.MoveToSection(sel, s.Id))),
+        ]);
+    }
+
+    private void ClearSelection()
+    {
+        if (_vm is not { } vm) return;
+        vm.ClearSelectionCommand.Execute(null);
+        vm.SelectMode = false;
+    }
+
+    private void View_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_vm is not { } vm || Dialogs.OpenCount > 0) return;
+        if (e.Key == Key.Escape && (vm.SelectedCount > 0 || vm.SelectMode)) { ClearSelection(); e.Handled = true; }
+        else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
+        {
+            vm.SelectMode = true;
+            vm.SelectAllCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+}

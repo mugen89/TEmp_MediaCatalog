@@ -1,0 +1,318 @@
+using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using BasicMedia.Core.Data;
+using BasicMedia.Core.Models;
+using BasicMedia.Desktop.Infrastructure;
+using BasicMedia.Desktop.Theming;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BasicMedia.Desktop.ViewModels;
+
+public sealed partial class CatalogTileVM : ObservableObject
+{
+    public CatalogCard Card { get; }
+    public CatalogTileVM(CatalogCard card)
+    {
+        Card = card;
+        _favorite = card.Favorite;
+        _rating = card.Rating;
+        Fallback = ThemeManager.FallbackGradient(card.Id);
+    }
+
+    public long Id => Card.Id;
+    public string Name => Card.Name;
+    public string? Cover => Card.CoverPath ?? Card.Thumbs.FirstOrDefault();
+    public Brush Fallback { get; }
+    public string Initials => ShellVM.Initials(Card.Name);
+    public string? CategoryLabel => Card.CategoryName?.ToUpperInvariant();
+    public string? Category => Card.CategoryName;
+    public int ItemCount => Card.ItemCount;
+    public int WatchedCount => Card.WatchedCount;
+    public double Completion => Card.ItemCount == 0 ? 0 : (double)Card.WatchedCount / Card.ItemCount;
+    public bool ShowRing => Card.WatchedCount > 0;
+    public string Subtitle
+    {
+        get
+        {
+            var d = (Card.Description ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            return !string.IsNullOrWhiteSpace(d) ? d : string.Join(" · ", Card.Tags);
+        }
+    }
+    public IReadOnlyList<string> Tags => Card.Tags;
+    public string UpdatedAgo => Core.Data.Iso.Ago(Card.UpdatedAt);
+    public string OpenedAgo => Card.LastOpenedAt is null ? "never opened" : $"opened {Core.Data.Iso.Ago(Card.LastOpenedAt)}";
+    public string CountText => Card.WatchedCount > 0 ? $"{Card.WatchedCount}/{Card.ItemCount}" : $"{Card.ItemCount}";
+
+    [ObservableProperty] private bool _favorite;
+    [ObservableProperty] private int _rating;
+}
+
+public sealed partial class ChipVM : ObservableObject
+{
+    public required string Label { get; init; }
+    public long? Key { get; init; }
+    public int Count { get; set; }
+    public string CountText => Count.ToString();
+    [ObservableProperty] private bool _isChecked;
+}
+
+public sealed class TileGroup
+{
+    public required string Name { get; init; }
+    public required List<CatalogTileVM> Tiles { get; init; }
+    public int Count => Tiles.Count;
+}
+
+/// <summary>The profile home: every catalog (or playlist) as a tile, with search, sort, category chips and filters.</summary>
+public sealed partial class HomeVM : PageVM
+{
+    public string Kind { get; }
+    public HomeVM(string kind) { Kind = kind; LoadPrefs(); }
+
+    public override string NavKey => Kind == "playlist" ? "playlists" : "home";
+    public override string Title => Kind == "playlist" ? "Playlists" : "Catalogs";
+    public bool IsCatalogs => Kind == "catalog";
+
+    private List<CatalogTileVM> _all = [];
+    public ObservableCollection<CatalogTileVM> Tiles { get; } = [];
+    public ObservableCollection<TileGroup> Groups { get; } = [];
+    public ObservableCollection<ChipVM> CategoryChips { get; } = [];
+    public ObservableCollection<ChipVM> TagChips { get; } = [];
+    public ObservableCollection<ClipVM> ContinueClips { get; } = [];
+    private readonly HashSet<string> _tags = new(StringComparer.OrdinalIgnoreCase);
+    private bool _loading;
+
+    [ObservableProperty] private string _search = "";
+    [ObservableProperty] private string _sort = "recent";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles))]
+    private string _tileStyle = "poster";
+    public bool IsTiles => TileStyle != "list";
+    public string NewLabel => Kind == "playlist" ? "New playlist" : "New catalog";
+    public bool ShowCategoryChips => IsCatalogs && CategoryChips.Count > 1;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize))]
+    private string _tileSize = "md";
+    [ObservableProperty] private bool _favoritesOnly;
+    [ObservableProperty] private int _minRating;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGrid), nameof(IsList))] private bool _grouped;
+    [ObservableProperty] private long? _categoryId;
+    [ObservableProperty] private string _summary = "";
+
+    public bool IsList => TileStyle == "list" && !Grouped;
+    public bool IsGrid => TileStyle != "list" && !Grouped;
+    public double TileWidth => (TileStyle, TileSize) switch
+    {
+        ("wide", "sm") => 230, ("wide", "lg") => 360, ("wide", _) => 290,
+        (_, "sm") => 150, (_, "lg") => 240, _ => 190,
+    };
+    public double TileHeight => TileStyle == "wide" ? Math.Round(TileWidth * 9 / 16) : Math.Round(TileWidth * 1.5);
+    public Size ItemSize => new(TileWidth + 14, TileHeight + 14);
+
+    public static readonly (string Value, string Label)[] SortOptions =
+        [("recent", "Recently updated"), ("opened", "Recently opened"), ("name", "Name A–Z"), ("items", "Most items"), ("category", "Category"), ("rating", "Rating")];
+    public IEnumerable<KeyValuePair<string, string>> SortChoices => SortOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+    public static readonly int[] RatingOptions = [0, 1, 2, 3, 4, 5];
+
+    public override async Task ActivateAsync()
+    {
+        _loading = true;
+        var pid = ProfileId;
+        var kind = Kind;
+        var (cards, cats, cont) = await Task.Run(() => (Lib.Catalogs.Cards(pid, kind), Lib.Categories.ForProfile(pid), kind == "catalog" ? Lib.Clips.Smart(pid, "continue", 16) : []));
+        _all = cards.Select(c => new CatalogTileVM(c)).ToList();
+
+        CategoryChips.Clear();
+        CategoryChips.Add(new ChipVM { Label = "All", Key = null, Count = _all.Count });
+        foreach (var g in cats) CategoryChips.Add(new ChipVM { Label = g.Name, Key = g.Id, Count = _all.Count(t => t.Card.CategoryId == g.Id) });
+        var none = _all.Count(t => t.Card.CategoryId is null);
+        if (none > 0 && cats.Count > 0) CategoryChips.Add(new ChipVM { Label = "Uncategorized", Key = -1, Count = none });
+        if (CategoryId is long cid && CategoryChips.All(c => c.Key != cid)) CategoryId = null;
+
+        TagChips.Clear();
+        foreach (var tag in _all.SelectMany(t => t.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Take(30))
+            TagChips.Add(new ChipVM { Label = tag.Key, Count = tag.Count(), IsChecked = _tags.Contains(tag.Key) });
+
+        ContinueClips.Clear();
+        foreach (var c in cont) ContinueClips.Add(new ClipVM(c));
+        _loading = false;
+        OnPropertyChanged(nameof(ShowCategoryChips));
+        Apply();
+    }
+
+    partial void OnSearchChanged(string value) => Apply();
+    partial void OnSortChanged(string value) => Apply(save: true);
+    partial void OnTileStyleChanged(string value) => Apply(save: true);
+    partial void OnTileSizeChanged(string value) => SavePrefs();
+    partial void OnFavoritesOnlyChanged(bool value) => Apply(save: true);
+    partial void OnMinRatingChanged(int value) => Apply(save: true);
+    partial void OnGroupedChanged(bool value) => Apply(save: true);
+    partial void OnCategoryIdChanged(long? value) => Apply(save: true);
+
+    [RelayCommand]
+    private void PickCategory(ChipVM chip)
+    {
+        // The chip toggles itself on click; picking the current category again must leave it checked.
+        if (CategoryId == chip.Key) { chip.IsChecked = true; return; }
+        CategoryId = chip.Key;
+    }
+
+    [RelayCommand]
+    private void ToggleTag(ChipVM chip)
+    {
+        if (!_tags.Remove(chip.Label)) _tags.Add(chip.Label);
+        chip.IsChecked = _tags.Contains(chip.Label);
+        Apply();
+    }
+
+    [RelayCommand]
+    private void ClearFilters()
+    {
+        _loading = true;
+        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; _tags.Clear();
+        foreach (var t in TagChips) t.IsChecked = false;
+        _loading = false;
+        Apply(save: true);
+    }
+
+    public bool HasFilters => !string.IsNullOrWhiteSpace(Search) || FavoritesOnly || MinRating > 0 || CategoryId is not null || _tags.Count > 0;
+
+    private void Apply(bool save = false)
+    {
+        if (_loading) return;
+        foreach (var c in CategoryChips) c.IsChecked = c.Key == CategoryId;
+        IEnumerable<CatalogTileVM> q = _all;
+        if (CategoryId is long cid) q = cid == -1 ? q.Where(t => t.Card.CategoryId is null) : q.Where(t => t.Card.CategoryId == cid);
+        if (FavoritesOnly) q = q.Where(t => t.Favorite);
+        if (MinRating > 0) q = q.Where(t => t.Rating >= MinRating);
+        if (_tags.Count > 0) q = q.Where(t => _tags.All(tag => t.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)));
+        var s = Search.Trim();
+        if (s.Length > 0)
+            q = q.Where(t => t.Name.Contains(s, StringComparison.CurrentCultureIgnoreCase)
+                          || (t.Card.Description?.Contains(s, StringComparison.CurrentCultureIgnoreCase) ?? false)
+                          || t.Tags.Any(x => x.Contains(s, StringComparison.CurrentCultureIgnoreCase)));
+        q = Sort switch
+        {
+            "opened" => q.OrderByDescending(t => t.Card.LastOpenedAt ?? ""),
+            "name" => q.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
+            "items" => q.OrderByDescending(t => t.ItemCount),
+            "category" => q.OrderBy(t => t.Category ?? "￿", StringComparer.CurrentCultureIgnoreCase).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
+            "rating" => q.OrderByDescending(t => t.Rating).ThenByDescending(t => t.Card.UpdatedAt),
+            _ => q.OrderByDescending(t => t.Card.UpdatedAt ?? ""),
+        };
+        var list = q.ToList();
+        Tiles.Clear();
+        foreach (var t in list) Tiles.Add(t);
+
+        Groups.Clear();
+        if (Grouped)
+            foreach (var g in list.GroupBy(t => t.Category ?? "Uncategorized").OrderBy(g => g.Key == "Uncategorized" ? "￿" : g.Key, StringComparer.CurrentCultureIgnoreCase))
+                Groups.Add(new TileGroup { Name = g.Key, Tiles = g.ToList() });
+
+        var noun = Kind == "playlist" ? "playlist" : "catalog";
+        Summary = list.Count == _all.Count ? $"{_all.Count} {noun}{(_all.Count == 1 ? "" : "s")}" : $"{list.Count} of {_all.Count} {noun}s";
+        OnPropertyChanged(nameof(HasFilters));
+        if (save) SavePrefs();
+    }
+
+    // ---- prefs (per profile, kept in profiles.prefs) ---------------------------------------------
+
+    private string P(string key) => Kind == "playlist" ? "pl." + key : key;
+
+    private void LoadPrefs()
+    {
+        _loading = true;
+        try
+        {
+            var prefs = Json.Read<Dictionary<string, JsonElement>>(Shell.Profile?.Prefs) ?? [];
+            string? S(string k) => prefs.TryGetValue(P(k), out var v) ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText() : null;
+            TileStyle = S("tile") switch { "wide" or "list" => S("tile")!, "compact" => "list", _ => S("aspect") is "16:9" or "16/9" ? "wide" : "poster" };
+            TileSize = S("size") is "sm" or "lg" ? S("size")! : "md";
+            Sort = SortOptions.Any(o => o.Value == S("sort")) ? S("sort")! : S("sort") == "type" ? "category" : "recent";
+            Grouped = S("grouped") == "true";
+            FavoritesOnly = S("favorites") == "true";
+            MinRating = int.TryParse(S("minRating"), out var r) ? r : 0;
+            var cat = S("category");
+            if (long.TryParse(cat, out var id)) CategoryId = id;
+            else if (!string.IsNullOrEmpty(cat) && Shell.Profile is { } p)
+                CategoryId = Lib.Categories.ForProfile(p.Id).FirstOrDefault(g => g.Name.Equals(cat, StringComparison.OrdinalIgnoreCase))?.Id;
+        }
+        finally { _loading = false; }
+    }
+
+    private void SavePrefs()
+    {
+        if (_loading || Shell.Profile is not { } p) return;
+        var prefs = Json.Read<Dictionary<string, object?>>(p.Prefs) ?? [];
+        prefs[P("tile")] = TileStyle;
+        prefs[P("size")] = TileSize;
+        prefs[P("sort")] = Sort;
+        prefs[P("grouped")] = Grouped ? "true" : "false";
+        prefs[P("favorites")] = FavoritesOnly ? "true" : "false";
+        prefs[P("minRating")] = MinRating.ToString();
+        prefs[P("category")] = CategoryId?.ToString() ?? "";
+        p.Prefs = Json.Write(prefs);
+        Lib.Profiles.SavePrefs(p.Id, p.Prefs);
+    }
+
+    // ---- actions --------------------------------------------------------------------------------
+
+    public void Open(CatalogTileVM t) => Shell.Go(new CatalogVM(t.Id));
+
+    public void ToggleFavorite(CatalogTileVM t)
+    {
+        t.Favorite = !t.Favorite;
+        t.Card.Favorite = t.Favorite;
+        Lib.Catalogs.Set(t.Id, "favorite", t.Favorite);
+        if (FavoritesOnly) Apply();
+    }
+
+    public void Rate(CatalogTileVM t, int rating)
+    {
+        t.Rating = rating;
+        t.Card.Rating = rating;
+        Lib.Catalogs.Set(t.Id, "rating", rating);
+    }
+
+    [RelayCommand]
+    private async Task NewCatalog()
+    {
+        var cats = Lib.Categories.ForProfile(ProfileId);
+        var f = new Form();
+        var name = f.Text("Name", "", Kind == "playlist" ? "My playlist" : "e.g. Season one, Python basics…");
+        Func<string?>? cat = null;
+        if (Kind == "catalog" && cats.Count > 0)
+            cat = f.Combo("Category", new[] { ("", "None") }.Concat(cats.Select(c => (c.Id.ToString(), c.Name))), CategoryId is > 0 ? CategoryId.ToString() : "");
+        if (!await Dialogs.Show(Kind == "playlist" ? "New playlist" : "New catalog", f.Panel, "Create")) return;
+        try
+        {
+            long? catId = long.TryParse(cat?.Invoke(), out var c) ? c : null;
+            var id = Lib.Catalogs.Create(ProfileId, name(), Kind, catId);
+            Shell.Go(new CatalogVM(id));
+        }
+        catch (DuplicateNameException e) { Shell.Toast(e.Message, "error"); }
+    }
+
+    public async Task Edit(CatalogTileVM t)
+    {
+        if (await CatalogEditor.EditAsync(t.Id)) await ActivateAsync();
+    }
+
+    public async Task Delete(CatalogTileVM t)
+    {
+        if (!await Dialogs.Confirm($"Delete “{t.Name}”?",
+                $"This removes the {Kind} with its {t.ItemCount} clip{(t.ItemCount == 1 ? "" : "s")}, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
+        Lib.Catalogs.Delete(t.Id);
+        Shell.Toast($"Deleted “{t.Name}”");
+        await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task ManageCategories()
+    {
+        if (await CategoryManager.ShowAsync(ProfileId)) await ActivateAsync();
+    }
+
+    public void PlayContinue(ClipVM clip) => Player.PlayerWindow.Play([clip], 0, null);
+}

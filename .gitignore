@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+dist/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+
+# A library never belongs in the repo (the app's Data folder lives next to the exe, inside bin/ or dist/)
+*.db
+*.db-shm
+*.db-wal
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Note: do not add "Data/" or "Tools/" here. Git on Windows ignores case, and src/BasicMedia.Core/Data
+# and tools/ are source folders.

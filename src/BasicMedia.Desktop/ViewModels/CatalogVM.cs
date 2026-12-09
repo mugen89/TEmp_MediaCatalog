@@ -1,0 +1,754 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Media;
+using BasicMedia.Core.Data;
+using BasicMedia.Core.Models;
+using BasicMedia.Desktop.Infrastructure;
+using BasicMedia.Desktop.Player;
+using BasicMedia.Desktop.Theming;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Win32;
+
+namespace BasicMedia.Desktop.ViewModels;
+
+/// <summary>A catalog's page. The page style (general / series / course) changes the clip area's layout.</summary>
+public sealed partial class CatalogVM : PageVM
+{
+    public long Id { get; }
+    private bool _opened;
+    private bool _loading;
+
+    public CatalogVM(long id) { Id = id; }
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(IsPlaylist), nameof(NavKey))]
+    private Catalog? _catalog;
+
+    public override string NavKey => Catalog?.Kind == "playlist" ? "playlists" : "home";
+    public override string Title => Catalog?.Name ?? "";
+    public bool IsPlaylist => Catalog?.Kind == "playlist";
+
+    // ---- header -------------------------------------------------------------------------------
+    [ObservableProperty] private string _name = "";
+    [ObservableProperty] private bool _favorite;
+    [ObservableProperty] private int _rating;
+    [ObservableProperty] private string? _description;
+    [ObservableProperty] private bool _excludeFromRankings;
+    [ObservableProperty] private Category? _category;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGeneral), nameof(IsSeries), nameof(IsCourse), nameof(PageStyleLabel), nameof(ShowSizes), nameof(ShowSpotlight), nameof(PrimaryPlayText), nameof(ShowUpNextCard))]
+    private string _pageStyle = PageStyles.General;
+    [ObservableProperty] private string _styleChoice = "";
+
+    public ObservableCollection<Category> Categories { get; } = [];
+    public ObservableCollection<string> Tags { get; } = [];
+    public ObservableCollection<FieldRow> Fields { get; } = [];
+    public bool IsGeneral => PageStyle == PageStyles.General;
+    public bool IsSeries => PageStyle == PageStyles.Series;
+    public bool IsCourse => PageStyle == PageStyles.Course;
+    public string PageStyleLabel => PageStyles.Label(PageStyle);
+    public IEnumerable<KeyValuePair<string, string>> StyleChoices =>
+        new[] { new KeyValuePair<string, string>("", $"Inherit ({PageStyles.Label(_inheritedStyle)})") }
+            .Concat(PageStyles.All.Select(s => new KeyValuePair<string, string>(s.Id, s.Label)));
+    private string _inheritedStyle = PageStyles.General;
+
+    // ---- hero / cover -------------------------------------------------------------------------
+    public string? HeroImage => Catalog?.BackdropPath ?? Catalog?.CoverPath ?? Gallery.FirstOrDefault()?.Path;
+    public bool HasHero => HeroImage is not null;
+    public BackdropOptions Backdrop => Catalog?.Backdrop ?? new BackdropOptions();
+    [ObservableProperty] private double _heroHeight = 168;
+    [ObservableProperty] private double _heroOverlay = 0.4;
+    [ObservableProperty] private double _heroBlur;
+    [ObservableProperty] private double _heroFocusY = 0.5;
+    [ObservableProperty] private bool _showHeroTitle = true;
+    public string? Cover => Catalog?.CoverPath ?? Gallery.FirstOrDefault()?.Path;
+    public Brush Fallback => ThemeManager.FallbackGradient(Id);
+    public string Initials => ShellVM.Initials(Name);
+
+    // ---- spotlight ----------------------------------------------------------------------------
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSpotlight))] private ClipVM? _spotlight;
+    /// <summary>Series and course pages lead with "up next" instead of a random pick.</summary>
+    public bool ShowSpotlight => Spotlight is not null && IsGeneral;
+    [ObservableProperty] private bool _spotlightPinned;
+
+    // ---- clips --------------------------------------------------------------------------------
+    private List<ClipVM> _all = [];
+    private List<Section> _sections = [];
+    public IReadOnlyList<ClipVM> All => _all;
+    public ObservableCollection<SectionGroup> Groups { get; } = [];
+    public ObservableCollection<ClipVM> FlatClips { get; } = [];
+    public ObservableCollection<SectionGroup> Seasons { get; } = [];
+    [ObservableProperty] private SectionGroup? _season;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PrimaryPlayText), nameof(ShowUpNextCard))] private ClipVM? _nextUp;
+
+    /// <summary>Series pages show the next episode in the overview, next to the description.</summary>
+    public bool ShowUpNextCard => IsSeries && NextUp is not null;
+
+    [ObservableProperty] private string _clipSearch = "";
+    [ObservableProperty] private bool _hideWatched;
+    [ObservableProperty] private string _clipSort = "position";
+    [ObservableProperty] private bool _sortReverse;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsClipGrid), nameof(IsClipList), nameof(ShowSizes))] private string _clipView = "grid";
+    /// <summary>"S1 · E3" (series) or "Module 2 · Lesson 3" (course) for the next-up clip.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PrimaryPlayText))] private string _nextUpTag = "";
+
+    /// <summary>The header's main button: series and courses continue where you are; general pages play from the top.</summary>
+    public string PrimaryPlayText => IsGeneral || NextUp is null ? "Play" : IsCourse ? "Continue" : $"Play {NextUpTag}";
+
+    [RelayCommand]
+    private void PrimaryPlay()
+    {
+        if (!IsGeneral && NextUp is not null) PlayNext();
+        else PlayAll();
+    }
+    public bool ShowSizes => IsGeneral && IsClipGrid;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ClipWidth), nameof(ClipThumbHeight))] private string _clipSize = "md";
+    [ObservableProperty] private bool _selectMode;
+    [ObservableProperty] private int _selectedCount;
+    [ObservableProperty] private string _countText = "";
+    [ObservableProperty] private int _watchedCount;
+    [ObservableProperty] private double _progress;
+    [ObservableProperty] private string _progressText = "";
+
+    public bool IsClipGrid => ClipView != "list";
+    public bool IsClipList => ClipView == "list";
+    public double ClipWidth => ClipSize switch { "sm" => 160, "lg" => 280, "xl" => 360, "xxl" => 460, _ => 210 };
+    public double ClipThumbHeight => Math.Round(ClipWidth * 9 / 16);
+
+    public static readonly (string Value, string Label)[] ClipSortOptions =
+        [("position", "Manual order"), ("name", "Name A–Z"), ("rating", "Rating"), ("elo", "Rank (ELO)"), ("unwatched", "Unwatched first"), ("favorite", "Favorites first"), ("added", "Recently added"), ("duration", "Duration")];
+    public IEnumerable<KeyValuePair<string, string>> ClipSortChoices => ClipSortOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+    public static readonly (string Value, string Label)[] SizeOptions = [("sm", "Small"), ("md", "Medium"), ("lg", "Large"), ("xl", "X-Large"), ("xxl", "XX-Large")];
+    public IEnumerable<KeyValuePair<string, string>> SizeChoices => SizeOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+
+    // ---- gallery / journal / tags -----------------------------------------------------------------
+    public ObservableCollection<GalleryImage> Gallery { get; } = [];
+    public ObservableCollection<JournalEntry> Journal { get; } = [];
+    [ObservableProperty] private string _journalText = "";
+    [ObservableProperty] private string _newTag = "";
+    [ObservableProperty] private string _newSection = "";
+
+    public override async Task ActivateAsync()
+    {
+        _loading = true;
+        if (!_opened) { Lib.Catalogs.Open(Id); _opened = true; }
+        var id = Id;
+        var data = await Task.Run(() =>
+        {
+            var cat = Lib.Catalogs.Get(id);
+            if (cat is null) return default;
+            var clips = Lib.Clips.ForCatalog(id);
+            var missing = clips.Where(c => !c.IsWeb && c.Path is not null && !File.Exists(c.Path)).Select(c => c.Id).ToHashSet();
+            return (cat, clips, missing, Lib.Catalogs.Sections(id), Lib.Catalogs.Gallery(id), Lib.Catalogs.Journal(id),
+                Lib.Catalogs.TagsOf(id), Lib.Categories.ForProfile(cat.ProfileId), Lib.Catalogs.EffectivePageStyle(id));
+        });
+        if (data.cat is null) { Shell.Toast("This catalog no longer exists.", "error"); Shell.BackCommand.Execute(null); return; }
+
+        Catalog = data.cat;
+        Name = data.cat.Name;
+        Favorite = data.cat.Favorite;
+        Rating = data.cat.Rating;
+        Description = data.cat.Description;
+        ExcludeFromRankings = data.cat.ExcludeFromRankings;
+        Categories.Clear();
+        foreach (var g in data.Item8) Categories.Add(g);
+        Category = Categories.FirstOrDefault(g => g.Id == data.cat.CategoryId);
+        _inheritedStyle = PageStyles.Normalize(Category?.PageStyle ?? Shell.Profile?.PageStyle);
+        PageStyle = data.Item9;
+        StyleChoice = data.cat.PageStyle ?? "";
+        OnPropertyChanged(nameof(StyleChoices));
+
+        Tags.Clear();
+        foreach (var t in data.Item7) Tags.Add(t);
+        Gallery.Clear();
+        foreach (var g in data.Item5) Gallery.Add(g);
+        Journal.Clear();
+        foreach (var j in data.Item6) Journal.Add(j);
+        BuildFields();
+
+        var b = data.cat.Backdrop;
+        HeroHeight = b.HeightPx;
+        HeroOverlay = b.Overlay / 100.0;
+        HeroBlur = b.Blur;
+        HeroFocusY = b.PosY / 100.0;
+        ShowHeroTitle = b.ShowTitle;
+
+        var view = Json.Read<Dictionary<string, System.Text.Json.JsonElement>>(data.cat.ViewPrefs) ?? [];
+        string? V(string k) => view.TryGetValue(k, out var e) ? e.ValueKind == System.Text.Json.JsonValueKind.String ? e.GetString() : e.GetRawText() : null;
+        ClipView = V("view") == "list" ? "list" : "grid";
+        ClipSize = SizeOptions.Any(o => o.Value == V("size")) ? V("size")! : "md";
+        ClipSort = ClipSortOptions.Any(o => o.Value == V("sort")) ? V("sort")! : "position";
+        SortReverse = V("sortRev") == "true";
+        HideWatched = V("hideWatched") == "true";
+
+        _sections = data.Item4;
+        _all = data.clips.Select(c => new ClipVM(c) { IsMissing = data.missing.Contains(c.Id) }).ToList();
+        _loading = false;
+        Rebuild();
+        PickSpotlight(keep: true);
+        NotifyHero();
+    }
+
+    private void NotifyHero()
+    {
+        OnPropertyChanged(nameof(HeroImage));
+        OnPropertyChanged(nameof(HasHero));
+        OnPropertyChanged(nameof(Cover));
+        OnPropertyChanged(nameof(Backdrop));
+        OnPropertyChanged(nameof(Initials));
+    }
+
+    private void BuildFields()
+    {
+        Fields.Clear();
+        var values = Catalog?.FieldValues ?? new Dictionary<string, string>();
+        var defs = Category?.FieldDefs ?? [];
+        foreach (var d in defs)
+            Fields.Add(new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, values.GetValueOrDefault(d.Key) ?? "", d.Type));
+        foreach (var (k, v) in values)
+            if (defs.All(d => !d.Key.Equals(k, StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(v))
+                Fields.Add(new FieldRow(k, k, v, "text"));
+    }
+
+    // ---- clip list building -------------------------------------------------------------------
+
+    partial void OnClipSearchChanged(string value) => Rebuild();
+    partial void OnHideWatchedChanged(bool value) { Rebuild(); SaveView(); }
+    partial void OnClipSortChanged(string value) { Rebuild(); SaveView(); }
+    partial void OnSortReverseChanged(bool value) { Rebuild(); SaveView(); }
+    partial void OnClipViewChanged(string value) => SaveView();
+    partial void OnClipSizeChanged(string value) => SaveView();
+    partial void OnSelectModeChanged(bool value)
+    {
+        if (!value) foreach (var c in _all) c.IsSelected = false;
+        UpdateSelection();
+    }
+
+    private IEnumerable<ClipVM> Sorted(IEnumerable<ClipVM> clips)
+    {
+        IEnumerable<ClipVM> q = ClipSort switch
+        {
+            "name" => clips.OrderBy(c => c.Title, StringComparer.CurrentCultureIgnoreCase),
+            "rating" => clips.OrderByDescending(c => c.Rating).ThenBy(c => c.Clip.Position),
+            "elo" => clips.OrderByDescending(c => c.Clip.Elo),
+            "unwatched" => clips.OrderBy(c => c.Watched).ThenBy(c => c.Clip.Position),
+            "favorite" => clips.OrderByDescending(c => c.Favorite).ThenBy(c => c.Clip.Position),
+            "added" => clips.OrderByDescending(c => c.Clip.AddedAt ?? ""),
+            "duration" => clips.OrderByDescending(c => c.Clip.EffectiveDuration),
+            _ => clips.OrderBy(c => c.Clip.Position).ThenBy(c => c.Id),
+        };
+        return SortReverse ? q.Reverse() : q;
+    }
+
+    public void Rebuild()
+    {
+        if (_loading) return;
+        var s = ClipSearch.Trim();
+        bool Visible(ClipVM c) =>
+            (!HideWatched || !c.Watched) &&
+            (s.Length == 0 || c.Title.Contains(s, StringComparison.CurrentCultureIgnoreCase) || (c.Note?.Contains(s, StringComparison.CurrentCultureIgnoreCase) ?? false)
+                           || c.Tags.Any(t => t.Contains(s, StringComparison.CurrentCultureIgnoreCase)));
+
+        var selectedSeason = Season?.Id;
+        Groups.Clear();
+        Seasons.Clear();
+        var hasSections = _sections.Count > 0;
+        var index = 0;
+        foreach (var sec in _sections)
+        {
+            var g = new SectionGroup(sec, ++index) { ShowHeader = true };
+            var n = 0;
+            foreach (var c in Sorted(_all.Where(c => c.SectionId == sec.Id)))
+            {
+                c.Number = ++n;
+                if (Visible(c)) g.Clips.Add(c);
+            }
+            Groups.Add(g);
+            Seasons.Add(g);
+        }
+        var known = _sections.Select(x => x.Id).ToHashSet();
+        var loose = new SectionGroup(null, 0) { ShowHeader = hasSections };
+        var m = 0;
+        foreach (var c in Sorted(_all.Where(c => c.SectionId is not long sid || !known.Contains(sid))))
+        {
+            c.Number = ++m;
+            if (Visible(c)) loose.Clips.Add(c);
+        }
+        if (loose.Clips.Count > 0 || !hasSections) Groups.Insert(hasSections ? Groups.Count : 0, loose);
+        if (loose.Count > 0 && hasSections) Seasons.Add(loose);
+        if (!hasSections) Seasons.Add(loose);
+
+        FlatClips.Clear();
+        foreach (var g in Groups) foreach (var c in g.Clips) FlatClips.Add(c);
+
+        Season = Seasons.FirstOrDefault(x => x.Id == selectedSeason) ?? Seasons.FirstOrDefault(x => x.Clips.Any(c => !c.Watched)) ?? Seasons.FirstOrDefault();
+        Recount();
+    }
+
+    private void Recount()
+    {
+        var total = _all.Count;
+        WatchedCount = _all.Count(c => c.Watched);
+        Progress = total == 0 ? 0 : (double)WatchedCount / total;
+        ProgressText = $"{WatchedCount} of {total} watched · {Progress:P0}";
+        var shown = Groups.Sum(g => g.Clips.Count);
+        CountText = shown == total ? $"{total} item{(total == 1 ? "" : "s")}" : $"{shown} of {total} items";
+        foreach (var g in Groups) g.Recount();
+        // Next up: first unwatched clip in manual order (resume one in progress first).
+        var ordered = _sections.SelectMany(sec => _all.Where(c => c.SectionId == sec.Id).OrderBy(c => c.Clip.Position))
+            .Concat(_all.Where(c => c.SectionId is null || !_sections.Any(x => x.Id == c.SectionId)).OrderBy(c => c.Clip.Position)).ToList();
+        var next = ordered.FirstOrDefault(c => c.HasProgress) ?? ordered.FirstOrDefault(c => !c.Watched);
+        foreach (var c in _all) c.IsNext = ReferenceEquals(c, next);
+        NextUp = next;
+        if (next is null) NextUpTag = "";
+        else
+        {
+            var si = _sections.FindIndex(s => s.Id == next.SectionId);
+            var n = _all.Where(c => c.SectionId == next.SectionId || (si < 0 && (c.SectionId is null || _sections.All(s => s.Id != c.SectionId))))
+                        .OrderBy(c => c.Clip.Position).ThenBy(c => c.Id).ToList().IndexOf(next) + 1;
+            NextUpTag = IsCourse
+                ? (si >= 0 ? $"Module {si + 1} · Lesson {n}" : $"Lesson {n}")
+                : (si >= 0 ? $"S{si + 1} · E{n}" : $"Episode {n}");
+        }
+        UpdateSelection();
+    }
+
+    private void SaveView()
+    {
+        if (_loading || Catalog is null) return;
+        var prefs = new Dictionary<string, object?>
+        {
+            ["view"] = ClipView, ["size"] = ClipSize, ["sort"] = ClipSort, ["sortRev"] = SortReverse ? "true" : "false", ["hideWatched"] = HideWatched ? "true" : "false",
+        };
+        Catalog.ViewPrefs = Json.Write(prefs);
+        Lib.Catalogs.Set(Id, "view_prefs", Catalog.ViewPrefs);
+    }
+
+    public void UpdateSelection() => SelectedCount = _all.Count(c => c.IsSelected);
+    private List<ClipVM> Selected() => _all.Where(c => c.IsSelected).ToList();
+    private List<ClipVM> VisibleOrder() => IsSeries && Season is not null ? Season.Clips.ToList() : FlatClips.ToList();
+
+    // ---- spotlight ----------------------------------------------------------------------------
+
+    private void PickSpotlight(bool keep)
+    {
+        if (Catalog?.SpotlightItemId is long sid && _all.FirstOrDefault(c => c.Id == sid) is { } pinned)
+        {
+            Spotlight = pinned; SpotlightPinned = true; return;
+        }
+        SpotlightPinned = false;
+        if (keep && Spotlight is not null && _all.Contains(Spotlight)) return;
+        var pool = _all.Where(c => !c.Watched).ToList();
+        if (pool.Count == 0) pool = _all;
+        Spotlight = pool.Count == 0 ? null : pool[Random.Shared.Next(pool.Count)];
+    }
+
+    [RelayCommand] private void RerollSpotlight() { if (!SpotlightPinned) PickSpotlight(keep: false); }
+
+    [RelayCommand]
+    private void PinSpotlight()
+    {
+        if (Spotlight is null || Catalog is null) return;
+        var pin = !SpotlightPinned;
+        Catalog.SpotlightItemId = pin ? Spotlight.Id : null;
+        Lib.Catalogs.Set(Id, "spotlight_item_id", Catalog.SpotlightItemId);
+        SpotlightPinned = pin;
+    }
+
+    public void SetSpotlight(ClipVM c)
+    {
+        if (Catalog is null) return;
+        Catalog.SpotlightItemId = c.Id;
+        Lib.Catalogs.Set(Id, "spotlight_item_id", c.Id);
+        Spotlight = c;
+        SpotlightPinned = true;
+        Shell.Toast("Pinned as spotlight");
+    }
+
+    // ---- playback -----------------------------------------------------------------------------
+
+    public void Play(ClipVM c)
+    {
+        var queue = VisibleOrder();
+        var i = queue.IndexOf(c);
+        if (i < 0) { queue = [c]; i = 0; }
+        PlayerWindow.Play(queue, i, this);
+    }
+
+    [RelayCommand]
+    private void PlayAll()
+    {
+        var q = VisibleOrder();
+        if (q.Count == 0) return;
+        var start = q.FindIndex(c => c.IsNext);
+        PlayerWindow.Play(q, Math.Max(0, start), this);
+    }
+
+    [RelayCommand]
+    private void Shuffle()
+    {
+        var q = VisibleOrder().OrderBy(_ => Random.Shared.Next()).ToList();
+        if (q.Count > 0) PlayerWindow.Play(q, 0, this);
+    }
+
+    [RelayCommand] private void PlayNext() { if (NextUp is not null) Play(NextUp); }
+    [RelayCommand] private void PlaySpotlight() { if (Spotlight is not null) Play(Spotlight); }
+
+    /// <summary>Called by the player after it saved progress / watched state.</summary>
+    public void ClipChanged(long clipId)
+    {
+        var vm = _all.FirstOrDefault(c => c.Id == clipId);
+        if (vm is null) return;
+        if (Lib.Clips.Get(clipId) is { } fresh) vm.Reload(fresh);
+        Recount();
+    }
+
+    // ---- catalog edits ------------------------------------------------------------------------
+
+    [RelayCommand]
+    private void ToggleFavorite()
+    {
+        Favorite = !Favorite;
+        Lib.Catalogs.Set(Id, "favorite", Favorite);
+    }
+
+    public void SetRating(int value)
+    {
+        Rating = value;
+        Lib.Catalogs.Set(Id, "rating", value);
+    }
+
+    partial void OnExcludeFromRankingsChanged(bool value)
+    {
+        if (!_loading && Catalog is not null) Lib.Catalogs.Set(Id, "exclude_from_rankings", value);
+    }
+
+    partial void OnCategoryChanged(Category? value)
+    {
+        if (_loading || Catalog is null) return;
+        Catalog.CategoryId = value?.Id;
+        Lib.Catalogs.Set(Id, "category_id", value?.Id);
+        _inheritedStyle = PageStyles.Normalize(value?.PageStyle ?? Shell.Profile?.PageStyle);
+        OnPropertyChanged(nameof(StyleChoices));
+        PageStyle = Lib.Catalogs.EffectivePageStyle(Id);
+        BuildFields();
+    }
+
+    partial void OnStyleChoiceChanged(string value)
+    {
+        if (_loading || Catalog is null) return;
+        Catalog.PageStyle = string.IsNullOrEmpty(value) ? null : value;
+        Lib.Catalogs.Set(Id, "page_style", Catalog.PageStyle);
+        PageStyle = Lib.Catalogs.EffectivePageStyle(Id);
+        Rebuild();
+    }
+
+    [RelayCommand]
+    private async Task Edit()
+    {
+        if (await CatalogEditor.EditAsync(Id)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task EditDescription()
+    {
+        var text = await Dialogs.Prompt("Description", "Description", Description, multiline: true);
+        if (text is null) return;
+        Description = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        Lib.Catalogs.Set(Id, "description", Description);
+    }
+
+    [RelayCommand]
+    private async Task EditFields()
+    {
+        if (await CatalogEditor.EditFieldsAsync(Id)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task EditBackdrop()
+    {
+        if (await CatalogEditor.EditBackdropAsync(this)) await ActivateAsync();
+    }
+
+    public void SaveBackdropPreview(BackdropOptions o)
+    {
+        HeroHeight = o.HeightPx;
+        HeroOverlay = o.Overlay / 100.0;
+        HeroBlur = o.Blur;
+        HeroFocusY = o.PosY / 100.0;
+        ShowHeroTitle = o.ShowTitle;
+    }
+
+    [RelayCommand]
+    private void AddTag()
+    {
+        var t = NewTag.Trim().ToLowerInvariant();
+        if (t.Length == 0 || Tags.Contains(t, StringComparer.OrdinalIgnoreCase)) { NewTag = ""; return; }
+        Tags.Add(t);
+        Lib.Catalogs.SetTags(Id, Tags);
+        NewTag = "";
+    }
+
+    [RelayCommand]
+    private void RemoveTag(string tag)
+    {
+        Tags.Remove(tag);
+        Lib.Catalogs.SetTags(Id, Tags);
+    }
+
+    public void SetCover(string? rel)
+    {
+        if (Catalog is null) return;
+        Catalog.CoverPath = rel;
+        Lib.Catalogs.Set(Id, "cover_path", rel);
+        NotifyHero();
+    }
+
+    public void SetBackdrop(string? rel)
+    {
+        if (Catalog is null) return;
+        Catalog.BackdropPath = rel;
+        Lib.Catalogs.Set(Id, "backdrop_path", rel);
+        NotifyHero();
+    }
+
+    /// <summary>Pick image files, copy them into the gallery and return them.</summary>
+    public List<GalleryImage> PickImages(bool multi = true)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Add images", Multiselect = multi,
+            Filter = "Images|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.jfif;*.avif|All files|*.*",
+        };
+        if (dlg.ShowDialog() != true) return [];
+        var added = Lib.Catalogs.AddImages(Id, dlg.FileNames);
+        foreach (var g in added) Gallery.Add(g);
+        NotifyHero();
+        return added;
+    }
+
+    [RelayCommand]
+    private void AddImages()
+    {
+        var n = PickImages().Count;
+        if (n > 0) Shell.Toast($"Added {n} image{(n == 1 ? "" : "s")} to the gallery", "ok");
+    }
+
+    public async Task DeleteImage(GalleryImage g)
+    {
+        if (!await Dialogs.Confirm("Delete this image?", "It is removed from the gallery (and as cover or backdrop if it was used).")) return;
+        Lib.Catalogs.DeleteImage(g.Id);
+        Gallery.Remove(g);
+        if (Catalog is not null)
+        {
+            if (Catalog.CoverPath == g.Path) Catalog.CoverPath = null;
+            if (Catalog.BackdropPath == g.Path) Catalog.BackdropPath = null;
+        }
+        NotifyHero();
+    }
+
+    [RelayCommand]
+    private void AddJournal()
+    {
+        if (string.IsNullOrWhiteSpace(JournalText)) return;
+        Journal.Insert(0, Lib.Catalogs.AddJournal(Id, JournalText));
+        JournalText = "";
+    }
+
+    [RelayCommand]
+    private void DeleteJournal(JournalEntry j)
+    {
+        Lib.Catalogs.DeleteJournal(j.Id);
+        Journal.Remove(j);
+    }
+
+    [RelayCommand]
+    private async Task DeleteCatalog()
+    {
+        if (!await Dialogs.Confirm($"Delete “{Name}”?", $"This removes it with its {_all.Count} clips, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
+        Lib.Catalogs.Delete(Id);
+        Shell.Toast($"Deleted “{Name}”");
+        Shell.NavToCommand.Execute(IsPlaylist ? "playlists" : "home");
+    }
+
+    // ---- sections -----------------------------------------------------------------------------
+
+    [RelayCommand]
+    private async Task AddSection()
+    {
+        var name = NewSection.Trim();
+        if (name.Length == 0)
+        {
+            name = (await Dialogs.Prompt(IsSeries ? "New season" : IsCourse ? "New module" : "New section", "Name", placeholder: IsSeries ? "Season 1" : "Section name") ?? "").Trim();
+            if (name.Length == 0) return;
+        }
+        Lib.Catalogs.AddSection(Id, name);
+        NewSection = "";
+        await ActivateAsync();
+    }
+
+    public async Task RenameSection(SectionGroup g)
+    {
+        if (g.Section is null) return;
+        var f = new Form();
+        var name = f.Text("Name", g.Section.Name);
+        var desc = f.Text("Description", g.Section.Description, multiline: true);
+        if (!await Dialogs.Show("Edit section", f.Panel, "Save")) return;
+        if (string.IsNullOrWhiteSpace(name())) return;
+        Lib.Catalogs.UpdateSection(g.Section.Id, name(), desc());
+        await ActivateAsync();
+    }
+
+    public async Task DeleteSection(SectionGroup g)
+    {
+        if (g.Section is null) return;
+        if (!await Dialogs.Confirm($"Delete section “{g.Title}”?", "Its clips stay in the catalog and become ungrouped.")) return;
+        Lib.Catalogs.DeleteSection(g.Section.Id);
+        await ActivateAsync();
+    }
+
+    public async Task MoveSection(SectionGroup g, int delta)
+    {
+        if (g.Section is null) return;
+        var ids = _sections.Select(s => s.Id).ToList();
+        var i = ids.IndexOf(g.Section.Id);
+        var j = i + delta;
+        if (i < 0 || j < 0 || j >= ids.Count) return;
+        (ids[i], ids[j]) = (ids[j], ids[i]);
+        Lib.Catalogs.ReorderSections(ids);
+        await ActivateAsync();
+    }
+
+    public void SetSectionCover(SectionGroup g, string? rel)
+    {
+        if (g.Section is null) return;
+        Lib.Catalogs.SetSectionCover(g.Section.Id, rel);
+        _ = ActivateAsync();
+    }
+
+    public IReadOnlyList<Section> SectionList => _sections;
+
+    // ---- clip edits ---------------------------------------------------------------------------
+
+    public void ToggleWatched(ClipVM c)
+    {
+        c.Watched = !c.Watched;
+        Lib.Clips.Patch(c.Id, new ClipPatch { Watched = c.Watched, Progress = c.Watched ? 0 : null });
+        if (c.Watched) c.Progress = 0;
+        if (HideWatched) Rebuild(); else Recount();
+    }
+
+    public void ToggleFavorite(ClipVM c)
+    {
+        c.Favorite = !c.Favorite;
+        Lib.Clips.Patch(c.Id, new ClipPatch { Favorite = c.Favorite });
+    }
+
+    public void Rate(ClipVM c, int value)
+    {
+        c.Rating = value;
+        Lib.Clips.Patch(c.Id, new ClipPatch { Rating = value });
+    }
+
+    public async Task EditClip(ClipVM c)
+    {
+        var f = new Form();
+        var title = f.Text("Title", c.Title);
+        var note = f.Text("Note", c.Note, multiline: true);
+        var tags = f.Text("Tags", string.Join(", ", c.Tags), "comma separated");
+        Func<string?>? section = null;
+        if (_sections.Count > 0)
+            section = f.Combo(IsSeries ? "Season" : IsCourse ? "Module" : "Section",
+                new[] { ("", "None") }.Concat(_sections.Select(s => (s.Id.ToString(), s.Name))), c.SectionId?.ToString() ?? "");
+        var rating = f.Segments("Rating", Enumerable.Range(0, 6).Select(i => (i.ToString(), i == 0 ? "–" : new string('★', i))), c.Rating.ToString());
+        var watched = f.Check("Watched", c.Watched);
+        var fav = f.Check("Favorite", c.Favorite);
+        f.Note(c.Location ?? "");
+        if (!await Dialogs.Show("Edit clip", f.Panel, "Save", width: 540)) return;
+        var patch = new ClipPatch
+        {
+            Title = title(), Note = note(), Rating = int.Parse(rating()), Watched = watched(), Favorite = fav(),
+            Tags = tags().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+        };
+        if (section is not null) { patch.SetSection = true; patch.SectionId = long.TryParse(section(), out var sid) ? sid : null; }
+        Lib.Clips.Patch(c.Id, patch);
+        if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+        Rebuild();
+    }
+
+    public void MoveToSection(IReadOnlyCollection<ClipVM> clips, long? sectionId)
+    {
+        Lib.Clips.Bulk(clips.Select(c => c.Id).ToList(), new ClipPatch { SetSection = true, SectionId = sectionId });
+        foreach (var c in clips) if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+        Rebuild();
+    }
+
+    public async Task Remove(IReadOnlyCollection<ClipVM> clips)
+    {
+        if (clips.Count == 0) return;
+        var what = clips.Count == 1 ? $"“{clips.First().Title}”" : $"{clips.Count} clips";
+        if (!await Dialogs.Confirm($"Remove {what}?", "They are removed from this catalog with their screenshots and bookmarks. Media files are not touched.", "Remove")) return;
+        Lib.Clips.Delete(clips.Select(c => c.Id).ToList());
+        await ActivateAsync();
+    }
+
+    public void Bulk(IReadOnlyCollection<ClipVM> clips, ClipPatch patch)
+    {
+        Lib.Clips.Bulk(clips.Select(c => c.Id).ToList(), patch);
+        foreach (var c in clips) if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+        Rebuild();
+    }
+
+    public void CopyTo(IReadOnlyCollection<ClipVM> clips, long targetCatalogId, string targetName)
+    {
+        var n = Lib.Clips.CopyTo(targetCatalogId, clips.Select(c => c.Id).ToList());
+        Shell.Toast($"Copied {n} clip{(n == 1 ? "" : "s")} to “{targetName}”", "ok");
+    }
+
+    public void MoveClip(ClipVM c, int delta)
+    {
+        var peers = _all.Where(x => x.SectionId == c.SectionId).OrderBy(x => x.Clip.Position).ThenBy(x => x.Id).ToList();
+        var i = peers.IndexOf(c);
+        var j = i + delta;
+        if (i < 0 || j < 0 || j >= peers.Count) return;
+        var ordered = _all.OrderBy(x => x.Clip.Position).ThenBy(x => x.Id).ToList();
+        var a = ordered.IndexOf(peers[i]);
+        var b = ordered.IndexOf(peers[j]);
+        (ordered[a], ordered[b]) = (ordered[b], ordered[a]);
+        Lib.Clips.Reorder(Id, ordered.Select(x => x.Id).ToList());
+        for (var k = 0; k < ordered.Count; k++) ordered[k].Clip.Position = k + 1;
+        Rebuild();
+    }
+
+    [RelayCommand]
+    private void AddFiles()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Add media files", Multiselect = true,
+            Filter = "Media|*.mp4;*.m4v;*.mkv;*.webm;*.mov;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus|All files|*.*",
+        };
+        if (dlg.ShowDialog() != true) return;
+        var n = Lib.Clips.AddFiles(Id, dlg.FileNames, Season?.Id is long sid && IsSeries ? sid : null);
+        Shell.Toast($"Added {n} file{(n == 1 ? "" : "s")}", "ok");
+        _ = ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task AddLink()
+    {
+        var url = (await Dialogs.Prompt("Add a link", "Video page URL", ok: "Add", placeholder: "https://…") ?? "").Trim();
+        if (url.Length == 0) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https")) { Shell.Toast("That is not a web address.", "error"); return; }
+        var wid = Lib.Web.Add(ProfileId, url);
+        Lib.Clips.AddWebItems(Id, [wid]);
+        await ActivateAsync();
+    }
+
+    [RelayCommand] private void SelectAll() { foreach (var c in FlatClips) c.IsSelected = true; UpdateSelection(); }
+
+    [RelayCommand] private void ClearSelection() { foreach (var c in _all) c.IsSelected = false; UpdateSelection(); }
+
+    public List<ClipVM> SelectedClips() => Selected();
+
+    public void ShowAllSeasons(SectionGroup g) => Season = g;
+}

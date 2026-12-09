@@ -1,0 +1,111 @@
+# BasicMedia Desktop
+
+A portable Windows app for building catalogs of clips (local files and links from any site) and playing them.
+It is the desktop successor of the BasicMedia web app (Docker), and imports that app's catalogs, links and images.
+
+> Early days (0.x): things move fast and the library format may still change between versions.
+
+## Features
+
+- **Profiles.** Each profile is its own space with its own categories, catalogs, links and folders, for example one for
+  films, one for series and one for tutorials. A profile can have an optional PIN, a theme and a default page style.
+- **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
+  ratings, favorites, watched state with resume, a journal and a spotlight.
+- **Three page styles.** You can override the style per category and per catalog.
+  - *General*: a thumbnail grid or list.
+  - *Series*: seasons, the next episode, watched marks.
+  - *Course*: modules, lessons with checkboxes, course progress.
+- **Web links from any site.** Paste a link and choose how it plays:
+  - the media file directly;
+  - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own);
+  - the page itself in the built-in browser;
+  - your default browser.
+  If `yt-dlp.exe` is in the Tools folder, it finds the direct stream for many more sites.
+- **Folders.** Add folders, scan them, and send files to catalogs.
+- **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
+- **Eleven themes:**
+  - Dark: Matrix, Emerald, Forest, Toxic, Midnight, Graphite, Ember and OLED.
+  - Light: Daylight, Mint and Paper.
+- **Portable.** The library, images and caches live in the `Data` folder next to `BasicMedia.exe`. Copy the folder to
+  move everything.
+- **Updates from GitHub Releases.** Each package is verified with SHA-256, and a failed install rolls back.
+
+## Install
+
+1. Download `BasicMedia-<version>-win-x64.zip` from [Releases](../../releases).
+2. Unzip it to a folder you can write to. That means not `Program Files`: the app keeps its data next to itself.
+3. Run `BasicMedia.exe`.
+
+Requirements:
+- Windows 10 or 11 (x64). No .NET install is needed: the package is self-contained.
+- For web playback, the Microsoft Edge WebView2 Runtime. It is part of Windows 11 and of up-to-date Windows 10.
+
+Optional tools go in the `Tools` folder next to the exe:
+- `yt-dlp.exe` finds direct streams for web links.
+- `ffmpeg.exe` and `ffprobe.exe` are detected now and will be used by the coming media tools.
+
+## Updating
+
+To update, open **Settings › Updates**, check, then click **Download and install**. The app then:
+1. downloads the release package and checks its SHA-256;
+2. restarts into the new version, which copies itself over the app folder;
+3. opens again.
+
+The `Data` and `Tools` folders are never touched. The replaced files are kept in `Data\cache\update` until the next update. If installing fails, they are restored automatically. Every step is logged in `Data\logs\update.log`.
+
+To update from the command line, run `BasicMedia.exe --update`.
+
+Antivirus programs sometimes hold a new, unsigned version for up to a minute before it starts. The app stays open and
+says so while that happens.
+
+## Build from source
+
+Requirements: Windows and the .NET 9 SDK.
+
+```powershell
+dotnet build BasicMediaDesktop.sln
+src\BasicMedia.Desktop\bin\Debug\net9.0-windows\BasicMedia.exe --data "$env:TEMP\bm-demo" --seed-demo
+```
+
+`--seed-demo` fills an empty library with made-up profiles, catalogs and images. Debug builds never install updates.
+
+To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.zip` and `.zip.sha256` release assets):
+
+```powershell
+.\publish.ps1                  # version from Directory.Build.props
+.\publish.ps1 -Version 0.2.0
+```
+
+### Command-line options
+
+| Option | What it does |
+| --- | --- |
+| `--data <dir>` | Use another data folder. The `BASICMEDIA_DATA` environment variable does the same. |
+| `--theme <id>` | Start with a theme, such as `matrix` or `daylight`. |
+| `--seed-demo` | Fill an empty library with demo content. |
+| `--update` | Install the newest release without asking, then restart. |
+| `--offline` | Skip the update check at startup. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). |
+
+`tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,
+`preview <export>`, `import <export>` and `sql "<query>"`; add `--data <dir>` to pick the library.
+
+## Releasing
+
+1. Set `<Version>` in `Directory.Build.props` (SemVer, for example `0.2.0`) and commit.
+2. Tag the commit and push the tag: `git tag v0.2.0` then `git push origin v0.2.0`.
+3. The **Release** workflow (`.github/workflows/release.yml`) builds the self-contained package. It then publishes a
+   GitHub release with `BasicMedia-<version>-win-x64.zip` and its `.sha256`. Tags with a hyphen, such as
+   `v0.3.0-beta.1`, become pre-releases, which only users who opt in are offered.
+
+To release by hand instead, run `.\publish.ps1 -Version 0.2.0` and attach the zip and `.sha256` from `dist\` to a
+release tagged `v0.2.0`. The updater looks for an asset whose name ends in `-win-x64.zip`.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/BasicMedia.Core` | The library: SQLite and Dapper, schema migrations, repositories, import, the library scanner, playback rules and the updater. No UI. |
+| `src/BasicMedia.Desktop` | The WPF app: views, view models, themes, the player (WebView2) and the update installer mode. |
+| `tools/BasicMedia.Cli` | `bmcli`, the console tool. |
+| `publish.ps1` | Builds the portable package and the release zip. |

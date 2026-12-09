@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BasicMedia player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #e5e7eb; font: 14px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  video, iframe, embed, object { width: 100%; height: 100%; border: 0; background: #000; }
+  video { object-fit: contain; outline: none; }
+  #stage > div.html { width: 100%; height: 100%; }
+  #stage > div.html > * { width: 100% !important; height: 100% !important; }
+  #toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: rgba(15,23,42,.88); padding: 8px 14px; border-radius: 10px;
+           opacity: 0; transition: opacity .2s; pointer-events: none; font-weight: 600; }
+  #toast.on { opacity: 1; }
+  .msg { text-align: center; max-width: 560px; padding: 24px; line-height: 1.5; }
+  .msg b { display: block; font-size: 18px; margin-bottom: 8px; }
+  .msg button { margin: 14px 6px 0; background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  .msg button:hover { background: #374151; }
+  audio-art { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="toast"></div>
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const toastEl = document.getElementById('toast');
+  const post = (m) => window.chrome?.webview?.postMessage(m);
+  let video = null, cfg = null, lastSent = 0, toastTimer = 0;
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('on'), 1400);
+  }
+
+  function message(title, text, buttons) {
+    stage.innerHTML = '';
+    const d = document.createElement('div');
+    d.className = 'msg';
+    d.innerHTML = '<b></b><span></span><div></div>';
+    d.querySelector('b').textContent = title;
+    d.querySelector('span').textContent = text;
+    for (const [label, type] of buttons || []) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => post({ type });
+      d.querySelector('div').appendChild(b);
+    }
+    stage.appendChild(d);
+  }
+
+  function sendTime(force) {
+    if (!video || !isFinite(video.duration) || video.duration <= 0) return;
+    const now = Date.now();
+    if (!force && now - lastSent < 4000) return;
+    lastSent = now;
+    post({ type: 'time', t: video.currentTime, d: video.duration, paused: video.paused });
+  }
+
+  function playVideo(c) {
+    stage.innerHTML = '';
+    video = document.createElement('video');
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    if (c.sameOrigin) video.crossOrigin = 'anonymous';
+    const vol = parseFloat(localStorage.getItem('bm.volume') || '1');
+    video.volume = isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
+    video.muted = localStorage.getItem('bm.muted') === '1';
+    video.src = c.src;
+    video.addEventListener('loadedmetadata', () => {
+      if (c.start > 0.02 && c.start < 0.95 && isFinite(video.duration)) {
+        video.currentTime = c.start * video.duration;
+        toast('Resumed at ' + fmt(video.currentTime));
+      }
+      post({ type: 'meta', d: video.duration, w: video.videoWidth, h: video.videoHeight });
+    });
+    video.addEventListener('timeupdate', () => sendTime(false));
+    video.addEventListener('pause', () => sendTime(true));
+    video.addEventListener('seeked', () => sendTime(true));
+    video.addEventListener('ended', () => { sendTime(true); post({ type: 'ended' }); });
+    video.addEventListener('volumechange', () => {
+      localStorage.setItem('bm.volume', String(video.volume));
+      localStorage.setItem('bm.muted', video.muted ? '1' : '0');
+    });
+    video.addEventListener('error', () => {
+      const code = video.error ? video.error.code : 0;
+      post({ type: 'error', code });
+      message("This file can't be played here",
+        'The built-in player does not support this format or codec. Open it in your system player instead.',
+        [['Open in system player', 'external'], ['Next', 'next']]);
+      video = null;
+    });
+    stage.appendChild(video);
+    video.focus();
+  }
+
+  function playEmbed(c) {
+    video = null;
+    stage.innerHTML = '';
+    const f = document.createElement('iframe');
+    f.src = c.src;
+    f.allow = 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write';
+    f.allowFullscreen = true;
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    stage.appendChild(f);
+  }
+
+  function playHtml(c) {
+    video = null;
+    stage.innerHTML = '';
+    const d = document.createElement('div');
+    d.className = 'html';
+    d.appendChild(document.createRange().createContextualFragment(c.html));
+    stage.appendChild(d);
+    for (const f of d.querySelectorAll('iframe')) {
+      f.allow = f.allow || 'autoplay; fullscreen; picture-in-picture; encrypted-media';
+      f.allowFullscreen = true;
+    }
+    const v = d.querySelector('video');
+    if (v) { video = v; v.controls = true; v.autoplay = true; v.addEventListener('timeupdate', () => sendTime(false)); v.addEventListener('ended', () => post({ type: 'ended' })); }
+  }
+
+  function screenshot() {
+    if (!video || !video.videoWidth) { post({ type: 'shot-native' }); return; }
+    try {
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0);
+      post({ type: 'shot', t: video.currentTime, data: c.toDataURL('image/jpeg', 0.92) });
+      toast('Screenshot saved');
+    } catch (e) {
+      post({ type: 'shot-native' });
+    }
+  }
+
+  const fmt = (s) => {
+    s = Math.floor(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'n') { post({ type: 'next' }); e.preventDefault(); return; }
+    if (k === 'p') { post({ type: 'prev' }); e.preventDefault(); return; }
+    if (k === 's') { screenshot(); e.preventDefault(); return; }
+    if (k === 'w') { post({ type: 'watched' }); e.preventDefault(); return; }
+    if (k === 'f') { post({ type: 'fullscreen' }); e.preventDefault(); return; }
+    if (k === 'escape') { post({ type: 'escape' }); return; }
+    if (!video) return;
+    switch (k) {
+      case ' ': case 'k': video.paused ? video.play() : video.pause(); break;
+      case 'j': video.currentTime = Math.max(0, video.currentTime - 10); toast('−10 s'); break;
+      case 'l': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 10); toast('+10 s'); break;
+      case 'arrowleft': video.currentTime = Math.max(0, video.currentTime - 5); break;
+      case 'arrowright': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 5); break;
+      case 'arrowup': video.volume = Math.min(1, video.volume + 0.05); toast(Math.round(video.volume * 100) + '%'); break;
+      case 'arrowdown': video.volume = Math.max(0, video.volume - 0.05); toast(Math.round(video.volume * 100) + '%'); break;
+      case 'm': video.muted = !video.muted; toast(video.muted ? 'Muted' : 'Sound on'); break;
+      case ',': video.pause(); video.currentTime = Math.max(0, video.currentTime - 1 / 30); break;
+      case '.': video.pause(); video.currentTime += 1 / 30; break;
+      case '[': video.playbackRate = Math.max(0.25, video.playbackRate - 0.25); toast(video.playbackRate + '×'); break;
+      case ']': video.playbackRate = Math.min(4, video.playbackRate + 0.25); toast(video.playbackRate + '×'); break;
+      default:
+        if (k >= '0' && k <= '9' && isFinite(video.duration)) video.currentTime = video.duration * (+k / 10);
+        else return;
+    }
+    e.preventDefault();
+  });
+
+  window.chrome?.webview?.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'load') {
+      cfg = m;
+      document.title = m.title || 'BasicMedia player';
+      if (m.mode === 'video') playVideo(m);
+      else if (m.mode === 'embed') playEmbed(m);
+      else if (m.mode === 'html') playHtml(m);
+      else message(m.title || '', m.text || '', m.buttons || []);
+    } else if (m.type === 'shot') screenshot();
+    else if (m.type === 'toggle' && video) video.paused ? video.play() : video.pause();
+    else if (m.type === 'stop') { if (video) { sendTime(true); video.pause(); } }
+    else if (m.type === 'toast') toast(m.text);
+  });
+
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

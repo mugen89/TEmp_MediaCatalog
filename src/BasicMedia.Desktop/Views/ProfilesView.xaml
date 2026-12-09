@@ -1,0 +1,70 @@
+<UserControl x:Class="BasicMedia.Desktop.Views.ProfilesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+             xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel HorizontalAlignment="Center" Margin="40,56,40,40" MaxWidth="1040">
+            <TextBlock Text="Profiles" Style="{StaticResource H1}" FontSize="30" HorizontalAlignment="Center" />
+            <TextBlock Text="Each profile is its own space with its own categories, catalogs, links and folders. Pick one, or create one for a new collection."
+                       Foreground="{DynamicResource B.TextDim}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" Margin="0,8,0,34" HorizontalAlignment="Center" />
+
+            <WrapPanel HorizontalAlignment="Center">
+                <ItemsControl ItemsSource="{Binding Profiles}" Focusable="False">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel HorizontalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ProfileCardVM}">
+                            <Border x:Name="card" Width="220" Height="246" Margin="0,0,18,18" CornerRadius="14" Background="{DynamicResource B.Surface2}"
+                                    BorderBrush="{DynamicResource B.Border}" BorderThickness="1" Cursor="Hand"
+                                    MouseLeftButtonUp="Card_Click" MouseRightButtonUp="Card_Menu">
+                                <Grid>
+                                    <StackPanel Margin="18,22,18,16">
+                                        <Grid Width="88" Height="88" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                            <Ellipse Fill="{Binding Color}" />
+                                            <TextBlock Text="{Binding Initials}" FontSize="30" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Border Width="28" Height="28" CornerRadius="14" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource B.Surface3}"
+                                                    BorderBrush="{DynamicResource B.Surface2}" BorderThickness="2" Visibility="{Binding IsLocked, Converter={StaticResource Vis}}">
+                                                <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.TextDim}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource H3}" FontSize="16" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding Meta}" Style="{StaticResource Mute}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource B.TextDim}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                                                   MaxHeight="34" TextTrimming="WordEllipsis" Margin="0,8,0,0" Visibility="{Binding Description, Converter={StaticResource Vis}}" />
+                                        <TextBlock Text="{Binding Opened}" Style="{StaticResource Mute}" FontSize="11" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6" ToolTip="Options"
+                                            Click="CardMore_Click" />
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="card" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource B.Accent}" />
+                                    <Setter TargetName="card" Property="Background" Value="{DynamicResource B.Surface3}" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- new profile -->
+                <Grid x:Name="NewCard" Width="220" Height="246" Margin="0,0,18,18" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="New_Click">
+                    <Rectangle RadiusX="14" RadiusY="14" StrokeThickness="1.5" StrokeDashArray="5 4" Stroke="{DynamicResource B.BorderStrong}" />
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Border Width="64" Height="64" CornerRadius="32" Background="{DynamicResource B.AccentSoft}">
+                            <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="{DynamicResource B.Accent}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="New profile" Style="{StaticResource H3}" HorizontalAlignment="Center" Margin="0,14,0,0" />
+                        <TextBlock Text="tutorials, series, music…" Style="{StaticResource Mute}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Grid>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

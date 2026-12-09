@@ -1,0 +1,348 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace BasicMedia.Core.Models;
+
+/// <summary>How a catalog page is laid out. Stored as text so new styles can be added freely.</summary>
+public static class PageStyles
+{
+    public const string General = "general";   // the Docker app's catalog page: hero, gallery, sections of clip tiles
+    public const string Series = "series";     // seasons (sections) → numbered episodes, "next up"
+    public const string Course = "course";     // modules (sections) → lessons checklist, progress
+
+    public static readonly (string Id, string Label, string Hint)[] All =
+    [
+        (General, "General", "Hero backdrop, gallery, clip tiles grouped by section"),
+        (Series, "Series", "Seasons and numbered episodes with a Continue button"),
+        (Course, "Course", "Modules and a lesson checklist with progress"),
+    ];
+
+    public static string Label(string? id) => All.FirstOrDefault(s => s.Id == id).Label ?? "General";
+    public static string Normalize(string? id) => All.Any(s => s.Id == id) ? id! : General;
+}
+
+public sealed class Profile
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string Icon { get; set; } = "";
+    public string Color { get; set; } = "#22C55E";
+    public string PageStyle { get; set; } = PageStyles.General;
+    public string? Theme { get; set; }
+    public string? PinHash { get; set; }
+    public string? CoverPath { get; set; }
+    public int Position { get; set; }
+    public string Prefs { get; set; } = "{}";
+    public string? CreatedAt { get; set; }
+    public string? LastOpenedAt { get; set; }
+    // computed by queries
+    public int CatalogCount { get; set; }
+    public bool IsLocked => !string.IsNullOrEmpty(PinHash);
+}
+
+public sealed class FieldDef
+{
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+    [JsonPropertyName("label")] public string Label { get; set; } = "";
+    /// <summary>text | number | date | url | longtext</summary>
+    [JsonPropertyName("type")] public string Type { get; set; } = "text";
+}
+
+public sealed class Category
+{
+    public long Id { get; set; }
+    public long ProfileId { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? Color { get; set; }
+    public string? Icon { get; set; }
+    public string? PageStyle { get; set; }
+    public string Fields { get; set; } = "[]";
+    public int Position { get; set; }
+    public int CatalogCount { get; set; }
+
+    public List<FieldDef> FieldDefs => Json.Read<List<FieldDef>>(Fields) ?? [];
+}
+
+public sealed class BackdropOptions
+{
+    [JsonPropertyName("height")] public string Height { get; set; } = "md"; // sm | md | lg | xl
+    [JsonPropertyName("posY")] public double PosY { get; set; } = 50;         // 0..100 vertical crop
+    [JsonPropertyName("overlay")] public double Overlay { get; set; } = 40;   // 0..100 darkness
+    [JsonPropertyName("blur")] public double Blur { get; set; }               // px
+    [JsonPropertyName("showTitle")] public bool ShowTitle { get; set; } = true;
+
+    public double HeightPx => Height switch { "sm" => 112, "lg" => 240, "xl" => 320, _ => 168 };
+}
+
+/// <summary>A catalog as listed on the profile home (one tile).</summary>
+public sealed class CatalogCard
+{
+    public long Id { get; set; }
+    public long ProfileId { get; set; }
+    public long? CategoryId { get; set; }
+    public string? CategoryName { get; set; }
+    public string Kind { get; set; } = "catalog";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? CoverPath { get; set; }
+    public string? BackdropPath { get; set; }
+    public int Rating { get; set; }
+    public bool Favorite { get; set; }
+    public bool ExcludeFromRankings { get; set; }
+    public string? PageStyle { get; set; }
+    public int OpenCount { get; set; }
+    public string? LastOpenedAt { get; set; }
+    public string? CreatedAt { get; set; }
+    public string? UpdatedAt { get; set; }
+    public int ItemCount { get; set; }
+    public int WatchedCount { get; set; }
+    /// <summary>Up to 12 gallery image paths (for the collage when there is no cover).</summary>
+    public List<string> Thumbs { get; set; } = [];
+    public List<string> Tags { get; set; } = [];
+}
+
+public sealed class Catalog
+{
+    public long Id { get; set; }
+    public long ProfileId { get; set; }
+    public long? CategoryId { get; set; }
+    public string Kind { get; set; } = "catalog";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? CoverPath { get; set; }
+    public string? BackdropPath { get; set; }
+    public string BackdropOpts { get; set; } = "{}";
+    public string Fields { get; set; } = "{}";
+    public int Rating { get; set; }
+    public bool Favorite { get; set; }
+    public long? SpotlightItemId { get; set; }
+    public string? PageStyle { get; set; }
+    public bool ExcludeFromRankings { get; set; }
+    public string ViewPrefs { get; set; } = "{}";
+    public int OpenCount { get; set; }
+    public string? LastOpenedAt { get; set; }
+    public string? CreatedAt { get; set; }
+    public string? UpdatedAt { get; set; }
+    public string? SourceRef { get; set; }
+
+    public BackdropOptions Backdrop => Json.Read<BackdropOptions>(BackdropOpts) ?? new BackdropOptions();
+    public Dictionary<string, string> FieldValues => Json.ReadStringMap(Fields);
+}
+
+public sealed class Section
+{
+    public long Id { get; set; }
+    public long CatalogId { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? CoverPath { get; set; }
+    public int Position { get; set; }
+}
+
+public sealed class GalleryImage
+{
+    public long Id { get; set; }
+    public long? CatalogId { get; set; }
+    public long? ProfileId { get; set; }
+    public string Path { get; set; } = "";
+    public int Position { get; set; }
+    public string? AddedAt { get; set; }
+    public string? CatalogName { get; set; }
+}
+
+/// <summary>A clip with everything a catalog page shows (web-link fields joined live).</summary>
+public sealed class Clip
+{
+    public long Id { get; set; }
+    public long CatalogId { get; set; }
+    public int Position { get; set; }
+    public string SourceType { get; set; } = "file";
+    public string? Path { get; set; }
+    public string? Url { get; set; }
+    public long? WebItemId { get; set; }
+    public string? Title { get; set; }
+    public long? SectionId { get; set; }
+    public int Rating { get; set; }
+    public string? Note { get; set; }
+    public bool Watched { get; set; }
+    public bool Favorite { get; set; }
+    public string Tags { get; set; } = "[]";
+    public string Reactions { get; set; } = "[]";
+    public double Progress { get; set; }
+    public double Duration { get; set; }
+    public double Elo { get; set; } = 1000;
+    public int EloMatches { get; set; }
+    public string? CoverPath { get; set; }
+    public bool CoverIsShot { get; set; }
+    public int OpenCount { get; set; }
+    public string? LastOpenedAt { get; set; }
+    public string? AddedAt { get; set; }
+    // joined from web_items
+    public string? WTitle { get; set; }
+    public string? WUrl { get; set; }
+    public string? WThumb { get; set; }
+    public string? WProvider { get; set; }
+    public double WDuration { get; set; }
+    public string? WDownload { get; set; }
+    public string? WDlStatus { get; set; }
+    public string? WStatus { get; set; }
+    public string? WPlayMode { get; set; }
+    // counters
+    public int BookmarkCount { get; set; }
+    public int ShotCount { get; set; }
+    public bool InEdits { get; set; }
+    // cross-catalog views
+    public string? CatalogName { get; set; }
+
+    public bool IsWeb => SourceType == "url";
+    public string DisplayTitle => IsWeb
+        ? (WTitle ?? Title ?? WUrl ?? Url ?? "(link)")
+        : (string.IsNullOrWhiteSpace(Title) ? System.IO.Path.GetFileName(Path ?? "") : Title!);
+    public string? LinkUrl => WUrl ?? Url;
+    public double EffectiveDuration => Duration > 0 ? Duration : WDuration;
+    public string Ext => IsWeb ? "" : System.IO.Path.GetExtension(Path ?? "").TrimStart('.').ToLowerInvariant();
+    public bool IsAudio => !IsWeb && MediaKinds.Audio.Contains(Ext);
+    public List<string> TagList => Json.Read<List<string>>(Tags) ?? [];
+    public List<string> ReactionList => Json.Read<List<string>>(Reactions) ?? [];
+}
+
+public sealed class Screenshot
+{
+    public long Id { get; set; }
+    public long ItemId { get; set; }
+    public long? CatalogId { get; set; }
+    public string Path { get; set; } = "";
+    public double T { get; set; }
+    public string? CreatedAt { get; set; }
+    // cross-catalog list
+    public string? CatalogName { get; set; }
+    public string? ClipTitle { get; set; }
+}
+
+public sealed class Bookmark
+{
+    public long Id { get; set; }
+    public long ItemId { get; set; }
+    public double T { get; set; }
+    public string? Note { get; set; }
+}
+
+public sealed class JournalEntry
+{
+    public long Id { get; set; }
+    public long CatalogId { get; set; }
+    public string Body { get; set; } = "";
+    public string? At { get; set; }
+}
+
+public sealed class WebItem
+{
+    public long Id { get; set; }
+    public long? ProfileId { get; set; }
+    public string Url { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Provider { get; set; }
+    public string? VideoId { get; set; }
+    public string? Thumbnail { get; set; }
+    public double Duration { get; set; }
+    public string? Uploader { get; set; }
+    public string Status { get; set; } = "pending";
+    public string? Error { get; set; }
+    public string? DownloadPath { get; set; }
+    public string DownloadStatus { get; set; } = "none";
+    public string Bucket { get; set; } = "web1";
+    public int Position { get; set; }
+    public string? LastCheck { get; set; }
+    public string PlayMode { get; set; } = "auto";
+    public string? EmbedHtml { get; set; }
+    public string? Headers { get; set; }
+    public string? CreatedAt { get; set; }
+    public int UsedIn { get; set; }
+}
+
+public sealed class LibraryFolder
+{
+    public long Id { get; set; }
+    public long? ProfileId { get; set; }
+    public string Path { get; set; } = "";
+    public string? Label { get; set; }
+    public bool Recursive { get; set; } = true;
+    public bool Enabled { get; set; } = true;
+    public int FileCount { get; set; }
+    public string? LastScanAt { get; set; }
+    public bool Exists => Directory.Exists(Path);
+}
+
+public sealed class MediaFile
+{
+    public long Id { get; set; }
+    public long FolderId { get; set; }
+    public string Path { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Ext { get; set; } = "";
+    public string Kind { get; set; } = "video";
+    public long Size { get; set; }
+    public string? Mtime { get; set; }
+    public double Duration { get; set; }
+    public int UsedIn { get; set; }
+}
+
+public static class MediaKinds
+{
+    public static readonly HashSet<string> Video = new(StringComparer.OrdinalIgnoreCase)
+        { "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv", "vob", "divx", "rm", "rmvb", "asf" };
+    public static readonly HashSet<string> Audio = new(StringComparer.OrdinalIgnoreCase)
+        { "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "aiff", "alac" };
+    public static readonly HashSet<string> Image = new(StringComparer.OrdinalIgnoreCase)
+        { "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "jfif", "tif", "tiff" };
+
+    public static string? KindOf(string pathOrExt)
+    {
+        var ext = pathOrExt.Contains('.') ? System.IO.Path.GetExtension(pathOrExt).TrimStart('.') : pathOrExt;
+        if (Video.Contains(ext)) return "video";
+        if (Audio.Contains(ext)) return "audio";
+        if (Image.Contains(ext)) return "image";
+        return null;
+    }
+}
+
+public static class Json
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
+    };
+
+    public static T? Read<T>(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return default;
+        try { return JsonSerializer.Deserialize<T>(json, Options); } catch { return default; }
+    }
+
+    public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
+
+    /// <summary>A JSON object of scalar values as strings (custom-field values may be text or numbers).</summary>
+    public static Dictionary<string, string> ReadStringMap(string? json)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(json)) return map;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return map;
+            foreach (var p in doc.RootElement.EnumerateObject())
+                map[p.Name] = p.Value.ValueKind switch
+                {
+                    JsonValueKind.String => p.Value.GetString() ?? "",
+                    JsonValueKind.Null => "",
+                    _ => p.Value.GetRawText(),
+                };
+        }
+        catch { /* bad json -> empty */ }
+        return map;
+    }
+}

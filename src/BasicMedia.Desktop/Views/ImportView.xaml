@@ -1,0 +1,170 @@
+<UserControl x:Class="BasicMedia.Desktop.Views.ImportView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+             xmlns:imp="clr-namespace:BasicMedia.Core.Import;assembly=BasicMedia.Core"
+             xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel Margin="28,22,28,40" MaxWidth="920" HorizontalAlignment="Left">
+            <TextBlock Text="Import" Style="{StaticResource H1}" />
+            <TextBlock Text="Bring catalogs, playlists, web links and images over from the BasicMedia web app (Settings › Export there). Importing never changes the export or your media files."
+                       Foreground="{DynamicResource B.TextDim}" TextWrapping="Wrap" Margin="1,6,0,20" />
+
+            <!-- 1. choose -->
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="1 · Choose the export" Style="{StaticResource H3}" />
+                    <TextBlock Text="A basicmedia-export-….zip file, or the folder you unzipped it into." Style="{StaticResource Mute}" Margin="0,4,0,12" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource BtnPrimary}" Content="Choose a .zip…" c:Ui.Icon="&#xE8B5;" Command="{Binding BrowseCommand}" />
+                        <Button Content="Choose a folder…" c:Ui.Icon="&#xE8B7;" Command="{Binding BrowseFolderCommand}" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding BundlePath}" Style="{StaticResource Dim}" TextTrimming="CharacterEllipsis" Margin="0,12,0,0"
+                               Visibility="{Binding HasBundle, Converter={StaticResource Vis}}" />
+                </StackPanel>
+            </Border>
+
+            <!-- error -->
+            <Border CornerRadius="12" Padding="14,12" Margin="0,0,0,14" Background="{DynamicResource B.DangerSoft}" BorderBrush="{DynamicResource B.Danger}" BorderThickness="1"
+                    Visibility="{Binding Error, Converter={StaticResource Vis}}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource B.Danger}" Margin="0,1,10,0" />
+                    <TextBlock Text="{Binding Error}" TextWrapping="Wrap" MaxWidth="820" Foreground="{DynamicResource B.Text}" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel Visibility="{Binding HasPreview, Converter={StaticResource Vis}}">
+                <!-- 2. what's inside -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="2 · What's inside" Style="{StaticResource H3}" />
+                        <TextBlock Text="{Binding ExportedText}" Style="{StaticResource Mute}" Margin="0,4,0,10" />
+                        <TextBlock Text="{Binding PreviewSummary}" TextWrapping="Wrap" Foreground="{DynamicResource B.Text}" LineHeight="20" />
+                        <Border CornerRadius="10" Padding="12,9" Margin="0,12,0,0" Background="{DynamicResource B.WarnSoft}" Visibility="{Binding AlreadyText, Converter={StaticResource Vis}}">
+                            <TextBlock Text="{Binding AlreadyText}" TextWrapping="Wrap" Foreground="{DynamicResource B.Text}" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. files -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="3 · Where the files are on this PC" Style="{StaticResource H3}" />
+                        <TextBlock Text="The web app saw drives as /drives/X/…; they map to X:\… here. Add a rule when files moved to another drive or folder."
+                                   Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,4,0,12" />
+                        <TextBlock Text="{Binding FilesSummary}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" Margin="0,0,0,8" />
+                        <ItemsControl ItemsSource="{Binding Checks}" Focusable="False" Margin="0,0,0,10">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type imp:PathCheck}">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="110" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding ContainerPrefix}" Style="{StaticResource Dim}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1" Text="  →  " Style="{StaticResource Mute}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding MappedPrefix}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="3" HorizontalAlignment="Right" Style="{StaticResource Dim}">
+                                            <Run Text="{Binding Found, Mode=OneWay}" /><Run Text=" of " /><Run Text="{Binding Total, Mode=OneWay}" /><Run Text=" found" />
+                                        </TextBlock>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="PATH RULES" Style="{StaticResource Caption}" Margin="0,6,0,6" />
+                        <ItemsControl ItemsSource="{Binding Rules}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:PathRuleRow}">
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding From, UpdateSourceTrigger=PropertyChanged}" c:Ui.Placeholder="/drives/G/Media" />
+                                        <TextBlock Grid.Column="1" Text="  →  " Style="{StaticResource Mute}" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="2" Text="{Binding To, UpdateSourceTrigger=PropertyChanged}" c:Ui.Placeholder="E:\Media" />
+                                        <Button Grid.Column="3" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE74D;" ToolTip="Remove rule" Margin="6,0,0,0"
+                                                Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <Button Content="Add rule" c:Ui.Icon="&#xE710;" Command="{Binding AddRuleCommand}" />
+                            <Button Content="Check again" c:Ui.Icon="&#xE72C;" Command="{Binding RunPreviewCommand}" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. target -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="4 · Import into" Style="{StaticResource H3}" Margin="0,0,0,12" />
+                        <Border Style="{StaticResource SegmentHost}" HorizontalAlignment="Left" Margin="0,0,0,12">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Style="{StaticResource Segment}" Content="A new profile" IsChecked="{Binding TargetMode, Converter={StaticResource Eq}, ConverterParameter=new}" />
+                                <RadioButton Style="{StaticResource Segment}" Content="An existing profile" IsChecked="{Binding TargetMode, Converter={StaticResource Eq}, ConverterParameter=existing}" />
+                            </StackPanel>
+                        </Border>
+                        <Grid Visibility="{Binding IntoNewProfile, Converter={StaticResource Vis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="220" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}" c:Ui.Placeholder="Profile name" />
+                            <ComboBox Grid.Column="1" Margin="10,0,0,0" ItemsSource="{Binding StyleChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                                      SelectedValue="{Binding NewProfileStyle}" ToolTip="Default page style" />
+                        </Grid>
+                        <ComboBox ItemsSource="{Binding Profiles}" DisplayMemberPath="Name" SelectedItem="{Binding TargetProfile}" MaxWidth="420" HorizontalAlignment="Left" MinWidth="300"
+                                  Visibility="{Binding IntoNewProfile, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                        <TextBlock Text="INCLUDE" Style="{StaticResource Caption}" Margin="0,16,0,6" />
+                        <WrapPanel>
+                            <CheckBox Content="Playlists" IsChecked="{Binding IncludePlaylists}" Margin="0,0,18,8" />
+                            <CheckBox Content="Web links not used by any catalog" IsChecked="{Binding IncludeAllWebLinks}" Margin="0,0,18,8" />
+                            <CheckBox Content="Watch history" IsChecked="{Binding IncludeActivity}" Margin="0,0,18,8" />
+                            <CheckBox Content="Rankings and tournaments" IsChecked="{Binding IncludeTournaments}" Margin="0,0,18,8" />
+                            <CheckBox Content="Shelf (Inbox / Dump)" IsChecked="{Binding IncludeShelf}" Margin="0,0,18,8" />
+                            <CheckBox Content="Skip what was already imported" IsChecked="{Binding SkipAlreadyImported}" Margin="0,0,18,8" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- run -->
+                <Grid Margin="0,4,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Style="{StaticResource BtnPrimary}" Content="Import" c:Ui.Icon="&#xE896;" Command="{Binding ImportCommand}" Padding="22,9" />
+                    <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center" Visibility="{Binding Busy, Converter={StaticResource Vis}}">
+                        <TextBlock Text="{Binding Stage}" Style="{StaticResource Dim}" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                        <ProgressBar Height="6" Maximum="100" Value="{Binding Percent, Mode=OneWay}" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+
+            <!-- result -->
+            <Border CornerRadius="12" Padding="16" Background="{DynamicResource B.AccentSoft}" BorderBrush="{DynamicResource B.Accent}" BorderThickness="1"
+                    Visibility="{Binding HasResult, Converter={StaticResource Vis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource H3}">
+                            <Run Text="Imported into " /><Run Text="{Binding Result.ProfileName, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Text="{Binding ResultSummary}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" Margin="0,6,0,0" LineHeight="20" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource BtnPrimary}" Content="Open the profile" c:Ui.Icon="&#xE72A;" Command="{Binding OpenImportedCommand}"
+                            VerticalAlignment="Center" Margin="16,0,0,0" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
