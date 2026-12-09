@@ -25,6 +25,12 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   in folders by catalog) make copies any app can open. The key is kept in `library.db` and in `Data\picture-key.txt`;
   keep them with the library. This keeps pictures out of casual view, like a profile PIN: anyone who can run the app
   with your Data folder can still see them in the app.
+- **Screenshots.** In the player, the camera button (or S) pauses the clip and shows the frame: drag a box to keep part
+  of it (free, or 1:1, 3:2, 2:3, 4:3, 16:9, 9:16) or keep the whole frame, and playback goes on. They are saved on
+  catalog clips, from files, streams, YouTube embeds and site pages alike. Right-click a clip › **Screenshots…** to view
+  them, make one the clip's cover, play the clip from that moment, save a copy or delete one. The **Screenshots** page
+  shows every screenshot of the profile: covers only at first (one per clip), shuffled across catalogs or newest first,
+  in four sizes, with the clip's rating; click one to play its clip from that moment.
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
@@ -120,8 +126,8 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `settings-seal`, `home-cleared`, `catalog-end`, and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
-| `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `settings-seal`, `home-cleared`, `catalog-end`, `screenshots-all` (every screenshot, newest first), `clip-shots` (a clip's screenshots panel), and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
+| `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. `player-crop` adds it to the first catalog, takes a screenshot after the wait, selects a box, saves the window and then the box (in the library given by `--data`); `player-from` adds it the same way and plays it from second 6. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,
 `preview <export>`, `import <export>`, `pictures [--seal] [--export <dir>]` (encrypted and plain counts, encrypt the

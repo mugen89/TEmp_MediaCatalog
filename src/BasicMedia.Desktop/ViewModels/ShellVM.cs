@@ -187,6 +187,7 @@ public sealed partial class ShellVM : ObservableObject
             "web" => new WebLinksVM(),
             "dump" => new DumpVM(),
             "gallery" => new GalleryVM(),
+            "screenshots" => new ScreenshotsVM(),
             "folders" => new FoldersVM(),
             "import" => new ImportVM(),
             "settings" => new SettingsVM(),

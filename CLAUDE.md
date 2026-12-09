@@ -123,6 +123,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     brings state, time and length). Progress is sent only after real playback (an unstarted embed never resets a
     resume point); `onError` shows Open on YouTube / Sign in / Open in the browser; no playback 10 s after ready shows
     a hint bar. The built-in rule uses youtube.com, not youtube-nocookie.com, so a sign-in carries over.
+  - Screenshots: the page captures a local video or stream itself (canvas PNG, message `shot`) and pauses it; for
+    embeds it pauses YouTube and asks the app (`shot-native`, `CapturePreviewAsync`), as for site pages. `ShotCropper`
+    is the crop step inside the player window; WPF can't draw over WebView2, so `Web` is hidden while it is open. The
+    kept area is saved as a JPEG on the clip (`ClipRepo.AddScreenshot`, sealed), then the app posts `resume` if it was
+    playing. `PlayerWindow.Play(queue, index, owner, at)` starts the clip at a second (the `load` message's `at`):
+    "play from here" on a screenshot.
   - `focus.js` (embedded, injected only for page plans, runs in every frame): once the main video plays, its player
     fills the window and the rest of the page is hidden; an iframe player asks its parent to show the iframe.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
@@ -131,6 +137,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `ShellVM` handles navigation and toasts. A toast can carry an action (`Toast(text, kind, "Undo", action)`); it then
     stays 8 s. Navigation calls the old page's `PageVM.Deactivate()`.
   - `UpdatesVM` is the updater UI and logic.
+  - `ScreenshotsVM`/`ScreenshotsView`: the Screenshots page (`ClipRepo.ProfileScreenshots`, with `IsCover` and the
+    clip's `Rating`; the container's shuffle across catalogs). `Views/ClipShots`: one clip's screenshots panel.
   - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
     and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
   - The **File into… strip** (`AssignPanelVM` + `Views/AssignPanel`): a page implements `IAssignHost` (count, noun,
@@ -138,7 +146,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     the data format `AssignPanel.DragFormat` with the host page as the value.
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
-  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `web.strip`,
+  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `web.strip`,
     `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).

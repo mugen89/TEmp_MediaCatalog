@@ -9,6 +9,7 @@ using BasicMedia.Desktop.Controls;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
 using BasicMedia.Desktop.ViewModels;
+using BasicMedia.Desktop.Views;
 
 namespace BasicMedia.Desktop.Dev;
 
@@ -19,11 +20,11 @@ namespace BasicMedia.Desktop.Dev;
 /// </summary>
 public static class DevShot
 {
-    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings";
+    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,web,dump,folders,import,settings";
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
-                                     "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end";
+                                     "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -49,6 +50,7 @@ public static class DevShot
                 try
                 {
                     if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
+                    if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -100,6 +102,28 @@ public static class DevShot
         return PlayerWindow.Instance is { } pw ? $"ok   {file} | {await pw.DevCaptureAsync(file)}" : "fail player: no window";
     }
 
+    /// <summary>
+    /// The screenshot crop step: <c>--play &lt;video file&gt;</c> becomes a clip of the first catalog and plays; after
+    /// <c>--wait</c> seconds a screenshot is taken, a box selected, the window saved, and the box saved on the clip.
+    /// With <paramref name="from"/>, the clip starts at second 6 instead (as a click on a screenshot does) and the
+    /// window is saved after the wait.
+    /// </summary>
+    private static async Task<string> PlayerCropShot(StartupArgs args, string file, string theme, bool from)
+    {
+        if (args.Play is not { Length: > 0 } target || !File.Exists(target)) return "skip player-crop: give --play <video file>";
+        ThemeManager.Apply(theme);
+        var lib = App.Lib;
+        if ((ShellVM.Instance.Profile ?? lib.Profiles.All().FirstOrDefault()) is not { } profile
+            || lib.Catalogs.Cards(profile.Id).FirstOrDefault() is not { } card) return "skip player-crop: no catalog";
+        var path = Path.GetFullPath(target);
+        lib.Clips.AssignFiles(card.Id, [path]);
+        var clip = lib.Clips.ForCatalog(card.Id).Last(c => string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase));
+        PlayerWindow.Play([new ClipVM(clip)], 0, null, from ? 6 : null);
+        await Task.Delay(TimeSpan.FromSeconds(args.Wait));
+        if (PlayerWindow.Instance is not { } pw) return "fail player-crop: no window";
+        return from ? $"ok   {file} | {await pw.DevCaptureAsync(file)} | video: {await pw.DevVideoState()}" : $"ok   {file} | {await pw.DevCropAsync(file)}";
+    }
+
     private static (string Page, string? Extra) Extra(string shot) => shot switch
     {
         "gallery-viewer" => ("gallery", "viewer"),
@@ -116,6 +140,8 @@ public static class DevShot
         "settings-remove" => ("settings", "remove-files"),
         "settings-seal" => ("settings", "seal-pictures"),
         "home-cleared" => ("home", "clear-continue"),
+        "screenshots-all" => ("screenshots", "all-shots"),
+        "clip-shots" => ("catalog-general", "clip-shots"),
         _ => (shot, null),
     };
 
@@ -152,6 +178,13 @@ public static class DevShot
                 await Task.Delay(300);
                 return note + $"; after undo {d.UnfiledCount}, badge {shell.DumpUnfiled}";
             }
+            case "all-shots" when page is ScreenshotsVM s:
+                s.CoversOnly = false;
+                s.Order = "newest";
+                return s.Summary;
+            case "clip-shots" when page is CatalogVM c && c.All.FirstOrDefault(x => x.ShotCount > 1) is { } clip:
+                _ = ClipShots.ShowAsync(clip, c);
+                return $"{clip.ShotCount} screenshots";
             case "viewer" when page is GalleryVM g && g.View.Count > 0:
                 g.Open(g.View.FirstOrDefault(v => v.Image.Width > v.Image.Height) ?? g.View[0]);
                 return "";

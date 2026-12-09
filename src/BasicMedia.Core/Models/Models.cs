@@ -253,6 +253,10 @@ public sealed class Screenshot
     // cross-catalog list
     public string? CatalogName { get; set; }
     public string? ClipTitle { get; set; }
+    /// <summary>The clip's cover is this screenshot.</summary>
+    public bool IsCover { get; set; }
+    /// <summary>The clip's rating (0–5).</summary>
+    public int Rating { get; set; }
 }
 
 public sealed class Bookmark

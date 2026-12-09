@@ -58,7 +58,8 @@ public partial class PlayerWindow : Window
     private string? _focusScript;
     private string? _focusScriptId;
 
-    public static void Play(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner)
+    /// <summary>Play <paramref name="queue"/> from <paramref name="index"/>; <paramref name="at"/> (seconds) starts that clip there, not at its resume point.</summary>
+    public static void Play(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner, double? at = null)
     {
         if (queue.Count == 0) return;
         if (_instance is null)
@@ -80,7 +81,7 @@ public partial class PlayerWindow : Window
         }
         if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
         _instance.Activate();
-        _ = _instance.LoadQueue(queue, index, owner);
+        _ = _instance.LoadQueue(queue, index, owner, at);
     }
 
     public PlayerWindow()
@@ -98,6 +99,7 @@ public partial class PlayerWindow : Window
         SignInWindow.Finished += OnSignInFinished;
         Closed += (_, _) =>
         {
+            Cropper.Cancel();
             AdBlocker.Changed -= OnBlockListChanged;
             SignInWindow.Finished -= OnSignInFinished;
             _server.Dispose();
@@ -170,14 +172,19 @@ public partial class PlayerWindow : Window
         catch (Exception e) { App.Log(e); }
     }
 
-    private async Task LoadQueue(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner)
+    private async Task LoadQueue(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner, double? at = null)
     {
         SaveProgress(force: true);
+        Cropper.Cancel();
         _queue = queue.ToList();
         _index = Math.Clamp(index, 0, _queue.Count - 1);
         _owner = owner;
+        _startAt = at is > 0 ? at : null;
         await LoadCurrent();
     }
+
+    /// <summary>Where the next load starts (seconds), once: playing from a screenshot.</summary>
+    private double? _startAt;
 
     private ClipVM? Current => _index >= 0 && _index < _queue.Count ? _queue[_index] : null;
 
@@ -185,6 +192,8 @@ public partial class PlayerWindow : Window
     {
         var clip = Current;
         if (clip is null) return;
+        var at = _startAt;
+        _startAt = null;
         var seq = ++_loadSeq;
         _lastT = 0; _lastD = 0;
         _note = null;
@@ -206,7 +215,7 @@ public partial class PlayerWindow : Window
             var plan = await App.Playback.ResolveAsync(PlayRequest.ForClip(clip.Clip, web));
             if (seq != _loadSeq) return;
             if (clip.Id > 0) App.Lib.Clips.Open(clip.Id);
-            await Present(clip, plan);
+            await Present(clip, plan, at);
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -220,7 +229,7 @@ public partial class PlayerWindow : Window
         }
     }
 
-    private async Task Present(ClipVM clip, PlaybackPlan plan)
+    private async Task Present(ClipVM clip, PlaybackPlan plan, double? at = null)
     {
         _plan = plan;
         UpdateSub();
@@ -233,18 +242,18 @@ public partial class PlayerWindow : Window
         switch (plan.Kind)
         {
             case PlayKind.LocalFile:
-                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterFile(plan.Target!), start = clip.Progress, title = clip.Title, cors = true, web });
+                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterFile(plan.Target!), start = clip.Progress, at, title = clip.Title, cors = true, web });
                 break;
             case PlayKind.DirectStream:
                 // Always through the local proxy: it streams with the headers the host wants, rewrites HLS playlists,
                 // and lets the page read frames for screenshots.
-                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterProxy(plan.Target!, plan.Headers), start = clip.Progress, title = clip.Title, cors = true, web });
+                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterProxy(plan.Target!, plan.Headers), start = clip.Progress, at, title = clip.Title, cors = true, web });
                 break;
             case PlayKind.Embed when plan.Html is not null:
                 await ShowPage(new { type = "load", mode = "html", html = plan.Html, title = clip.Title });
                 break;
             case PlayKind.Embed:
-                await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title, start = clip.Progress });
+                await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title, start = clip.Progress, at });
                 break;
             case PlayKind.Page:
                 ShowWeb();
@@ -374,9 +383,9 @@ public partial class PlayerWindow : Window
                 Note(m.TryGetProperty("text", out var et) ? et.GetString() ?? "the embed refused to play" : "the embed refused to play");
                 break;
             case "shot":
-                SaveShot(m.GetProperty("data").GetString(), m.TryGetProperty("t", out var st) ? st.GetDouble() : 0);
+                SaveShot(m.GetProperty("data").GetString(), m.TryGetProperty("t", out var st) ? st.GetDouble() : 0, Playing(m));
                 break;
-            case "shot-native": _ = NativeShot(); break;
+            case "shot-native": _ = NativeShot(Playing(m)); break;
         }
     }
 
@@ -552,6 +561,7 @@ public partial class PlayerWindow : Window
     {
         var next = _index + delta;
         if (next < 0 || next >= _queue.Count) return;
+        Cropper.Cancel();
         SaveProgress(force: true);
         _index = next;
         _ = LoadCurrent();
@@ -559,25 +569,84 @@ public partial class PlayerWindow : Window
 
     // ---- screenshots ------------------------------------------------------------------------
 
-    private void SaveShot(string? dataUrl, double t)
+    private static bool Playing(JsonElement m) => m.TryGetProperty("playing", out var p) && p.ValueKind == JsonValueKind.True;
+
+    /// <summary>A frame the page read from a local video (its own pixels, PNG); the page paused it.</summary>
+    private void SaveShot(string? dataUrl, double t, bool playing)
     {
-        if (Current is not { Id: > 0 } c || dataUrl is null) { Toast("Screenshots are saved for catalog clips only"); return; }
-        var comma = dataUrl.IndexOf(',');
-        if (comma < 0) return;
-        var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
-        App.Lib.Clips.AddScreenshot(c.Id, bytes, t);
-        _owner?.ClipChanged(c.Id);
+        var comma = dataUrl?.IndexOf(',') ?? -1;
+        if (Current is not { Id: > 0 } c || dataUrl is null || comma < 0)
+        {
+            Toast("Screenshots are saved for catalog clips only");
+            Resume(playing);
+            return;
+        }
+        _ = CropAndSave(c, Convert.FromBase64String(dataUrl[(comma + 1)..]), t, playing);
     }
 
     /// <summary>Embeds and site pages are cross-origin: capture what the view shows instead.</summary>
-    private async Task NativeShot()
+    private async Task NativeShot(bool playing)
     {
-        if (Current is not { Id: > 0 } c || !_webReady) { Toast("Screenshots are saved for catalog clips only"); return; }
+        if (Current is not { Id: > 0 } c || !_webReady)
+        {
+            Toast("Screenshots are saved for catalog clips only");
+            Resume(playing);
+            return;
+        }
         using var ms = new MemoryStream();
-        await Web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms);
-        App.Lib.Clips.AddScreenshot(c.Id, ms.ToArray(), _lastT);
-        _owner?.ClipChanged(c.Id);
-        Toast("Screenshot saved");
+        await Web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+        await CropAndSave(c, ms.ToArray(), _lastT, playing);
+    }
+
+    /// <summary>
+    /// The crop step (<see cref="ShotCropper"/>), then the kept area is saved on the clip as a JPEG (encrypted, like every
+    /// picture). Playback goes on afterwards if it was playing.
+    /// </summary>
+    private async Task CropAndSave(ClipVM clip, byte[] frame, double t, bool playing)
+    {
+        if (Cropper.IsOpen) return; // one at a time (the open one resumes playback when it closes)
+        BitmapSource bmp;
+        try { bmp = BitmapFrame.Create(new MemoryStream(frame), BitmapCreateOptions.None, BitmapCacheOption.OnLoad); }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Toast("Could not read the screenshot");
+            Resume(playing);
+            return;
+        }
+        Web.Visibility = Visibility.Hidden;
+        Int32Rect? keep;
+        try { keep = await Cropper.RunAsync(bmp); }
+        finally { Web.Visibility = Visibility.Visible; }
+        if (keep is { Width: > 0, Height: > 0 } r)
+        {
+            try
+            {
+                var whole = r.X == 0 && r.Y == 0 && r.Width == bmp.PixelWidth && r.Height == bmp.PixelHeight;
+                BitmapSource part = whole ? bmp : new CroppedBitmap(bmp, r);
+                var enc = new JpegBitmapEncoder { QualityLevel = 92 };
+                enc.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(part, PixelFormats.Bgr24, null, 0)));
+                using var outMs = new MemoryStream();
+                enc.Save(outMs);
+                var jpeg = outMs.ToArray();
+                await Task.Run(() => App.Lib.Clips.AddScreenshot(clip.Id, jpeg, t));
+                _owner?.ClipChanged(clip.Id);
+                Toast(whole ? "Screenshot saved" : $"Screenshot saved ({r.Width} × {r.Height})");
+            }
+            catch (Exception e)
+            {
+                App.Log(e);
+                Toast($"Could not save the screenshot: {e.Message}");
+            }
+        }
+        Resume(playing);
+        Web.Focus();
+    }
+
+    private void Resume(bool playing)
+    {
+        if (playing && _webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin))
+            Web.CoreWebView2.PostWebMessageAsJson("{\"type\":\"resume\"}");
     }
 
     private void Toast(string text)
@@ -591,6 +660,7 @@ public partial class PlayerWindow : Window
 
     private bool HandleKey(Key key, ModifierKeys mods)
     {
+        if (Cropper.IsOpen) return Cropper.HandleKey(key) || key is not (Key.Tab or Key.Space); // the crop step has the keys
         var ctrl = mods.HasFlag(ModifierKeys.Control);
         switch (key)
         {
@@ -644,8 +714,11 @@ public partial class PlayerWindow : Window
 
     private void Shot_Click(object sender, RoutedEventArgs e)
     {
-        if (_plan?.Kind is PlayKind.LocalFile or PlayKind.DirectStream && _ready) Web.CoreWebView2.PostWebMessageAsJson("{\"type\":\"shot\"}");
-        else _ = NativeShot();
+        if (Cropper.IsOpen) return;
+        // The player's own page takes it (local video, streams, embeds): it pauses playback and knows the time.
+        // A site's page is the site's: the app captures the view as it is.
+        if (_webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin)) Web.CoreWebView2.PostWebMessageAsJson("{\"type\":\"shot\"}");
+        else _ = NativeShot(false);
     }
 
     private void Watched_Click(object sender, RoutedEventArgs e) => ToggleWatched();
@@ -670,6 +743,36 @@ public partial class PlayerWindow : Window
     internal static PlayerWindow? Instance => _instance;
 
     /// <summary>Saves the window (bar and page) to <paramref name="file"/>; returns a status line for the shot log.</summary>
+    /// <summary>For dev screenshots: take a screenshot, select a box, save the window, then save the box on the clip.</summary>
+    internal async Task<string> DevCropAsync(string file)
+    {
+        if (Current is not { Id: > 0 } clip) return "fail crop: not a catalog clip";
+        var before = App.Lib.Clips.Screenshots(clip.Id).Select(s => s.Id).ToHashSet();
+        Shot_Click(this, new RoutedEventArgs());
+        for (var i = 0; i < 50 && !Cropper.IsOpen; i++) await Task.Delay(100);
+        if (!Cropper.IsOpen) return "fail crop: the crop step did not open";
+        await Task.Delay(400);
+        Cropper.DevSelect(0.25, 0.2, 0.5, 0.5);
+        await Task.Delay(300);
+        var page = await DevCaptureAsync(file);
+        Cropper.DevSave();
+        BasicMedia.Core.Models.Screenshot? added = null;
+        for (var i = 0; i < 50 && added is null; i++)
+        {
+            await Task.Delay(100);
+            added = App.Lib.Clips.Screenshots(clip.Id).FirstOrDefault(s => !before.Contains(s.Id));
+        }
+        if (added is null) return $"{page} | fail crop: nothing saved";
+        var abs = App.Paths.AssetAbs(added.Path)!;
+        var img = BitmapFrame.Create(new MemoryStream(App.Lib.Vault.ReadAllBytes(abs)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        await Task.Delay(1500); // the page plays on
+        return $"{page} | saved {img.PixelWidth}x{img.PixelHeight} at t={added.T:0.0}, sealed={AssetVault.IsSealedFile(abs)} | after: {await DevVideoState()}";
+    }
+
+    /// <summary>For dev checks: the page's video elements (time, paused, duration, size).</summary>
+    internal async Task<string> DevVideoState() => await Web.CoreWebView2.ExecuteScriptAsync(
+        "JSON.stringify([...document.querySelectorAll('video')].map(v => ({t: +v.currentTime.toFixed(1), paused: v.paused, d: +(v.duration || 0).toFixed(1), w: v.videoWidth, h: v.videoHeight})))");
+
     internal async Task<string> DevCaptureAsync(string file)
     {
         if (!_webReady) return $"fail player: the web view did not start | {SubText.Text}";

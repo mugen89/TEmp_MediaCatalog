@@ -366,12 +366,13 @@ public sealed partial class CatalogVM : PageVM
 
     // ---- playback -----------------------------------------------------------------------------
 
-    public void Play(ClipVM c)
+    /// <summary>Play <paramref name="c"/> with the rest of the page queued after it; <paramref name="at"/> (seconds) starts it there.</summary>
+    public void Play(ClipVM c, double? at = null)
     {
         var queue = VisibleOrder();
         var i = queue.IndexOf(c);
         if (i < 0) { queue = [c]; i = 0; }
-        PlayerWindow.Play(queue, i, this);
+        PlayerWindow.Play(queue, i, this, at);
     }
 
     [RelayCommand]

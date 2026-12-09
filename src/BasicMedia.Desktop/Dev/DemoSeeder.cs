@@ -56,6 +56,9 @@ public static class DemoSeeder
             var deep = Catalog(pid, "Deep Field", docs, rating: 5, favorite: true, tags: ["space", "science"], description: "Telescopes, patience and very old light.",
                 fields: new() { ["year"] = "2021", ["topic"] = "Astronomy" }, backdrop: true);
             Clips(deep, null, null, ["Deep Field", "First Light", "The Mirror Lab", "Dark Sky Places", "Counting Galaxies"], watched: 1, progressOn: 1);
+            Screenshots(neon, 6);
+            Screenshots(rivers, 4);
+            Screenshots(deep, 3);
 
             foreach (var (name, cat, r, fav) in new[]
                      {
@@ -280,6 +283,26 @@ public static class DemoSeeder
         }
 
         private void Journal(long catalogId, string text) => lib.Catalogs.AddJournal(catalogId, text);
+
+        /// <summary>One to three screenshots on each of the first <paramref name="clips"/> clips; every other clip uses its first one as the cover.</summary>
+        private void Screenshots(long catalogId, int clips)
+        {
+            var list = lib.Clips.ForCatalog(catalogId).Take(clips).ToList();
+            for (var i = 0; i < list.Count; i++)
+            {
+                var c = list[i];
+                var n = 1 + Next() % 3;
+                var length = c.Duration > 0 ? c.Duration : 1800;
+                string? first = null;
+                for (var k = 0; k < n; k++)
+                {
+                    var t = Math.Round(length * (k + 1) / (n + 1.0) + Next() % 30, 1);
+                    var path = lib.Clips.AddScreenshot(c.Id, Draw(640, 360, Next()), t).Path;
+                    first ??= path;
+                }
+                if (i % 2 == 0 && first is not null) lib.Clips.SetCover(c.Id, first, isShot: true);
+            }
+        }
 
         private void Spotlight(long catalogId, int index)
         {

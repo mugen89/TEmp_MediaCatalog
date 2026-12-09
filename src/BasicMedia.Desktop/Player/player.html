@@ -83,7 +83,10 @@
     video.muted = localStorage.getItem('bm.muted') === '1';
     video.src = c.src;
     video.addEventListener('loadedmetadata', () => {
-      if (c.start > 0.02 && c.start < 0.95 && isFinite(video.duration)) {
+      if (c.at > 0 && isFinite(video.duration)) {
+        video.currentTime = Math.min(c.at, Math.max(0, video.duration - 0.5)); // from a screenshot
+        toast('From ' + fmt(video.currentTime));
+      } else if (c.start > 0.02 && c.start < 0.95 && isFinite(video.duration)) {
         video.currentTime = c.start * video.duration;
         toast('Resumed at ' + fmt(video.currentTime));
       }
@@ -182,7 +185,7 @@
     u.searchParams.set('enablejsapi', '1');
     u.searchParams.set('origin', location.origin);
     u.searchParams.set('playsinline', '1');
-    yt = { frame: f, origin: u.origin, start: c.start || 0, ready: false, sawPlay: false, resumed: false, errored: false,
+    yt = { frame: f, origin: u.origin, start: c.start || 0, at: c.at || 0, ready: false, sawPlay: false, resumed: false, errored: false,
            state: -1, t: 0, d: 0, lastSent: 0, listen: 0, hint: 0 };
     return u.toString();
   }
@@ -242,6 +245,12 @@
 
   function ytResume() {
     yt.resumed = true;
+    if (yt.at > 0) { // from a screenshot
+      ytCommand('seekTo', [yt.at, true]);
+      yt.t = yt.at;
+      toast('From ' + fmt(yt.at));
+      return;
+    }
     const s = yt.start;
     if (!(s > 0.02 && s < 0.95)) return;
     const at = s * yt.d;
@@ -295,18 +304,28 @@
     if (v) { video = v; v.controls = true; v.autoplay = true; v.addEventListener('timeupdate', () => sendTime(false)); v.addEventListener('ended', () => post({ type: 'ended' })); }
   }
 
+  // A screenshot pauses playback while the app shows its crop step; 'resume' (from the app) plays on.
   function screenshot() {
-    if (yt) ytTime(true); // the app takes the picture of an embed; tell it the time first
-    if (!video || !video.videoWidth) { post({ type: 'shot-native' }); return; }
+    if (yt) {
+      ytTime(true); // the app takes the picture of an embed; tell it the time first
+      const playing = yt.state === 1;
+      if (playing) ytCommand('pauseVideo');
+      post({ type: 'shot-native', playing });
+      return;
+    }
+    if (!video || !video.videoWidth) { post({ type: 'shot-native', playing: false }); return; }
+    const playing = !video.paused;
     try {
       const c = document.createElement('canvas');
       c.width = video.videoWidth;
       c.height = video.videoHeight;
       c.getContext('2d').drawImage(video, 0, 0);
-      post({ type: 'shot', t: video.currentTime, data: c.toDataURL('image/jpeg', 0.92) });
-      toast('Screenshot saved');
+      const data = c.toDataURL('image/png'); // lossless: the app crops it, then saves a JPEG
+      video.pause();
+      post({ type: 'shot', t: video.currentTime, data, playing });
     } catch (e) {
-      post({ type: 'shot-native' });
+      if (playing) video.pause();
+      post({ type: 'shot-native', playing });
     }
   }
 
@@ -382,6 +401,10 @@
       if (yt) { ytTime(true); ytCommand('pauseVideo'); }
     }
     else if (m.type === 'toast') toast(m.text);
+    else if (m.type === 'resume') {
+      if (video) video.play().catch(() => {});
+      else if (yt) ytCommand('playVideo');
+    }
   });
 
   post({ type: 'ready' });

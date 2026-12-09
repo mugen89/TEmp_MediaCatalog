@@ -333,6 +333,7 @@ public partial class CatalogView : UserControl
             many ? null : Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), c.Rating == i, () => vm.Rate(c, i)))),
             Menus.Sep(),
             many ? null : Menus.Item("Edit…", Glyph.Edit, () => _ = vm.EditClip(c)),
+            many ? null : Menus.Item(c.ShotCount > 0 ? $"Screenshots ({c.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(c, vm)),
             vm.SectionList.Count == 0 ? null : Menus.Sub($"Move to {sectionWord}", Glyph.Section,
             [
                 Menus.Check("None", !many && c.SectionId is null, () => vm.MoveToSection(targets, null)),
