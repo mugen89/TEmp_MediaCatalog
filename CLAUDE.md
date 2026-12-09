@@ -23,7 +23,10 @@ BasicMedia.exe --data <dir> --dev-shot <outDir> --themes matrix,daylight --shots
 tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview|import|sql  # console tool
 ```
 
-- Dev-shot pages: `profiles,home,catalog-general,catalog-series,catalog-course,web,folders,import,settings`.
+- Dev-shot pages: `profiles,home,catalog-general,catalog-series,catalog-course,web,folders,import,settings`, and
+  `player` with `--play <link or file> [--wait 8]`: the real player window (off screen, muted) plays it, then the
+  window is saved and `shots.txt` logs the plan, notes, blocked count, focus state and the page's `<video>` state. Test
+  web playback against synthetic pages served from 127.0.0.1, never real sites.
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
 - There is no test suite. Verify by building, running bmcli `check`, and dev-shots of the demo library.
@@ -42,14 +45,27 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - `Import/`: `ExportBundle` reads the web-app export; `BasicMediaImporter` maps it into a profile, using path rules for
   file locations.
 - `Playback/`: `PlaybackService` runs resolvers in order: local file → downloaded copy → the link's custom embed → embed
-  rules → direct media URL → yt-dlp → page → external. The play modes are `auto|direct|embed|page|external`. Built-in embed rules cover only public video sites;
-  user rules live in the setting `playback.embedRules`.
+  rules → direct media URL (incl. `.m3u8`) → yt-dlp → page details (`PageMetaResolver`: og:video, JSON-LD, `<video>`,
+  probed with a 2-byte range request) → page → external. The play modes are `auto|direct|embed|page|external`.
+  Built-in embed rules cover only public video sites; user rules live in the setting `playback.embedRules`.
+  - yt-dlp's format choice prefers progressive http, then HLS; DASH is refused (no MSE player yet). Its `http_headers`
+    and `cookies` travel with the plan; a link's own headers (Web links › Edit) are merged in and win.
+  - `StreamServer`: a loopback HTTP/1.1 server (`http://127.0.0.1:<random port>`) for local files (`/media/<token>`)
+    and proxied streams (`/proxy/<token>`, with the plan's headers). It streams progressively with Range, rewrites
+    HLS playlists so every segment and key also goes through it, sends CORS for `https://bm.local` (canvas
+    screenshots) and rejects other Host headers.
+- `Web/`: `LinkParser` (every http(s) link in any text or file, xlsx included; the container's bulk-add rule plus
+  redirect-safe splitting), `PageInspector` (a page's title, picture, length, media and embeds), `WebProbe` (fills a
+  link's details; 404/410 → status `error`, no answer → stays `pending` for 6 h) and `AdBlockList` (domain lists,
+  hosts files, `||domain^` rules; `SiteOf` is a simple registrable-domain rule).
 - `LibraryScanner`: library folders → `media_files`.
 - `Updates/`:
   - `UpdateService`: GitHub Releases API or a local `releases.json` feed, SemVer, download with SHA-256 check, extract.
   - `UpdateInstaller`: copies the package over the app folder with a backup and rollback; it never touches `Data` or
     `Tools`.
   - `UpdateLog`: `Data\logs\update.log`.
+  - `YtDlpInstaller`: the latest `yt-dlp.exe` from its GitHub releases into `Tools`, checked against the asset digest
+    or `SHA2-256SUMS`. `ToolLocator` prefers `Tools` over PATH.
 
 **`src/BasicMedia.Desktop`** (WPF, AssemblyName `BasicMedia`, RootNamespace `BasicMedia.Desktop`)
 - `App.xaml.cs` parses the arguments. `--apply-update` switches to installer mode (`Infrastructure/UpdateRunner`) before
@@ -60,8 +76,18 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Row types: `PageRow`, `SectionRow`, `ClipRow`, `ClipLineRow`, `TileRow`, `EmptyRow`, `SpacerRow`.
   - `RowTemplateSelector` picks `Row.<kind>`, `Line.<kind>` or `Section.<kind>`.
   - Code-behind rebuilds the rows through a `Debouncer` and diffs them with `Rows.Sync`; `Rows.Fit` computes grid columns.
-- `Player/`: `PlayerWindow` hosts WebView2. `MediaServer` serves local files and `player.html` (an embedded resource) on
-  `https://bm.local`.
+- `Player/`: `PlayerWindow` hosts WebView2.
+  - `MediaServer` serves `player.html` (an embedded resource) on `https://bm.local` by interception; media goes through
+    the `StreamServer`, never through interception (see WebView2 traps).
+  - Blocking (`AdBlocker` + `PlayerWindow`): built-in, custom and downloaded lists (`Data\cache\filters`, weekly).
+    Per-domain `WebResourceRequested` filters (one catch-all above 4000 domains); a blocked script gets an empty 200,
+    anything else a 403; a site the user opened is never blocked as first party. New windows are refused (a site's own
+    link that wanted a new tab opens in place). Top-level navigations the app did not start are cancelled unless
+    same-site on a site page. Downloads are cancelled and noisy permissions denied.
+  - `focus.js` (embedded, injected only for page plans, runs in every frame): once the main video plays, its player
+    fills the window and the rest of the page is hidden; an iframe player asks its parent to show the iframe.
+  - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
+    `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
   - `ShellVM` handles navigation and toasts.
   - `UpdatesVM` is the updater UI and logic.
@@ -87,6 +113,18 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - Debug builds never install updates.
 - The update source is `UpdateRepo` in `Directory.Build.props`. The setting `updates.repo` overrides it; it can be a path
   to a `releases.json` in GitHub's format, for local tests.
+
+## WebView2 traps (learned the hard way)
+
+- `WebResourceRequested` reads a response stream completely before handing it to the page, and reads all intercepted
+  responses one after another on one thread; aborting does not stop it. Never serve media through it: video stalls and
+  seeking waits for whole files. That is why media goes through the loopback `StreamServer`.
+- `https://bm.local` (intercepted) may load `http://127.0.0.1:<port>` without a local-network prompt. Keep the CORS
+  header, or canvas screenshots of streams break.
+- Runtime 158 plays HLS natively; DASH and HEVC do not play.
+- `AddScriptToExecuteOnDocumentCreatedAsync` runs in iframes too; `NavigationStarting` fires only for the top level.
+- A syntax error anywhere in `player.html`'s script silently breaks all built-in playback (the page never posts
+  `ready`). Run `node --check` on the script after editing; watch for apostrophes inside single-quoted strings.
 
 ## WPF traps (learned the hard way)
 

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BasicMedia.Core.Models;
+using BasicMedia.Core.Web;
 
 namespace BasicMedia.Core.Playback;
 
@@ -11,7 +12,7 @@ public enum PlayKind
 {
     /// <summary>A file on this PC, played by the built-in player.</summary>
     LocalFile,
-    /// <summary>A direct media URL (mp4/webm…), played by the built-in player, optionally with HTTP headers.</summary>
+    /// <summary>A direct media URL (mp4/webm, or an HLS playlist), played by the built-in player through the local stream proxy, with the HTTP headers its host expects.</summary>
     DirectStream,
     /// <summary>A provider's embeddable player (iframe URL) or a custom embed snippet.</summary>
     Embed,
@@ -129,6 +130,7 @@ public sealed class PlaybackService
             new EmbedRuleResolver(userRules),
             new DirectUrlResolver(),
             new YtDlpResolver(tools),
+            new PageMetaResolver(),
             new PageResolver(),
             new ExternalResolver(),
         ];
@@ -144,7 +146,14 @@ public sealed class PlaybackService
             try
             {
                 var plan = await res.ResolveAsync(r, ct);
-                if (plan is not null) return skipped is null || plan.Note is not null ? plan : plan with { Note = skipped };
+                if (plan is null) continue;
+                if (plan.Kind == PlayKind.DirectStream && UserHeaders(r.Web?.Headers) is { Count: > 0 } extra)
+                {
+                    var merged = new Dictionary<string, string>(plan.Headers, StringComparer.OrdinalIgnoreCase);
+                    foreach (var (k, v) in extra) merged[k] = v; // the link's own headers (Web links › Edit) win
+                    plan = plan with { Headers = merged };
+                }
+                return skipped is null || plan.Note is not null ? plan : plan with { Note = skipped };
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception e) { skipped = $"{res.Name}: {e.Message}"; }
@@ -158,7 +167,30 @@ public sealed class PlaybackService
         };
     }
 
-    internal static bool IsHttp(string? url) => url is not null && (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Forget cached answers for a link (a stream URL that expired, a page that changed).</summary>
+    public static void Forget(string url)
+    {
+        YtDlpResolver.Forget(url);
+        PageMetaResolver.Forget(url);
+    }
+
+    /// <summary>A link's extra headers: a JSON object of strings, e.g. {"Referer": "https://…"}.</summary>
+    internal static Dictionary<string, string>? UserHeaders(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in doc.RootElement.EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { Length: > 0 } v) d[p.Name] = v;
+            return d;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public static bool IsHttp(string? url) => url is not null && (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
 
     internal static PlaybackPlan ForFile(string path, string resolver)
     {
@@ -210,7 +242,7 @@ internal sealed class EmbedRuleResolver(Func<IReadOnlyList<EmbedRule>> userRules
 
 internal sealed class DirectUrlResolver : IPlaybackResolver
 {
-    private static readonly Regex MediaExt = new(@"\.(mp4|m4v|webm|mov|ogv|mp3|m4a|ogg|opus|wav|flac)(\?|#|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex MediaExt = new(@"\.(mp4|m4v|webm|mov|ogv|mp3|m4a|ogg|opus|wav|flac|m3u8)(\?|#|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     public string Name => "direct link";
     public IReadOnlyCollection<string> Modes { get; } = ["auto", "direct"];
     public Task<PlaybackPlan?> ResolveAsync(PlayRequest r, CancellationToken ct) =>
@@ -218,10 +250,16 @@ internal sealed class DirectUrlResolver : IPlaybackResolver
             ? new PlaybackPlan(PlayKind.DirectStream, u, "direct") : null);
 }
 
-/// <summary>Asks yt-dlp for a progressive (single-file) stream URL plus the headers it needs.</summary>
+/// <summary>
+/// Asks yt-dlp for a stream the built-in player can play: a single file, or an HLS playlist (the proxy rewrites it),
+/// HD first, up to 1080p, H.264 preferred (HEVC does not decode in the player), plus the headers and cookies it needs.
+/// </summary>
 internal sealed class YtDlpResolver(ToolLocator tools) : IPlaybackResolver
 {
+    private const string Formats =
+        "b[protocol^=http][protocol!*=dash][height>=?720]/b[protocol*=m3u8][height>=?720]/b[protocol^=http][protocol!*=dash]/b[protocol*=m3u8]/b";
     private static readonly ConcurrentDictionary<string, (DateTime At, PlaybackPlan Plan)> Cache = new();
+    public static void Forget(string url) => Cache.TryRemove(url, out _);
     public string Name => "yt-dlp";
     public IReadOnlyCollection<string> Modes { get; } = ["auto", "direct"];
 
@@ -235,7 +273,7 @@ internal sealed class YtDlpResolver(ToolLocator tools) : IPlaybackResolver
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8,
         };
-        foreach (var a in new[] { "-J", "--no-playlist", "--no-warnings", "-f", "b[protocol^=http][ext=mp4]/b[protocol^=http]/b", url }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "-J", "--no-playlist", "--no-warnings", "--socket-timeout", "15", "-S", "res:1080,codec:h264", "-f", Formats, url }) psi.ArgumentList.Add(a);
         psi.Environment["PYTHONUNBUFFERED"] = "1";
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("could not start yt-dlp");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -247,18 +285,21 @@ internal sealed class YtDlpResolver(ToolLocator tools) : IPlaybackResolver
             await p.WaitForExitAsync(timeout.Token);
             var json = await outTask;
             if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(json))
-                throw new InvalidOperationException(FirstLine(await errTask) ?? $"exit code {p.ExitCode}");
+                throw new InvalidOperationException(YtDlpError(await errTask) ?? $"exit code {p.ExitCode}");
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var media = root.TryGetProperty("url", out var u) ? u.GetString() : null;
             var protocol = root.TryGetProperty("protocol", out var pr) ? pr.GetString() ?? "" : "";
             if (media is null) return null;
-            if (protocol.Contains("m3u8") || protocol.Contains("dash")) return null; // segmented streams: not playable by the built-in player yet
+            // A file or an HLS playlist plays; DASH (separate audio and video) does not yet.
+            if (protocol.Contains("dash") || !(protocol.StartsWith("http") || protocol.Contains("m3u8"))) return null;
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (root.TryGetProperty("http_headers", out var h) && h.ValueKind == JsonValueKind.Object)
                 foreach (var kv in h.EnumerateObject()) if (kv.Value.GetString() is { } v) headers[kv.Name] = v;
             if (!headers.ContainsKey("Referer")) headers["Referer"] = url;
-            var plan = new PlaybackPlan(PlayKind.DirectStream, media, "yt-dlp") { Headers = headers };
+            if (root.TryGetProperty("cookies", out var ck) && ck.ValueKind == JsonValueKind.String && Cookies(ck.GetString()) is { Length: > 0 } cookie)
+                headers["Cookie"] = cookie;
+            var plan = new PlaybackPlan(PlayKind.DirectStream, media, protocol.Contains("m3u8") ? "yt-dlp, HLS" : "yt-dlp") { Headers = headers };
             Cache[url] = (DateTime.UtcNow, plan);
             return plan;
         }
@@ -269,7 +310,59 @@ internal sealed class YtDlpResolver(ToolLocator tools) : IPlaybackResolver
         }
     }
 
-    private static string? FirstLine(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+    /// <summary>yt-dlp's error, short enough for the player bar: "ERROR: [site] id: Video unavailable" → "Video unavailable".</summary>
+    private static string? YtDlpError(string? stderr)
+    {
+        var lines = (stderr ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var line = lines.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal)) ?? lines.FirstOrDefault();
+        if (line is null) return null;
+        if (line.StartsWith("ERROR:", StringComparison.Ordinal)) line = line[6..].Trim();
+        line = Regex.Replace(line, @"^\[[^\]]+\]\s*(?:[\w-]+:\s+)?", "");   // the extractor and the video id
+        line = Regex.Replace(line, @":?\s*<?https?://\S+", "").Trim();         // the link itself: the bar shows the title already
+        return line.Length > 140 ? line[..140].TrimEnd() + "…" : line;
+    }
+
+    private static readonly HashSet<string> CookieAttributes = new(StringComparer.OrdinalIgnoreCase)
+        { "domain", "path", "expires", "max-age", "secure", "httponly", "samesite", "comment", "version", "priority", "partitioned" };
+
+    /// <summary>yt-dlp's "cookies" field ("a=1; Domain=.x.com; Path=/; b=2; …") as a Cookie header ("a=1; b=2").</summary>
+    internal static string Cookies(string? field) => string.Join("; ", (field ?? "").Split(';')
+        .Select(p => p.Trim())
+        .Where(p => p.Contains('=') && !CookieAttributes.Contains(p[..p.IndexOf('=')].Trim()) && !CookieAttributes.Contains(p)));
+}
+
+/// <summary>
+/// Reads the page itself (schema.org, Open Graph, oEmbed, &lt;video&gt; tags) for a video file or stream it names,
+/// checked with a two-byte request, else the embeddable player it offers. Generic: no site-specific code.
+/// </summary>
+internal sealed class PageMetaResolver : IPlaybackResolver
+{
+    private static readonly ConcurrentDictionary<string, (DateTime At, PageInfo Info)> Cache = new();
+    public static void Forget(string url) => Cache.TryRemove(url, out _);
+    public string Name => "page details";
+    public IReadOnlyCollection<string> Modes { get; } = ["auto", "direct", "embed"];
+
+    public async Task<PlaybackPlan?> ResolveAsync(PlayRequest r, CancellationToken ct)
+    {
+        if (r.LinkUrl is not { } url || !PlaybackService.IsHttp(url)) return null;
+        PageInfo info;
+        if (Cache.TryGetValue(url, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(20)) info = hit.Info;
+        else
+        {
+            info = await PageInspector.FetchAsync(url, ct);
+            Cache[url] = (DateTime.UtcNow, info);
+        }
+        if (r.Mode is "auto" or "direct")
+        {
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Referer"] = info.Url, ["User-Agent"] = PageInspector.BrowserAgent };
+            foreach (var m in info.Media.Take(3))
+                if (await PageInspector.ProbeAsync(m, headers, ct))
+                    return new PlaybackPlan(PlayKind.DirectStream, m.Url, m.IsHls ? "page details, HLS" : "page details") { Headers = headers };
+        }
+        if (r.Mode is "auto" or "embed" && info.Embeds.FirstOrDefault() is { } embed)
+            return new PlaybackPlan(PlayKind.Embed, embed, "page details: the site's embed player");
+        return null;
+    }
 }
 
 internal sealed class PageResolver : IPlaybackResolver

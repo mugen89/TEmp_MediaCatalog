@@ -3,8 +3,12 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using BasicMedia.Core.Data;
 using BasicMedia.Core.Playback;
+using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Controls;
 using BasicMedia.Desktop.ViewModels;
 using Microsoft.Web.WebView2.Core;
@@ -12,14 +16,18 @@ using Microsoft.Web.WebView2.Core;
 namespace BasicMedia.Desktop.Player;
 
 /// <summary>
-/// One reusable player window. Local files and direct streams play in an HTML5 video element served from
-/// https://bm.local (same origin → resume, screenshots); embeds load the provider's player; "page" mode
-/// loads the site itself for custom players.
+/// One reusable player window. Local files and streams play in an HTML5 video element on https://bm.local, fed by the
+/// local stream server (resume, screenshots, keyboard); embeds load the provider's player; "page" mode loads the site
+/// itself for custom players and, once its video plays, fills the window with that player. Ads, pop-ups, jumps to
+/// other sites and downloads are blocked while the player shows web content.
 /// </summary>
 public partial class PlayerWindow : Window
 {
+    private const int MaxDomainFilters = 4000; // above this, one catch-all filter and a lookup per request
+
     private static PlayerWindow? _instance;
     private readonly MediaServer _server = new();
+    private CoreWebView2Environment? _env;
     private List<ClipVM> _queue = [];
     private int _index;
     private CatalogVM? _owner;
@@ -32,6 +40,23 @@ public partial class PlayerWindow : Window
     private bool _fullscreen;
     private WindowState _restoreState;
     private int _loadSeq;
+    private string? _note;
+
+    // navigation guard: a navigation the app starts is "ours" (matched by its address; its redirects share its id),
+    // and the sites it reached are "home"
+    private string? _expectUri;
+    private ulong _navId;
+    private readonly HashSet<string> _homeSites = new(StringComparer.OrdinalIgnoreCase);
+    private string? _embedSite;
+
+    // ad blocking
+    private readonly List<string> _adFilters = [];
+    private int _blocked;
+    private bool _blockedQueued;
+
+    // site pages: fill the window with the video
+    private string? _focusScript;
+    private string? _focusScriptId;
 
     public static void Play(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner)
     {
@@ -40,6 +65,17 @@ public partial class PlayerWindow : Window
         {
             _instance = new PlayerWindow();
             _instance.Closed += (_, _) => _instance = null;
+            if (App.Args.DevShot is not null)
+            {
+                // screenshot runs: off screen and silent
+                _instance.WindowStartupLocation = WindowStartupLocation.Manual;
+                _instance.Left = -32000;
+                _instance.Top = 0;
+                _instance.Width = 1280;
+                _instance.Height = 760;
+                _instance.ShowActivated = false;
+                _instance.ShowInTaskbar = false;
+            }
             _instance.Show();
         }
         if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
@@ -59,6 +95,11 @@ public partial class PlayerWindow : Window
         };
         PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         Closing += (_, _) => SaveProgress(force: true);
+        Closed += (_, _) =>
+        {
+            AdBlocker.Changed -= OnBlockListChanged;
+            _server.Dispose();
+        };
     }
 
     private Task EnsureWebAsync() => _init ??= InitWebAsync();
@@ -67,19 +108,48 @@ public partial class PlayerWindow : Window
     {
         var dir = Path.Combine(App.Paths.CacheDir, "webview");
         var env = await CoreWebView2Environment.CreateAsync(null, dir, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+        _env = env;
         await Web.EnsureCoreWebView2Async(env);
         var core = Web.CoreWebView2;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDevToolsEnabled = Debugger.IsAttached;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
-        _server.Attach(core);
-        core.NewWindowRequested += (_, e) => e.Handled = true; // no pop-ups from embeds / sites
+        if (App.Args.DevShot is not null) core.IsMuted = true;
+        core.AddWebResourceRequestedFilter($"{MediaServer.Origin}/*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += OnResourceRequested;
+        ApplyAdFilters();
+        AdBlocker.Changed += OnBlockListChanged;
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true; // never a new window: no pop-ups or pop-unders from embeds and sites
+            if (_plan?.Kind == PlayKind.Page && e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var u)
+                && u.Scheme is "http" or "https" && _homeSites.Contains(AdBlockList.SiteOf(u.Host)))
+            {
+                core.Navigate(e.Uri); // the site's own link that asked for a new tab (a related video): open it here
+                return;
+            }
+            if (AdBlocker.Enabled) CountBlocked();
+        };
+        core.NavigationStarting += OnNavigationStarting;
+        core.DownloadStarting += (_, e) =>
+        {
+            e.Cancel = true;
+            e.Handled = true;
+            Note("stopped a download the page started");
+        };
+        core.PermissionRequested += OnPermissionRequested;
         core.WebMessageReceived += OnMessage;
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
-        Web.CoreWebView2.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith(MediaServer.Origin)) _ready = false; };
         Web.PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         _webReady = true;
+        _ = RefreshListsAsync();
+    }
+
+    private static async Task RefreshListsAsync()
+    {
+        try { if (AdBlocker.ListUrls().Count > 0) await AdBlocker.UpdateListsAsync(force: false); }
+        catch (Exception e) { App.Log(e); }
     }
 
     private async Task LoadQueue(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner)
@@ -99,12 +169,16 @@ public partial class PlayerWindow : Window
         if (clip is null) return;
         var seq = ++_loadSeq;
         _lastT = 0; _lastD = 0;
+        _note = null;
+        _blocked = 0;
+        UpdateBlocked();
         TitleText.Text = clip.Title;
         Title = $"{clip.Title} — BasicMedia";
         WatchedBtn.IsChecked = clip.Watched;
         FavBtn.IsChecked = clip.Favorite;
         PrevBtn.IsEnabled = _index > 0;
         NextBtn.IsEnabled = _index < _queue.Count - 1;
+        FocusBtn.Visibility = Visibility.Collapsed;
         SubText.Text = Sub(clip, "resolving…");
 
         try
@@ -113,37 +187,8 @@ public partial class PlayerWindow : Window
             var web = clip.Clip.WebItemId is long wid ? App.Lib.Web.Get(wid) : null;
             var plan = await App.Playback.ResolveAsync(PlayRequest.ForClip(clip.Clip, web));
             if (seq != _loadSeq) return;
-            _plan = plan;
-            SubText.Text = Sub(clip, $"{Describe(plan)}{(plan.Note is { } n ? " · " + n : "")}");
             if (clip.Id > 0) App.Lib.Clips.Open(clip.Id);
-
-            switch (plan.Kind)
-            {
-                case PlayKind.LocalFile:
-                    await ShowPage(new { type = "load", mode = "video", src = _server.RegisterFile(plan.Target!), start = clip.Progress, title = clip.Title, sameOrigin = true });
-                    break;
-                case PlayKind.DirectStream:
-                    var src = plan.Headers.Count > 0 ? _server.RegisterProxy(plan.Target!, plan.Headers) : plan.Target!;
-                    await ShowPage(new { type = "load", mode = "video", src, start = clip.Progress, title = clip.Title, sameOrigin = plan.Headers.Count > 0 });
-                    break;
-                case PlayKind.Embed when plan.Html is not null:
-                    await ShowPage(new { type = "load", mode = "html", html = plan.Html, title = clip.Title });
-                    break;
-                case PlayKind.Embed:
-                    await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title });
-                    break;
-                case PlayKind.Page:
-                    ShowWeb();
-                    Web.CoreWebView2.Navigate(plan.Target!);
-                    break;
-                case PlayKind.External:
-                    ShowMessage("Opened outside the app", plan.Note ?? "This item opens in your browser or system player.", canExternal: true);
-                    OpenExternal(plan.Target);
-                    break;
-                default:
-                    ShowMessage("Can't play this item", plan.Note ?? "Nothing to play.", canExternal: false);
-                    break;
-            }
+            await Present(clip, plan);
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -155,6 +200,69 @@ public partial class PlayerWindow : Window
             App.Log(e);
             ShowMessage("Playback failed", e.Message, canExternal: true);
         }
+    }
+
+    private async Task Present(ClipVM clip, PlaybackPlan plan)
+    {
+        _plan = plan;
+        UpdateSub();
+        _embedSite = plan.Kind == PlayKind.Embed && Uri.TryCreate(plan.Target, UriKind.Absolute, out var eu) && eu.Host.Length > 0 ? AdBlockList.SiteOf(eu.Host) : null;
+        await SetFocusScript(plan.Kind == PlayKind.Page);
+        FocusBtn.Visibility = plan.Kind == PlayKind.Page ? Visibility.Visible : Visibility.Collapsed;
+        FocusBtn.IsChecked = false;
+        var web = clip.Clip.IsWeb;
+
+        switch (plan.Kind)
+        {
+            case PlayKind.LocalFile:
+                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterFile(plan.Target!), start = clip.Progress, title = clip.Title, cors = true, web });
+                break;
+            case PlayKind.DirectStream:
+                // Always through the local proxy: it streams with the headers the host wants, rewrites HLS playlists,
+                // and lets the page read frames for screenshots.
+                await ShowPage(new { type = "load", mode = "video", src = _server.RegisterProxy(plan.Target!, plan.Headers), start = clip.Progress, title = clip.Title, cors = true, web });
+                break;
+            case PlayKind.Embed when plan.Html is not null:
+                await ShowPage(new { type = "load", mode = "html", html = plan.Html, title = clip.Title });
+                break;
+            case PlayKind.Embed:
+                await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title });
+                break;
+            case PlayKind.Page:
+                ShowWeb();
+                NavigateOwn(plan.Target!);
+                break;
+            case PlayKind.External:
+                ShowMessage("Opened outside the app", plan.Note ?? "This item opens in your browser or system player.", canExternal: true);
+                OpenExternal(plan.Target);
+                break;
+            default:
+                ShowMessage("Can't play this item", plan.Note ?? "Nothing to play.", canExternal: false);
+                break;
+        }
+    }
+
+    /// <summary>The stream failed: show the link's own page instead.</summary>
+    private async Task ShowSitePage()
+    {
+        if (Current is not { } clip || clip.Clip.LinkUrl is not { } link || !PlaybackService.IsHttp(link)) return;
+        PlaybackService.Forget(link); // a stale stream address should not come back from the cache next time
+        await Present(clip, new PlaybackPlan(PlayKind.Page, link, "page") { Note = "the stream did not play" });
+    }
+
+    private void UpdateSub()
+    {
+        if (Current is not { } clip || _plan is not { } plan) return;
+        var how = Describe(plan);
+        if (plan.Note is { } n) how += " · " + n;
+        if (_note is { } note) how += " · " + note;
+        SubText.Text = Sub(clip, how);
+    }
+
+    private void Note(string text)
+    {
+        _note = text;
+        UpdateSub();
     }
 
     private string Sub(ClipVM clip, string how)
@@ -185,7 +293,7 @@ public partial class PlayerWindow : Window
             return;
         }
         _pending = load;
-        core.Navigate($"{MediaServer.Origin}/player.html");
+        NavigateOwn($"{MediaServer.Origin}/player.html");
         await Task.CompletedTask;
     }
 
@@ -209,8 +317,13 @@ public partial class PlayerWindow : Window
     {
         JsonElement m;
         try { m = JsonDocument.Parse(e.WebMessageAsJson).RootElement; } catch { return; }
-        if (!e.Source.StartsWith(MediaServer.Origin)) return; // only our own page may talk to the app
-        var type = m.TryGetProperty("type", out var t) ? t.GetString() : null;
+        var type = m.ValueKind == JsonValueKind.Object && m.TryGetProperty("type", out var t) ? t.GetString() : null;
+        if (type == "focus") // from a site page's focus script (any origin): only updates the button
+        {
+            FocusBtn.IsChecked = m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True;
+            return;
+        }
+        if (!e.Source.StartsWith(MediaServer.Origin)) return; // only our own page may control the app
         switch (type)
         {
             case "ready":
@@ -232,12 +345,138 @@ public partial class PlayerWindow : Window
             case "watched": ToggleWatched(); break;
             case "fullscreen": SetFullscreen(!_fullscreen); break;
             case "escape": if (_fullscreen) SetFullscreen(false); break;
-            case "external": OpenExternal(_plan?.Target ?? Current?.Location); break;
+            case "external": External_Click(this, new RoutedEventArgs()); break;
+            case "page": _ = ShowSitePage(); break;
             case "shot":
                 SaveShot(m.GetProperty("data").GetString(), m.TryGetProperty("t", out var st) ? st.GetDouble() : 0);
                 break;
             case "shot-native": _ = NativeShot(); break;
         }
+    }
+
+    // ---- blocking ----------------------------------------------------------------------------
+
+    private void OnResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        var uri = e.Request.Uri;
+        if (uri.StartsWith(MediaServer.Origin + "/", StringComparison.Ordinal)) { _server.Handle(_env!, e); return; }
+        if (!AdBlocker.Enabled || _server.IsStream(uri) || !Uri.TryCreate(uri, UriKind.Absolute, out var u)) return;
+        if (AdBlocker.List.Match(u.Host) is not { } hit) return;
+        // A list may name a whole site: never block the site the user opened (or its embed player), only third parties on it.
+        var site = AdBlockList.SiteOf(u.Host);
+        if (hit == AdBlockList.SiteOf(hit) && (_homeSites.Contains(site) || site == _embedSite)) return;
+        e.Response = e.ResourceContext == CoreWebView2WebResourceContext.Script
+            ? _env!.CreateWebResourceResponse(null, 200, "OK", "Content-Type: application/javascript") // an empty script: no load error for pages to react to
+            : _env!.CreateWebResourceResponse(null, 403, "Blocked", "");
+        CountBlocked();
+    }
+
+    private void ApplyAdFilters()
+    {
+        if (_env is null) return;
+        var core = Web.CoreWebView2;
+        foreach (var f in _adFilters)
+            core.RemoveWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        _adFilters.Clear();
+        if (!AdBlocker.Enabled) return;
+        var list = AdBlocker.List;
+        // Per-domain filters keep every other request away from this (UI) thread; a huge list uses one catch-all filter.
+        if (list.Count > MaxDomainFilters) _adFilters.Add("*");
+        else
+            foreach (var d in list.Domains)
+            {
+                _adFilters.Add($"*://{d}/*");
+                _adFilters.Add($"*://*.{d}/*");
+            }
+        foreach (var f in _adFilters)
+            core.AddWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+    }
+
+    private void OnBlockListChanged() => Dispatcher.BeginInvoke(ApplyAdFilters);
+
+    private void NavigateOwn(string uri)
+    {
+        _expectUri = uri;
+        Web.CoreWebView2.Navigate(uri);
+    }
+
+    /// <summary>Same scheme, host and port: a page's own redirect racing ours to the same host is harmless either way.</summary>
+    private static bool SameServer(string? a, Uri? b) =>
+        a is not null && b is not null && Uri.TryCreate(a, UriKind.Absolute, out var x)
+        && x.Scheme == b.Scheme && x.Port == b.Port && string.Equals(x.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        var uri = e.Uri;
+        Uri.TryCreate(uri, UriKind.Absolute, out var u);
+        if (SameServer(_expectUri, u))
+        {
+            _expectUri = null;
+            _navId = e.NavigationId;
+            _homeSites.Clear();
+        }
+        var ours = e.NavigationId == _navId;
+        if (ours && u is { Host.Length: > 0 }) _homeSites.Add(AdBlockList.SiteOf(u.Host)); // where our page (and its redirects) went
+        // Someone else moving the whole view: a site's own links are fine on a site page; a jump elsewhere is an ad.
+        var allowed = ours || !AdBlocker.Enabled
+            || (_plan?.Kind == PlayKind.Page && u is { Scheme: "http" or "https" } && _homeSites.Contains(AdBlockList.SiteOf(u.Host)));
+        if (!allowed)
+        {
+            e.Cancel = true;
+            CountBlocked();
+            Note($"stopped a jump to {u?.Host ?? "another page"}");
+            return;
+        }
+        if (!uri.StartsWith(MediaServer.Origin)) _ready = false;
+    }
+
+    private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
+    {
+        // Sites in the player have no business asking for these; deny without a prompt.
+        if (e.PermissionKind is CoreWebView2PermissionKind.Notifications or CoreWebView2PermissionKind.Geolocation
+            or CoreWebView2PermissionKind.Camera or CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.ClipboardRead
+            or CoreWebView2PermissionKind.MultipleAutomaticDownloads or CoreWebView2PermissionKind.OtherSensors
+            or CoreWebView2PermissionKind.MidiSystemExclusiveMessages or CoreWebView2PermissionKind.WindowManagement
+            or CoreWebView2PermissionKind.LocalFonts or CoreWebView2PermissionKind.FileReadWrite)
+            e.State = CoreWebView2PermissionState.Deny;
+    }
+
+    private void CountBlocked()
+    {
+        _blocked++;
+        if (_blockedQueued) return;
+        _blockedQueued = true; // one UI update per burst
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { _blockedQueued = false; UpdateBlocked(); });
+    }
+
+    private void UpdateBlocked()
+    {
+        BlockedBadge.Visibility = _blocked > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BlockedText.Text = _blocked.ToString("N0");
+    }
+
+    // ---- site pages: focus the video ---------------------------------------------------------
+
+    private async Task SetFocusScript(bool page)
+    {
+        var core = Web.CoreWebView2;
+        if (_focusScriptId is { } id) { core.RemoveScriptToExecuteOnDocumentCreated(id); _focusScriptId = null; }
+        if (!page) return;
+        _focusScript ??= MediaServer.Resource("focus.js");
+        var auto = App.Lib.Settings.Get("player.focusVideo") != "false";
+        _focusScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(_focusScript.Replace("/*AUTO*/true", auto ? "true" : "false"));
+    }
+
+    private async void Focus_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_webReady || _plan?.Kind != PlayKind.Page) { FocusBtn.IsChecked = false; return; }
+        try
+        {
+            var r = await Web.CoreWebView2.ExecuteScriptAsync("window.__bmFocus ? window.__bmFocus.toggle() : null");
+            FocusBtn.IsChecked = r == "true";
+            if (r == "null") Note("no video on the page yet — start it, then try again");
+        }
+        catch (Exception ex) { App.Log(ex); }
     }
 
     // ---- progress / watched ------------------------------------------------------------------
@@ -395,8 +634,49 @@ public partial class PlayerWindow : Window
 
     private void External_Click(object sender, RoutedEventArgs e)
     {
+        // A web clip opens its page (not the raw stream address); files open in the system player.
         var target = _plan?.Kind is PlayKind.LocalFile or PlayKind.External or PlayKind.Unavailable ? _plan.Target : Current?.Clip.LinkUrl ?? _plan?.Target;
         OpenExternal(target ?? Current?.Location);
+    }
+
+    // ---- dev screenshots (--dev-shot <dir> --shots player --play <link or file>) ----------------
+
+    internal static PlayerWindow? Instance => _instance;
+
+    /// <summary>Saves the window (bar and page) to <paramref name="file"/>; returns a status line for the shot log.</summary>
+    internal async Task<string> DevCaptureAsync(string file)
+    {
+        if (!_webReady) return $"fail player: the web view did not start | {SubText.Text}";
+        var core = Web.CoreWebView2;
+        using var page = new MemoryStream();
+        if (Web.Visibility == Visibility.Visible) await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
+        var root = (FrameworkElement)Content;
+        int w = (int)Math.Ceiling(root.ActualWidth), h = (int)Math.Ceiling(root.ActualHeight);
+        var chrome = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        chrome.Render(root);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, w, h));
+            dc.DrawImage(chrome, new Rect(0, 0, w, h));
+            if (page.Length > 0)
+            {
+                page.Position = 0;
+                var img = BitmapFrame.Create(page, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                var at = Web.TranslatePoint(new Point(0, 0), root);
+                dc.DrawImage(img, new Rect(at.X, at.Y, Web.ActualWidth, Web.ActualHeight));
+            }
+        }
+        var final = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        final.Render(dv);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(final));
+        await using (var fs = File.Create(file)) enc.Save(fs);
+        var state = Web.Visibility == Visibility.Visible
+            ? await core.ExecuteScriptAsync("JSON.stringify({title: document.title, focus: window.__bmFocus ? window.__bmFocus.state() : null, " +
+                "videos: [...document.querySelectorAll('video')].map(v => ({t: +v.currentTime.toFixed(1), paused: v.paused, w: v.videoWidth, h: v.videoHeight, err: v.error && v.error.code}))})")
+            : $"\"message: {MessageTitle.Text}\"";
+        return $"{SubText.Text} | blocked {_blocked} | focus button {(FocusBtn.Visibility == Visibility.Visible ? FocusBtn.IsChecked : "hidden")} | page {state} | at {core.Source}";
     }
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);

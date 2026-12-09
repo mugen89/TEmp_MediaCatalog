@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BasicMedia.Core.Models;
 using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
 using BasicMedia.Desktop.ViewModels;
 
@@ -43,6 +44,7 @@ public static class DevShot
             {
                 try
                 {
+                    if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
                     if (!await Navigate(ShellVM.Instance, shot)) { log.Add($"skip {shot}: nothing to show"); continue; }
                     ThemeManager.Apply(theme);
                     await Settle(shell);
@@ -59,6 +61,28 @@ public static class DevShot
         }
         File.WriteAllLines(Path.Combine(outDir, "shots.txt"), log);
         Application.Current.Shutdown(0);
+    }
+
+    /// <summary>
+    /// Plays <c>--play</c> (a link or a file) in the real player window, off screen and muted, waits <c>--wait</c>
+    /// seconds, then saves the window. The log line says how it played, what was blocked and what the page shows.
+    /// </summary>
+    private static async Task<string> PlayerShot(StartupArgs args, string file, string theme)
+    {
+        if (args.Play is not { Length: > 0 } target) return "skip player: give --play <link or file>";
+        ThemeManager.Apply(theme);
+        var isFile = File.Exists(target);
+        var clip = new Clip
+        {
+            Id = 0,
+            SourceType = isFile ? "file" : "url",
+            Path = isFile ? Path.GetFullPath(target) : null,
+            Url = isFile ? null : target,
+            Title = isFile ? Path.GetFileName(target) : "Player test",
+        };
+        PlayerWindow.Play([new ClipVM(clip)], 0, null);
+        await Task.Delay(TimeSpan.FromSeconds(args.Wait));
+        return PlayerWindow.Instance is { } pw ? $"ok   {file} | {await pw.DevCaptureAsync(file)}" : "fail player: no window";
     }
 
     private static string[] Split(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

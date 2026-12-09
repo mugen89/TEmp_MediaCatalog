@@ -11,7 +11,10 @@ using BasicMedia.Desktop.ViewModels;
 
 namespace BasicMedia.Desktop;
 
-/// <summary>Command line: --data &lt;dir&gt; | --theme &lt;id&gt; | --seed-demo | --dev-shot &lt;outDir&gt; [--shots a,b] [--themes x,y] [--size WxH] [--placeholders] [--offline].</summary>
+/// <summary>
+/// Command line: --data &lt;dir&gt; | --theme &lt;id&gt; | --seed-demo | --dev-shot &lt;outDir&gt; [--shots a,b] [--themes x,y] [--size WxH]
+/// [--placeholders] [--offline] [--play &lt;link or file&gt; [--wait seconds]] (the "player" shot).
+/// </summary>
 public sealed class StartupArgs
 {
     public string? Data { get; set; }
@@ -23,6 +26,9 @@ public sealed class StartupArgs
     public string Size { get; set; } = "1440x900";
     public bool Placeholders { get; set; }
     public bool Offline { get; set; }
+    /// <summary>The "player" dev shot: what to play, and how long to let it run before the picture.</summary>
+    public string? Play { get; set; }
+    public int Wait { get; set; } = 8;
     /// <summary>--update: install the newest release without asking, then restart (scripts, tests).</summary>
     public bool Update { get; set; }
 
@@ -43,6 +49,8 @@ public sealed class StartupArgs
                 case "--size": a.Size = Next() ?? a.Size; break;
                 case "--placeholders": a.Placeholders = true; break;
                 case "--offline": a.Offline = true; break;
+                case "--play": a.Play = Next(); break;
+                case "--wait": a.Wait = int.TryParse(Next(), out var s) ? Math.Clamp(s, 1, 120) : a.Wait; break;
                 case "--update": a.Update = true; break;
             }
         }
@@ -57,6 +65,8 @@ public partial class App : Application
     public static ToolLocator Tools { get; private set; } = null!;
     public static PlaybackService Playback { get; private set; } = null!;
     public static StartupArgs Args { get; private set; } = new();
+    /// <summary>False for --offline and screenshot runs: nothing reaches out to the web on its own.</summary>
+    public static bool Online => !Args.Offline && Args.DevShot is null;
 
     protected override void OnStartup(StartupEventArgs e)
     {

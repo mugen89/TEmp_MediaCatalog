@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows.Media;
 using BasicMedia.Core.Models;
+using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
@@ -78,6 +80,7 @@ public sealed partial class WebLinksVM : PageVM
         var items = await Task.Run(() => Lib.Web.ForProfile(pid));
         _all = items.Select(w => new WebLinkVM(w)).ToList();
         Apply();
+        Probe(_all.Where(w => WebProbe.Due(w.Item)).Select(w => w.Id));
     }
 
     partial void OnSearchChanged(string value) => Apply();
@@ -97,14 +100,110 @@ public sealed partial class WebLinksVM : PageVM
         Summary = list.Count == _all.Count ? $"{_all.Count} links" : $"{list.Count} of {_all.Count} links";
     }
 
+    /// <summary>Adds every link in the box: one address, or any text with many in it.</summary>
     [RelayCommand]
     private async Task Add()
     {
-        var url = NewUrl.Trim();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https")) { Shell.Toast("Paste a web address (https://…)", "error"); return; }
-        Lib.Web.Add(ProfileId, url);
+        var links = LinkParser.Extract(NewUrl);
+        if (links.Count == 0) { Shell.Toast("Paste a web address (https://…)", "error"); return; }
         NewUrl = "";
+        await AddLinks(links);
+    }
+
+    [RelayCommand]
+    private async Task PasteList()
+    {
+        var text = await Dialogs.Prompt("Add many links", "Text with links", null, "Add links", multiline: true,
+            placeholder: "Paste anything: a list, a chat, notes, a page's source… Every http(s) link in it is added once.");
+        if (text is null) return;
+        var links = LinkParser.Extract(text);
+        if (links.Count == 0) { Shell.Toast("No links found in that text", "error"); return; }
+        await AddLinks(links);
+    }
+
+    [RelayCommand]
+    private async Task ImportFile()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Import links from a file",
+            Filter = "Lists, sheets and pages|*.txt;*.csv;*.tsv;*.md;*.json;*.html;*.htm;*.xml;*.xlsx;*.xlsm;*.url|All files|*.*",
+        };
+        if (dlg.ShowDialog() != true) return;
+        List<string> links;
+        try { links = await Task.Run(() => LinkParser.ExtractFromFile(dlg.FileName)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Xml.XmlException)
+        {
+            Shell.Toast($"Could not read the file: {e.Message}", "error");
+            return;
+        }
+        if (links.Count == 0) { Shell.Toast("No links found in that file", "error"); return; }
+        // Show what was found: a page or sheet can carry links nobody wants (menus, images); remove lines before adding.
+        var text = await Dialogs.Prompt($"{links.Count} link{(links.Count == 1 ? "" : "s")} found", $"From “{Path.GetFileName(dlg.FileName)}” — remove any you don't want",
+            string.Join(Environment.NewLine, links), "Add links", multiline: true);
+        if (text is null) return;
+        links = LinkParser.Extract(text);
+        if (links.Count > 0) await AddLinks(links);
+    }
+
+    /// <summary>Adds links to the profile's library (those already there are skipped), then reads their details in the background.</summary>
+    public async Task AddLinks(IReadOnlyList<string> links)
+    {
+        var pid = ProfileId;
+        var (added, existing) = await Task.Run(() => Lib.Web.AddMany(pid, links));
+        var already = existing == 0 ? "" : $", {existing} already in the library";
+        Shell.Toast(added.Count switch
+        {
+            0 when existing == 1 => "That link is already in the library",
+            0 => $"All {existing} links are already in the library",
+            1 => $"Link added{already}",
+            _ => $"{added.Count} links added{already}",
+        }, added.Count > 0 ? "ok" : "info");
         await ActivateAsync();
+    }
+
+    // ---- link details (title, picture, length), read from each page ----------------------
+
+    private static readonly SemaphoreSlim ProbeGate = new(3);
+    private static readonly HashSet<long> Probing = [];
+
+    private void Probe(IEnumerable<long> ids, bool refresh = false)
+    {
+        if (!App.Online) return;
+        foreach (var id in ids)
+            if (Probing.Add(id)) _ = ProbeOne(id, refresh);
+    }
+
+    private async Task ProbeOne(long id, bool refresh)
+    {
+        try
+        {
+            var item = await Task.Run(async () =>
+            {
+                await ProbeGate.WaitAsync();
+                try
+                {
+                    if (Lib.Web.Get(id) is not { } w) return null;
+                    await WebProbe.FillAsync(w, refresh);
+                    Lib.Web.Update(w);
+                    return w;
+                }
+                finally { ProbeGate.Release(); }
+            });
+            if (item is null) return;
+            item.UsedIn = _all.FirstOrDefault(x => x.Id == id)?.UsedIn ?? 0;
+            _all.FirstOrDefault(x => x.Id == id)?.Refresh(item);
+        }
+        catch (Exception e) { App.Log(e); }
+        finally { Probing.Remove(id); }
+    }
+
+    /// <summary>Reads the links' pages again (title, picture, length; a gone page shows as a problem).</summary>
+    public void RefreshDetails(IReadOnlyList<WebLinkVM> links)
+    {
+        if (!App.Online) { Shell.Toast("The app runs offline", "error"); return; }
+        Probe(links.Select(l => l.Id), refresh: true);
+        Shell.Toast(links.Count == 1 ? "Reading the page again…" : $"Reading {links.Count} pages again…");
     }
 
     public void Play(WebLinkVM w)

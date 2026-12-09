@@ -28,10 +28,16 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox c:Ui.Icon="&#xE71B;" c:Ui.Placeholder="Paste a link from any site and press Enter (YouTube, Vimeo, a video page, a direct .mp4 …)"
+                <TextBox x:Name="UrlBox" c:Ui.Icon="&#xE71B;" c:Ui.Placeholder="Paste one link or many and press Enter: a video page, YouTube, a direct .mp4, any text with links in it…"
                          Text="{Binding NewUrl, UpdateSourceTrigger=PropertyChanged}" v:Behave.EnterCommand="{Binding AddCommand}" />
-                <Button Grid.Column="1" Content="Add link" c:Ui.Icon="&#xE710;" Command="{Binding AddCommand}" Margin="10,0,0,0" />
+                <Button Grid.Column="1" Content="Add" c:Ui.Icon="&#xE710;" Command="{Binding AddCommand}" Margin="10,0,0,0" ToolTip="Add every link in the box" />
+                <Button Grid.Column="2" Content="Paste list…" c:Ui.Icon="&#xE77F;" Command="{Binding PasteListCommand}" Margin="8,0,0,0"
+                        ToolTip="Paste a long list or any text: every link in it is added once" />
+                <Button Grid.Column="3" Content="Import…" c:Ui.Icon="&#xE8B5;" Command="{Binding ImportFileCommand}" Margin="8,0,0,0"
+                        ToolTip="Add the links in a text, CSV, HTML or Excel file" />
             </Grid>
         </Border>
 
@@ -114,7 +120,7 @@
                     Visibility="{Binding Items.Count, Converter={StaticResource Vis}, ConverterParameter=not}">
             <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="36" Foreground="{DynamicResource B.TextMute}" HorizontalAlignment="Center" />
             <TextBlock Text="No links here" Style="{StaticResource H2}" HorizontalAlignment="Center" Margin="0,12,0,0" />
-            <TextBlock Text="Paste a link above. Links live in the profile's library and can be added to any number of catalogs."
+            <TextBlock Text="Paste links above, or import a list from a file. Links live in the profile's library and can be added to any number of catalogs."
                        Foreground="{DynamicResource B.TextDim}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" Margin="0,6,0,0" />
         </StackPanel>
     </Grid>

@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Media;
 using BasicMedia.Core.Playback;
+using BasicMedia.Core.Updates;
+using BasicMedia.Core.Web;
+using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -54,6 +57,16 @@ public sealed partial class SettingsVM : PageVM
     [ObservableProperty] private string _testUrl = "";
     [ObservableProperty] private string _testResult = "";
     [ObservableProperty] private bool _autoNext = true;
+    [ObservableProperty] private bool _blockAds = true;
+    [ObservableProperty] private bool _focusVideo = true;
+    [ObservableProperty] private string _customBlock = "";
+    [ObservableProperty] private string _blockLists = "";
+    [ObservableProperty] private string _blockStatus = "";
+    [ObservableProperty] private bool _blockBusy;
+    [ObservableProperty] private string _ytDlpVersion = "";
+    [ObservableProperty] private string _ytDlpStatus = "";
+    [ObservableProperty] private bool _ytDlpBusy;
+    private bool _loading;
 
     public string DataDir => App.Paths.DataDir;
     public string PortableText => App.Paths.IsPortable
@@ -62,8 +75,11 @@ public sealed partial class SettingsVM : PageVM
     public string ToolsDir => App.Paths.ToolsDir;
     public string FfmpegText => App.Tools.Ffmpeg ?? "not found";
     public string FfprobeText => App.Tools.Ffprobe ?? "not found";
-    public string YtDlpText => App.Tools.YtDlp ?? "not found";
+    public string YtDlpText => App.Tools.YtDlp is { } y ? YtDlpVersion.Length > 0 ? $"{y}  ·  {YtDlpVersion}" : y : "not found";
     public bool HasYtDlp => App.Tools.YtDlp is not null;
+    /// <summary>The app keeps its own copy in Tools (it wins over one on PATH); the button gets or updates that copy.</summary>
+    public string YtDlpButton => File.Exists(Path.Combine(App.Paths.ToolsDir, YtDlpInstaller.AssetName)) ? "Update yt-dlp" : "Get yt-dlp";
+    public string BuiltInBlockText => $"A built-in list of {AdBlockList.BuiltIn.Length} common ad, pop-up and tracking networks is always used. Add your own domains (one per line; hosts-file lines and ||domain^ rules work too) and the addresses of filter lists to download (domain lists, hosts files or adblock lists). Lists are refreshed weekly while the player is used.";
     public string ProfileName => Shell.Profile?.Name ?? "";
     public UpdatesVM Updates => UpdatesVM.Instance;
 
@@ -78,7 +94,15 @@ public sealed partial class SettingsVM : PageVM
         Rules.Clear();
         foreach (var r in Lib.Settings.GetJson<List<EmbedRule>>("playback.embedRules") ?? [])
             Rules.Add(new EmbedRuleVM { Name = r.Name, Pattern = r.Pattern, Embed = r.Embed, Enabled = r.Enabled });
+        _loading = true;
         AutoNext = Lib.Settings.Get("player.autoNext") != "false";
+        BlockAds = AdBlocker.Enabled;
+        FocusVideo = Lib.Settings.Get("player.focusVideo") != "false";
+        CustomBlock = Lib.Settings.Get(AdBlocker.CustomKey) ?? "";
+        BlockLists = Lib.Settings.Get(AdBlocker.ListsKey) ?? "";
+        _loading = false;
+        BlockStatus = BlockSummary();
+        _ = LoadYtDlpVersion();
         var paths = App.Paths;
         StorageText = "Measuring…";
         StorageText = await Task.Run(() =>
@@ -116,6 +140,83 @@ public sealed partial class SettingsVM : PageVM
 
     partial void OnAutoNextChanged(bool value) => Lib.Settings.Set("player.autoNext", value ? "true" : "false");
 
+    partial void OnBlockAdsChanged(bool value)
+    {
+        if (_loading) return;
+        Lib.Settings.Set(AdBlocker.EnabledKey, value ? "true" : "false");
+        AdBlocker.Invalidate();
+    }
+
+    partial void OnFocusVideoChanged(bool value)
+    {
+        if (!_loading) Lib.Settings.Set("player.focusVideo", value ? "true" : "false");
+    }
+
+    partial void OnYtDlpVersionChanged(string value) => OnPropertyChanged(nameof(YtDlpText));
+
+    private string BlockSummary()
+    {
+        var updated = Lib.Settings.Get(AdBlocker.UpdatedKey) is { } u && Core.Data.Iso.Ago(u) is { Length: > 0 } ago ? $" Lists updated {ago}." : "";
+        return $"{AdBlocker.List.Count:N0} domains blocked.{updated}";
+    }
+
+    [RelayCommand]
+    private async Task SaveBlocking()
+    {
+        var custom = CustomBlock.Trim();
+        var bad = BlockLists.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(u => !(Uri.TryCreate(u, UriKind.Absolute, out var x) && x.Scheme is "http" or "https")).ToList();
+        if (bad.Count > 0) { Shell.Toast($"Not a web address: {bad[0]}", "error"); return; }
+        var listsChanged = (Lib.Settings.Get(AdBlocker.ListsKey) ?? "") != BlockLists.Trim();
+        Lib.Settings.Set(AdBlocker.CustomKey, custom);
+        Lib.Settings.Set(AdBlocker.ListsKey, BlockLists.Trim());
+        AdBlocker.Invalidate();
+        Shell.Toast("Blocking saved", "ok");
+        if (listsChanged && AdBlocker.ListUrls().Count > 0) await UpdateLists(false);
+        else BlockStatus = BlockSummary();
+    }
+
+    [RelayCommand]
+    private async Task UpdateListsNow() => await UpdateLists(true);
+
+    private async Task UpdateLists(bool force)
+    {
+        if (BlockBusy) return;
+        if (AdBlocker.ListUrls().Count == 0) { BlockStatus = BlockSummary() + " No filter lists to download."; return; }
+        BlockBusy = true;
+        BlockStatus = "Downloading the filter lists…";
+        try { BlockStatus = await AdBlocker.UpdateListsAsync(force); }
+        catch (Exception e) { App.Log(e); BlockStatus = e.Message; }
+        finally { BlockBusy = false; }
+    }
+
+    private async Task LoadYtDlpVersion()
+    {
+        YtDlpVersion = App.Tools.YtDlp is { } exe ? await YtDlpInstaller.VersionAsync(exe) ?? "does not run" : "";
+    }
+
+    [RelayCommand]
+    private async Task InstallYtDlp()
+    {
+        if (YtDlpBusy) return;
+        YtDlpBusy = true;
+        YtDlpStatus = "Looking for the latest release…";
+        try
+        {
+            var progress = new Progress<(long Done, long Total)>(p =>
+                YtDlpStatus = p.Total > 0 ? $"Downloading… {p.Done * 100 / p.Total}% of {MediaFileVM.Bytes(p.Total)}" : $"Downloading… {MediaFileVM.Bytes(p.Done)}");
+            var tag = await YtDlpInstaller.InstallAsync(App.Paths.ToolsDir, UpdatesVM.UserAgent, progress);
+            YtDlpStatus = $"Installed yt-dlp {tag} (checksum verified).";
+            RefreshTools();
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            YtDlpStatus = e.Message;
+        }
+        finally { YtDlpBusy = false; }
+    }
+
     [RelayCommand]
     private async Task EditProfile()
     {
@@ -147,6 +248,8 @@ public sealed partial class SettingsVM : PageVM
         OnPropertyChanged(nameof(FfprobeText));
         OnPropertyChanged(nameof(YtDlpText));
         OnPropertyChanged(nameof(HasYtDlp));
+        OnPropertyChanged(nameof(YtDlpButton));
+        _ = LoadYtDlpVersion();
     }
 
     private static void OpenFolder(string dir)

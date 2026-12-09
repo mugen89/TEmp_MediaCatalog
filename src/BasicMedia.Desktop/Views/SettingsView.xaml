@@ -107,9 +107,37 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <CheckBox Content="Play the next clip automatically when one ends" IsChecked="{Binding AutoNext}" />
+                    <CheckBox Content="Block ads, pop-ups, jumps to other sites and downloads in the player" IsChecked="{Binding BlockAds}" Margin="0,10,0,0" />
+                    <CheckBox Content="On a site's own page, fill the window with its video once it plays" IsChecked="{Binding FocusVideo}" Margin="0,10,0,0"
+                              ToolTip="The video button in the player's bar switches between the video and the whole page" />
+
+                    <TextBlock Text="Ad blocking" Style="{StaticResource H3}" Margin="0,20,0,4" />
+                    <TextBlock Text="{Binding BuiltInBlockText}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Your blocked domains" Style="{StaticResource Dim}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource TextArea}" MinHeight="96" MaxHeight="200" FontFamily="Consolas" FontSize="12"
+                                     Text="{Binding CustomBlock, UpdateSourceTrigger=PropertyChanged}" c:Ui.Placeholder="ads.example.com&#x0a;||tracker.example^" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Filter lists to download (one address per line)" Style="{StaticResource Dim}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource TextArea}" MinHeight="96" MaxHeight="200" FontFamily="Consolas" FontSize="12"
+                                     Text="{Binding BlockLists, UpdateSourceTrigger=PropertyChanged}" c:Ui.Placeholder="https://example.com/hosts.txt" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Style="{StaticResource BtnPrimary}" Content="Save blocking" c:Ui.Icon="&#xE74E;" Command="{Binding SaveBlockingCommand}" />
+                        <Button Content="Update lists now" c:Ui.Icon="&#xE72C;" Command="{Binding UpdateListsNowCommand}" Margin="8,0,0,0" />
+                        <TextBlock Text="{Binding BlockStatus}" Style="{StaticResource Mute}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12,0,0,0" MaxWidth="520" />
+                    </StackPanel>
 
                     <TextBlock Text="Tools" Style="{StaticResource H3}" Margin="0,20,0,4" />
-                    <TextBlock Text="Optional. Put ffmpeg.exe, ffprobe.exe and yt-dlp.exe in the app's Tools folder (or on PATH). yt-dlp lets many sites play as a direct stream; ffmpeg makes thumbnails."
+                    <TextBlock Text="Optional. Put ffmpeg.exe, ffprobe.exe and yt-dlp.exe in the app's Tools folder (or on PATH). yt-dlp lets many sites play as a direct stream; ffmpeg makes thumbnails. Sites change often: keep yt-dlp up to date (Get / Update yt-dlp downloads the latest release from its GitHub page into the Tools folder and checks its checksum)."
                                Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,0,0,10" />
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -131,6 +159,9 @@
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                         <Button Content="Open the Tools folder" c:Ui.Icon="&#xE8B7;" Command="{Binding OpenToolsFolderCommand}" />
                         <Button Content="Look again" c:Ui.Icon="&#xE72C;" Command="{Binding RefreshToolsCommand}" Margin="8,0,0,0" />
+                        <Button Content="{Binding YtDlpButton}" c:Ui.Icon="&#xE896;" Command="{Binding InstallYtDlpCommand}" Margin="8,0,0,0"
+                                ToolTip="Download the latest yt-dlp.exe from github.com/yt-dlp/yt-dlp into the Tools folder" />
+                        <TextBlock Text="{Binding YtDlpStatus}" Style="{StaticResource Mute}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12,0,0,0" MaxWidth="420" />
                     </StackPanel>
 
                     <TextBlock Text="Embed rules" Style="{StaticResource H3}" Margin="0,22,0,4" />

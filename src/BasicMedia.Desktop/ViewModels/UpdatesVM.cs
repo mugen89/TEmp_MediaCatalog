@@ -29,7 +29,7 @@ public sealed partial class UpdatesVM : ObservableObject
     public static string DefaultRepo { get; } = typeof(UpdatesVM).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(a => a.Key == "UpdateRepo")?.Value ?? "";
 
-    private static string UserAgent => $"BasicMedia-Desktop/{CurrentVersion}";
+    public static string UserAgent => $"BasicMedia-Desktop/{CurrentVersion}";
     private static string UpdateDir => Path.Combine(App.Paths.CacheDir, "update");
     private static string ExeName => Path.GetFileName(Environment.ProcessPath ?? "BasicMedia.exe");
     private static void Log(string line) => UpdateLog.Write(App.Paths.DataDir, line);

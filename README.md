@@ -15,12 +15,18 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - *General*: a thumbnail grid or list.
   - *Series*: seasons, the next episode, watched marks.
   - *Course*: modules, lessons with checkboxes, course progress.
-- **Web links from any site.** Paste a link and choose how it plays:
-  - the media file directly;
+- **Web links from any site.** Paste one link or many at once: a list, notes, a chat, a page's source. Every link in
+  the text is added once. **Import…** reads the links from a text, CSV, HTML or Excel file. Each link's title, picture
+  and length are read from its page. Choose how a link plays:
+  - the media file directly (MP4, WebM, HLS `.m3u8` streams…), found by yt-dlp or in the page's own details;
   - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own);
   - the page itself in the built-in browser;
   - your default browser.
-  If `yt-dlp.exe` is in the Tools folder, it finds the direct stream for many more sites.
+  Streams play through a small local server inside the app, so they start at once and seek freely.
+- **A cleaner player for web pages.** Ads, trackers, pop-ups, jumps to other sites and downloads are blocked in the
+  player. It uses a built-in list of common networks, plus your own domains and any filter lists you add (Settings ›
+  Playback). On a site's own page, the player fills the window with the site's video, controls included, once it plays.
+  The video button in the player's bar switches back to the whole page.
 - **Folders.** Add folders, scan them, and send files to catalogs.
 - **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
 - **Eleven themes:**
@@ -41,7 +47,8 @@ Requirements:
 - For web playback, the Microsoft Edge WebView2 Runtime. It is part of Windows 11 and of up-to-date Windows 10.
 
 Optional tools go in the `Tools` folder next to the exe:
-- `yt-dlp.exe` finds direct streams for web links.
+- `yt-dlp.exe` finds direct streams for web links. **Settings › Playback › Get yt-dlp** downloads the latest release
+  from the yt-dlp GitHub page and checks its SHA-256. Sites change often, so update it from time to time.
 - `ffmpeg.exe` and `ffprobe.exe` are detected now and will be used by the coming media tools.
 
 ## Updating
@@ -86,6 +93,7 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
 | `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). |
+| `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,
 `preview <export>`, `import <export>` and `sql "<query>"`; add `--data <dir>` to pick the library.
@@ -105,7 +113,7 @@ release tagged `v0.2.0`. The updater looks for an asset whose name ends in `-win
 
 | Path | Contents |
 | --- | --- |
-| `src/BasicMedia.Core` | The library: SQLite and Dapper, schema migrations, repositories, import, the library scanner, playback rules and the updater. No UI. |
+| `src/BasicMedia.Core` | The library: SQLite and Dapper, schema migrations, repositories, import, the library scanner, playback rules, the local stream server, link and page readers, the block list and the updaters. No UI. |
 | `src/BasicMedia.Desktop` | The WPF app: views, view models, themes, the player (WebView2) and the update installer mode. |
 | `tools/BasicMedia.Cli` | `bmcli`, the console tool. |
 | `publish.ps1` | Builds the portable package and the release zip. |

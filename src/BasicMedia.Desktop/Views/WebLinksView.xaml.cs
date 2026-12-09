@@ -8,7 +8,21 @@ namespace BasicMedia.Desktop.Views;
 
 public partial class WebLinksView : UserControl
 {
-    public WebLinksView() => InitializeComponent();
+    public WebLinksView()
+    {
+        InitializeComponent();
+        DataObject.AddPastingHandler(UrlBox, OnUrlPaste);
+    }
+
+    /// <summary>Pasting text with several links into the box adds them all at once.</summary>
+    private void OnUrlPaste(object sender, DataObjectPastingEventArgs e)
+    {
+        if (VM is not { } vm || e.SourceDataObject.GetData(DataFormats.UnicodeText, true) is not string text) return;
+        var links = BasicMedia.Core.Web.LinkParser.Extract(text);
+        if (links.Count < 2) return; // one link: an ordinary paste, Enter adds it
+        e.CancelCommand();
+        _ = vm.AddLinks(links);
+    }
 
     private WebLinksVM? VM => DataContext as WebLinksVM;
 
@@ -69,6 +83,7 @@ public partial class WebLinksView : UserControl
                 try { Clipboard.SetText(w.Url); ShellVM.Instance.Toast("Link copied"); } catch { ShellVM.Instance.Toast("The clipboard is busy, try again.", "error"); }
             }),
             many ? null : Menus.Item(w.Item.Bucket == "web2" ? "Move to Inbox" : "Move to Dump", Glyph.Layers, () => vm.MoveBucket(w)),
+            Menus.Item(many ? $"Read {sel.Count} pages again" : "Read the page again", Glyph.Refresh, () => vm.RefreshDetails(many ? sel : [w])),
             Menus.Sep(),
             many ? null : Menus.Item("Delete…", Glyph.Delete, () => _ = vm.Delete(w)),
         ];

@@ -31,6 +31,13 @@
                     <TextBlock x:Name="SubText" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.TextMute}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="BlockedBadge" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" Background="Transparent"
+                                ToolTip="Ads, trackers, pop-ups and jumps to other sites blocked while this item played (Settings › Playback)" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <TextBlock Text="&#xEA18;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{DynamicResource B.Accent}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="BlockedText" Margin="5,0,0,0" FontSize="11.5" Foreground="{DynamicResource B.TextMute}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ToggleButton x:Name="FocusBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE714;" Click="Focus_Click" Margin="2,0" Visibility="Collapsed"
+                                  ToolTip="Fill the window with the page's video (click again to see the whole page)" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE722;" ToolTip="Screenshot (S / Ctrl+S)" Click="Shot_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="WatchedBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE73E;" ToolTip="Watched (W / Ctrl+D)" Click="Watched_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="FavBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xEB51;" ToolTip="Favorite" Click="Fav_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />

@@ -43,6 +43,40 @@ public sealed class WebRepo(Db db)
         return newId;
     }
 
+    /// <summary>
+    /// Add many links in one transaction. A link already visible in the profile (its own or shared) is not added again.
+    /// Returns the ids of the new links and how many were already there.
+    /// </summary>
+    public (List<long> Added, int Existing) AddMany(long? profileId, IEnumerable<string> urls)
+    {
+        var added = new List<long>();
+        var existing = 0;
+        db.Tx((c, t) =>
+        {
+            var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM web_items WHERE profile_id IS @profileId AND bucket='web1'", new { profileId }, t);
+            var now = Db.Now();
+            foreach (var raw in urls)
+            {
+                var url = raw.Trim();
+                if (url.Length == 0) continue;
+                if (c.ExecuteScalar<long?>("SELECT id FROM web_items WHERE url=@url AND (profile_id IS @profileId OR profile_id IS NULL) LIMIT 1", new { url, profileId }, t) is not null)
+                {
+                    existing++;
+                    continue;
+                }
+                var provider = ProviderOf(url);
+                var id = c.ExecuteScalar<long>("""
+                    INSERT INTO web_items(profile_id, url, title, provider, status, position, created_at)
+                    VALUES(@profileId, @url, NULL, @provider, 'pending', @pos, @now) RETURNING id
+                    """, new { profileId, url, provider, pos = ++pos, now }, t);
+                c.Execute("INSERT INTO web_item_events(web_item_id, profile_id, url, title, provider, event, at) VALUES(@id, @profileId, @url, NULL, @provider, 'added', @now)",
+                    new { id, profileId, url, provider, now }, t);
+                added.Add(id);
+            }
+        });
+        return (added, existing);
+    }
+
     public void Update(WebItem w)
     {
         using var c = db.Open();

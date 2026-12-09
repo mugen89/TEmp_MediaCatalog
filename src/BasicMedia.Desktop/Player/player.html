@@ -68,7 +68,7 @@
     video.autoplay = true;
     video.playsInline = true;
     video.preload = 'auto';
-    if (c.sameOrigin) video.crossOrigin = 'anonymous';
+    if (c.cors) video.crossOrigin = 'anonymous'; // the app's stream server allows this page, so frames can be read for screenshots
     const vol = parseFloat(localStorage.getItem('bm.volume') || '1');
     video.volume = isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
     video.muted = localStorage.getItem('bm.muted') === '1';
@@ -91,9 +91,14 @@
     video.addEventListener('error', () => {
       const code = video.error ? video.error.code : 0;
       post({ type: 'error', code });
-      message("This file can't be played here",
-        'The built-in player does not support this format or codec. Open it in your system player instead.',
-        [['Open in system player', 'external'], ['Next', 'next']]);
+      if (c.web)
+        message("This stream can't be played here",
+          "The stream failed or uses a format the built-in player does not support. The site's own page usually still plays it.",
+          [['Show the site page', 'page'], ['Open in the browser', 'external'], ['Next', 'next']]);
+      else
+        message("This file can't be played here",
+          'The built-in player does not support this format or codec. Open it in your system player instead.',
+          [['Open in system player', 'external'], ['Next', 'next']]);
       video = null;
     });
     stage.appendChild(video);
