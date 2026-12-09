@@ -23,7 +23,9 @@ BasicMedia.exe --data <dir> --dev-shot <outDir> --themes matrix,daylight --shots
 tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview|import|sql  # console tool
 ```
 
-- Dev-shot pages: `profiles,home,catalog-general,catalog-series,catalog-course,web,folders,import,settings`, and
+- Dev-shot pages: `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings`
+  (`DevShot.AllShots`); scripted ones open a page and act on it (`DevShot.ExtraShots`: viewer, selections, grid,
+  duplicates, filing through the strip, Undo; the note after `|` in `shots.txt` logs counts before and after). And
   `player` with `--play <link or file> [--wait 8]`: the real player window (off screen, muted) plays it, then the
   window is saved and `shots.txt` logs the plan, notes, blocked count, focus state and the page's `<video>` state. Test
   web playback against synthetic pages served from 127.0.0.1, never real sites.
@@ -41,7 +43,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   JSON stored as TEXT.
   - `Schema.cs` is a list of steps applied by `Db.Migrate` using `PRAGMA user_version`. Append new steps; never edit
     shipped ones.
-  - Repositories: `ProfileRepo`, `CatalogRepo`, `ClipRepo`, `WebRepo`. `Library` bundles them.
+  - Repositories: `ProfileRepo`, `CatalogRepo`, `ClipRepo`, `WebRepo`, `DumpRepo` and others. `Library` bundles them.
+  - Schema v2 (the Gallery and the Dump): `gallery_images.width/height` (0 = not measured, -1 = unreadable; the Gallery
+    page measures and saves them), unassigned images (`catalog_id` NULL, `profile_id` set, files in `assets/gallery/`),
+    and `file_marks.profile_id` (dumped files belong to a profile).
+  - Shelves (`Models.Shelves`): links sit on `web1` (Inbox), `dump` or `web2`, as in the web app; files on the Dump are
+    `file_marks` rows with bucket `dump`. A shelf never changes which catalogs use a link. "Filed" means used by a
+    catalog or playlist of the same profile.
 - `Import/`: `ExportBundle` reads the web-app export; `BasicMediaImporter` maps it into a profile, using path rules for
   file locations.
 - `Playback/`: `PlaybackService` runs resolvers in order: local file → downloaded copy → the link's custom embed → embed
@@ -89,8 +97,19 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
     `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
-  - `ShellVM` handles navigation and toasts.
+  - `ShellVM` handles navigation and toasts. A toast can carry an action (`Toast(text, kind, "Undo", action)`); it then
+    stays 8 s. Navigation calls the old page's `PageVM.Deactivate()`.
   - `UpdatesVM` is the updater UI and logic.
+  - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
+    and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
+  - The **File into… strip** (`AssignPanelVM` + `Views/AssignPanel`): a page implements `IAssignHost` (count, noun,
+    membership of the selection, `AssignAsync` returning an `AssignOutcome` with an undo). Dragging a selection uses
+    the data format `AssignPanel.DragFormat` with the host page as the value.
+  - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
+    page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
+  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `web.strip`,
+    `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
+    event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
 
 ## Updater contract
@@ -138,3 +157,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - In primary-constructor classes, property initializers cannot read other instance properties. Use the constructor
   parameter.
 - Freeze brushes created in view models (`Freeze(...)`) when they are shared.
+- A binding's `StringFormat` formats with en-US, not the user's culture, while C# `N0` uses the user's culture. Add
+  `ConverterCulture={x:Static glob:CultureInfo.CurrentCulture}` or format the text in C#.
+- `DataContext="{Binding X}"` on an element also re-targets that element's own other bindings. Put size or margin
+  bindings that need the outer context on an outer element.
+- A static event (such as `LinkProber.Probed`) keeps every subscribed page alive. Subscribe in `ActivateAsync` and
+  unsubscribe in `Deactivate`.
+- Collapsing a button inside a list row shifts the columns after it; use `Hidden` to keep rows aligned.

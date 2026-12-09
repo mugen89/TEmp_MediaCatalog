@@ -19,7 +19,10 @@ namespace BasicMedia.Desktop.Dev;
 /// </summary>
 public static class DevShot
 {
-    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,web,folders,import,settings";
+    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings";
+
+    /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
+    public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -45,12 +48,21 @@ public static class DevShot
                 try
                 {
                     if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
-                    if (!await Navigate(ShellVM.Instance, shot)) { log.Add($"skip {shot}: nothing to show"); continue; }
+                    var (page, extra) = Extra(shot);
+                    if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
                     ThemeManager.Apply(theme);
                     await Settle(shell);
+                    string? note = null;
+                    if (extra is not null)
+                    {
+                        if (await Do(extra) is not { } done) { log.Add($"skip {shot}: nothing to do"); continue; }
+                        note = done.Length > 0 ? done : null;
+                        await Settle(shell);
+                    }
                     var file = Path.Combine(outDir, $"{theme}-{shot}.png");
                     Save(shell, file);
-                    log.Add($"ok   {file}");
+                    log.Add($"ok   {file}{(note is null ? "" : " | " + note)}");
+                    ImageViewer.CloseCurrent();
                 }
                 catch (Exception e)
                 {
@@ -83,6 +95,79 @@ public static class DevShot
         PlayerWindow.Play([new ClipVM(clip)], 0, null);
         await Task.Delay(TimeSpan.FromSeconds(args.Wait));
         return PlayerWindow.Instance is { } pw ? $"ok   {file} | {await pw.DevCaptureAsync(file)}" : "fail player: no window";
+    }
+
+    private static (string Page, string? Extra) Extra(string shot) => shot switch
+    {
+        "gallery-viewer" => ("gallery", "viewer"),
+        "gallery-selected" => ("gallery", "select-images"),
+        "gallery-filed" => ("gallery", "file-image"),
+        "dump-selected" => ("dump", "select-dump"),
+        "dump-grid" => ("dump", "grid"),
+        "dump-dups" => ("dump", "dups"),
+        "dump-filed" => ("dump", "file-entry"),
+        "dump-undo" => ("dump", "file-undo"),
+        "web-strip" => ("web", "web-strip"),
+        _ => (shot, null),
+    };
+
+    /// <summary>
+    /// The "something" of an extra shot, on the page just opened: null when there is nothing to do it on, else a note
+    /// for the log ("" for none). Filing goes through the strip as a click would; it changes the library under --data.
+    /// </summary>
+    private static async Task<string?> Do(string extra)
+    {
+        var shell = ShellVM.Instance;
+        var page = shell.Page;
+        static AssignTargetVM? FirstTarget(AssignPanelVM a) => a.Rows.OfType<AssignTargetVM>().FirstOrDefault(t => !t.AllIn);
+        switch (extra)
+        {
+            case "file-image" when page is GalleryVM g && g.View.FirstOrDefault(v => !v.IsAssigned) is { } img:
+            {
+                g.SelectOnly(img);
+                if (FirstTarget(g.Assign) is not { } t) return null;
+                var before = g.UnassignedCount;
+                await g.Assign.Assign(t);
+                return $"not in a catalog {before} -> {g.UnassignedCount}; toast: {shell.Toasts.LastOrDefault()?.Text}";
+            }
+            case "file-entry" or "file-undo" when page is DumpVM d && d.View.FirstOrDefault(e => !e.Filed) is { } entry:
+            {
+                d.Layout = "list";
+                d.SelectOnly(entry);
+                if (FirstTarget(d.Assign) is not { } t) return null;
+                var before = d.UnfiledCount;
+                await d.Assign.Assign(t);
+                var note = $"unfiled {before} -> {d.UnfiledCount}; next selected: {d.View.Count(e => e.IsSelected)}; toast: {shell.Toasts.LastOrDefault()?.Text}";
+                if (extra == "file-entry") return note;
+                if (shell.Toasts.LastOrDefault(x => x.HasAction) is not { } toast) return note + "; no undo";
+                await shell.RunToastActionCommand.ExecuteAsync(toast);
+                await Task.Delay(300);
+                return note + $"; after undo {d.UnfiledCount}, badge {shell.DumpUnfiled}";
+            }
+            case "viewer" when page is GalleryVM g && g.View.Count > 0:
+                g.Open(g.View.FirstOrDefault(v => v.Image.Width > v.Image.Height) ?? g.View[0]);
+                return "";
+            case "select-images" when page is GalleryVM g && g.View.Count > 1:
+                g.SelectOnly(g.View[0]);
+                g.Toggle(g.View[1]);
+                return "";
+            case "select-dump" when page is DumpVM d && d.View.Count > 0:
+                d.UnfiledOnly = false;
+                d.Layout = "list";
+                d.SelectOnly(d.View.FirstOrDefault(e => e.Filed) ?? d.View[0]);
+                return "";
+            case "grid" when page is DumpVM d:
+                d.UnfiledOnly = false;
+                d.Layout = "grid";
+                return "";
+            case "dups" when page is DumpVM d && d.HasDuplicates:
+                d.DuplicatesOnly = true;
+                return "";
+            case "web-strip" when page is WebLinksVM w:
+                w.Bucket = Core.Models.Shelves.Dump;
+                return "";
+        }
+        return null;
     }
 
     private static string[] Split(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

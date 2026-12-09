@@ -17,6 +17,8 @@
         <DataTemplate DataType="{x:Type vm:HomeVM}"><v:HomeView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:CatalogVM}"><v:CatalogView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:WebLinksVM}"><v:WebLinksView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:DumpVM}"><v:DumpView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:GalleryVM}"><v:GalleryView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:FoldersVM}"><v:FoldersView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:ImportVM}"><v:ImportView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:SettingsVM}"><v:SettingsView /></DataTemplate>
@@ -115,9 +117,16 @@
                             <RadioButton Style="{StaticResource NavItem}" Content="Playlists" c:Ui.Icon="&#xE8FD;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=playlists}"
                                          Command="{Binding NavToCommand}" CommandParameter="playlists" />
+                            <RadioButton Style="{StaticResource NavItem}" Content="Gallery" c:Ui.Icon="&#xEB9F;" GroupName="nav"
+                                         IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=gallery}"
+                                         Command="{Binding NavToCommand}" CommandParameter="gallery" />
                             <RadioButton Style="{StaticResource NavItem}" Content="Web links" c:Ui.Icon="&#xE774;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=web}"
                                          Command="{Binding NavToCommand}" CommandParameter="web" />
+                            <RadioButton Style="{StaticResource NavItem}" Content="Dump" c:Ui.Icon="&#xE7B8;" GroupName="nav" c:Ui.Badge="{Binding DumpBadge}"
+                                         ToolTip="Links and files waiting to be filed into catalogs"
+                                         IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=dump}"
+                                         Command="{Binding NavToCommand}" CommandParameter="dump" />
                             <RadioButton Style="{StaticResource NavItem}" Content="Folders" c:Ui.Icon="&#xE8B7;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=folders}"
                                          Command="{Binding NavToCommand}" CommandParameter="folders" />
@@ -141,7 +150,12 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="ic" Text="{Binding Icon}" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
                                            VerticalAlignment="Center" Margin="0,0,10,0" />
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="360" Foreground="{DynamicResource B.Text}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource B.Text}" VerticalAlignment="Center" />
+                                <Button Content="{Binding ActionText}" Style="{StaticResource BtnGhost}" Foreground="{DynamicResource B.Accent}" FontWeight="SemiBold"
+                                        Padding="10,4" Margin="12,-4,-6,-4" VerticalAlignment="Center"
+                                        Visibility="{Binding HasAction, Converter={StaticResource Vis}}"
+                                        Command="{Binding DataContext.RunToastActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}" />
                             </StackPanel>
                         </Border>
                         <DataTemplate.Triggers>

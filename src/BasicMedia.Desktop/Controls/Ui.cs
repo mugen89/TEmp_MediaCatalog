@@ -53,5 +53,6 @@ public static class Glyph
         Previous = "", Fullscreen = "", ExitFullscreen = "", Pin = "", Up = "", Down = "",
         ChevronRight = "", ChevronDown = "", Info = "", Warning = "", OpenExternal = "",
         Save = "", Palette = "", People = "", Course = "", Series = "", Journal = "",
-        Sparkle = "", Trophy = "", Eye = "", Hide = "", Section = "", Collection = "";
+        Sparkle = "", Trophy = "", Eye = "", Hide = "", Section = "", Collection = "",
+        Dump = "", OpenPane = "", Remove = "", ChevronLeft = "";
 }

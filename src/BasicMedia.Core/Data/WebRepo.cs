@@ -44,37 +44,113 @@ public sealed class WebRepo(Db db)
     }
 
     /// <summary>
-    /// Add many links in one transaction. A link already visible in the profile (its own or shared) is not added again.
-    /// Returns the ids of the new links and how many were already there.
+    /// Add many links to a shelf in one transaction. A link already visible in the profile (its own or shared) is not
+    /// added again. Returns the ids of the new links and of the links that were already there.
     /// </summary>
-    public (List<long> Added, int Existing) AddMany(long? profileId, IEnumerable<string> urls)
+    public (List<long> Added, List<long> Existing) AddMany(long? profileId, IEnumerable<string> urls, string bucket = Shelves.Inbox)
     {
+        if (!Shelves.IsValid(bucket)) throw new ArgumentException($"Unknown shelf {bucket}", nameof(bucket));
         var added = new List<long>();
-        var existing = 0;
+        var existing = new List<long>();
         db.Tx((c, t) =>
         {
-            var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM web_items WHERE profile_id IS @profileId AND bucket='web1'", new { profileId }, t);
+            var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM web_items WHERE profile_id IS @profileId AND bucket=@bucket", new { profileId, bucket }, t);
             var now = Db.Now();
             foreach (var raw in urls)
             {
                 var url = raw.Trim();
                 if (url.Length == 0) continue;
-                if (c.ExecuteScalar<long?>("SELECT id FROM web_items WHERE url=@url AND (profile_id IS @profileId OR profile_id IS NULL) LIMIT 1", new { url, profileId }, t) is not null)
+                if (c.ExecuteScalar<long?>("SELECT id FROM web_items WHERE url=@url AND (profile_id IS @profileId OR profile_id IS NULL) LIMIT 1", new { url, profileId }, t) is long have)
                 {
-                    existing++;
+                    if (!existing.Contains(have)) existing.Add(have);
                     continue;
                 }
                 var provider = ProviderOf(url);
                 var id = c.ExecuteScalar<long>("""
-                    INSERT INTO web_items(profile_id, url, title, provider, status, position, created_at)
-                    VALUES(@profileId, @url, NULL, @provider, 'pending', @pos, @now) RETURNING id
-                    """, new { profileId, url, provider, pos = ++pos, now }, t);
+                    INSERT INTO web_items(profile_id, url, title, provider, status, bucket, position, created_at)
+                    VALUES(@profileId, @url, NULL, @provider, 'pending', @bucket, @pos, @now) RETURNING id
+                    """, new { profileId, url, provider, bucket, pos = ++pos, now }, t);
                 c.Execute("INSERT INTO web_item_events(web_item_id, profile_id, url, title, provider, event, at) VALUES(@id, @profileId, @url, NULL, @provider, 'added', @now)",
                     new { id, profileId, url, provider, now }, t);
                 added.Add(id);
             }
         });
         return (added, existing);
+    }
+
+    /// <summary>Put links on another shelf. Catalogs keep using them. Returns how many moved.</summary>
+    public int MoveTo(IReadOnlyCollection<long> ids, string bucket)
+    {
+        if (!Shelves.IsValid(bucket)) throw new ArgumentException($"Unknown shelf {bucket}", nameof(bucket));
+        if (ids.Count == 0) return 0;
+        using var c = db.Open();
+        return c.Execute("UPDATE web_items SET bucket=@bucket, position=0 WHERE id IN @ids AND bucket <> @bucket", new { ids, bucket });
+    }
+
+    /// <summary>For every link used in the profile's catalogs and playlists: where it is used, by name.</summary>
+    public Dictionary<long, List<CatalogRef>> CatalogsOfLinks(long profileId)
+    {
+        using var c = db.Open();
+        var map = new Dictionary<long, List<CatalogRef>>();
+        foreach (var (wid, id, name) in c.Query<(long, long, string)>("""
+            SELECT DISTINCT i.web_item_id, k.id, k.name FROM items i JOIN catalogs k ON k.id = i.catalog_id
+            WHERE k.profile_id = @profileId AND i.web_item_id IS NOT NULL ORDER BY k.name COLLATE NOCASE
+            """, new { profileId }))
+        {
+            if (!map.TryGetValue(wid, out var list)) map[wid] = list = [];
+            list.Add(new CatalogRef(id, name));
+        }
+        return map;
+    }
+
+    /// <summary>
+    /// Merge links that are the same address into <paramref name="keepId"/>: the catalog clips of the others now play
+    /// the kept link, empty details (title, picture, length) are filled from them, then they are deleted.
+    /// </summary>
+    public int Merge(long keepId, IReadOnlyCollection<long> otherIds)
+    {
+        var ids = otherIds.Where(x => x != keepId).Distinct().ToList();
+        if (ids.Count == 0) return 0;
+        return db.Tx((c, t) =>
+        {
+            var keep = c.QueryFirstOrDefault<WebItem>("SELECT * FROM web_items WHERE id=@keepId", new { keepId }, t);
+            if (keep is null) return 0;
+            var others = c.Query<WebItem>("SELECT * FROM web_items WHERE id IN @ids", new { ids }, t).ToList();
+            if (others.Count == 0) return 0;
+            keep.Title ??= others.Select(o => o.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            keep.Thumbnail ??= others.Select(o => o.Thumbnail).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            keep.Uploader ??= others.Select(o => o.Uploader).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            keep.EmbedHtml ??= others.Select(o => o.EmbedHtml).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            keep.Headers ??= others.Select(o => o.Headers).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            if (keep.Duration <= 0) keep.Duration = others.Select(o => o.Duration).FirstOrDefault(d => d > 0);
+            if (keep.Status != "ready" && others.Any(o => o.Status == "ready")) { keep.Status = "ready"; keep.Error = null; }
+            c.Execute("""
+                UPDATE web_items SET title=@Title, thumbnail=@Thumbnail, uploader=@Uploader, embed_html=@EmbedHtml, headers=@Headers,
+                  duration=@Duration, status=@Status, error=@Error WHERE id=@Id
+                """, keep, t);
+            var gone = others.Select(o => o.Id).ToList();
+            c.Execute("UPDATE items SET web_item_id=@keepId, url=@url WHERE web_item_id IN @gone", new { keepId, url = keep.Url, gone }, t);
+            var now = Db.Now();
+            c.Execute("""
+                INSERT INTO web_item_events(web_item_id, profile_id, url, title, provider, event, detail, at)
+                SELECT id, profile_id, url, title, provider, 'merged', @detail, @now FROM web_items WHERE id IN @gone
+                """, new { gone, detail = $"into link {keepId}", now }, t);
+            c.Execute("DELETE FROM web_items WHERE id IN @gone", new { gone }, t);
+            return gone.Count;
+        });
+    }
+
+    /// <summary>
+    /// The address with what does not change the page left out, for finding the same link added twice: the scheme,
+    /// "www.", letter case in the host, a trailing slash and the #fragment. The query string is kept.
+    /// </summary>
+    public static string DuplicateKey(string url)
+    {
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u)) return url.Trim();
+        var host = u.IdnHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? u.IdnHost[4..] : u.IdnHost;
+        var port = u.IsDefaultPort ? "" : ":" + u.Port;
+        var path = u.AbsolutePath.Length > 1 ? u.AbsolutePath.TrimEnd('/') : "";
+        return $"{host.ToLowerInvariant()}{port}{path}{u.Query}";
     }
 
     public void Update(WebItem w)
@@ -89,14 +165,49 @@ public sealed class WebRepo(Db db)
             """, w);
     }
 
-    public void Delete(long id)
+    /// <summary>
+    /// Save what reading the link's page found (title, picture, length, status) and nothing else, so a link moved to
+    /// another shelf or edited while its page was being read keeps that change.
+    /// </summary>
+    public void UpdateDetails(WebItem w)
     {
         using var c = db.Open();
         c.Execute("""
-            INSERT INTO web_item_events(web_item_id, profile_id, url, title, provider, event, at)
-            SELECT id, profile_id, url, title, provider, 'deleted', @now FROM web_items WHERE id=@id
-            """, new { id, now = Db.Now() });
-        c.Execute("DELETE FROM web_items WHERE id=@id", new { id });
+            UPDATE web_items SET title=@Title, thumbnail=@Thumbnail, duration=@Duration, uploader=@Uploader, provider=@Provider,
+              video_id=@VideoId, status=@Status, error=@Error, last_check=@LastCheck
+            WHERE id=@Id
+            """, w);
+    }
+
+    /// <summary>Copy the page details <see cref="UpdateDetails"/> saves from one copy of a link to another.</summary>
+    public static void CopyDetails(WebItem from, WebItem to)
+    {
+        to.Title = from.Title;
+        to.Thumbnail = from.Thumbnail;
+        to.Duration = from.Duration;
+        to.Uploader = from.Uploader;
+        to.Provider = from.Provider;
+        to.VideoId = from.VideoId;
+        to.Status = from.Status;
+        to.Error = from.Error;
+        to.LastCheck = from.LastCheck;
+    }
+
+    public void Delete(long id) => DeleteMany([id]);
+
+    /// <summary>Delete links from the library; the catalog clips that use them go too.</summary>
+    public void DeleteMany(IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count == 0) return;
+        db.Tx((c, t) =>
+        {
+            c.Execute("""
+                INSERT INTO web_item_events(web_item_id, profile_id, url, title, provider, event, at)
+                SELECT id, profile_id, url, title, provider, 'deleted', @now FROM web_items WHERE id IN @ids
+                """, new { ids, now = Db.Now() }, t);
+            c.Execute("UPDATE catalogs SET updated_at=@now WHERE id IN (SELECT DISTINCT catalog_id FROM items WHERE web_item_id IN @ids)", new { ids, now = Db.Now() }, t);
+            c.Execute("DELETE FROM web_items WHERE id IN @ids", new { ids }, t);
+        });
     }
 
     /// <summary>A short provider name from the host ("www.example.com" → "example").</summary>

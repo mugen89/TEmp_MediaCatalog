@@ -293,7 +293,7 @@ public sealed class BasicMediaImporter(Library lib)
             ImportTagsBookmarksJournal();
             ImportEditsActivityEvents(profileId);
             if (_opt.IncludeTournaments) ImportTournaments(profileId);
-            if (_opt.IncludeShelf) ImportShelf();
+            if (_opt.IncludeShelf) ImportShelf(profileId);
             ImportPrefs(profileId);
 
             Result.MissingFiles = _items.Count == 0 ? 0 : CountMissingFiles();
@@ -619,12 +619,15 @@ public sealed class BasicMediaImporter(Library lib)
             }
         }
 
-        private void ImportShelf()
+        private void ImportShelf(long profileId)
         {
             foreach (var f in Rows("file_buckets"))
                 if (_mapper.Map(f.S("path")) is { Length: > 0 } p)
-                    Exec("INSERT OR IGNORE INTO file_marks(path, bucket, position, added_at) VALUES(@p, @bucket, @position, @addedAt)",
-                        new { p, bucket = f.S("bucket") ?? "browse2", position = f.I("position"), addedAt = f.S("added_at") ?? Db.Now() });
+                    Exec("""
+                        INSERT INTO file_marks(path, bucket, position, added_at, profile_id) VALUES(@p, @bucket, @position, @addedAt, @profileId)
+                        ON CONFLICT(path) DO UPDATE SET profile_id = excluded.profile_id WHERE file_marks.profile_id IS NULL
+                        """,
+                        new { p, bucket = f.S("bucket") ?? "browse2", position = f.I("position"), addedAt = f.S("added_at") ?? Db.Now(), profileId });
         }
 
         // ---- browser view prefs -> profile prefs, saved views, per-catalog view ------------------

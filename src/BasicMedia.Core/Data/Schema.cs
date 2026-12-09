@@ -337,5 +337,26 @@ internal static class Schema
           summary     TEXT
         );
         """,
+
+        // ---- v2: the Gallery page and the Dump ----------------------------------------------------
+        """
+        -- Pixel size of each gallery image, for the Gallery page's rows (0 = not measured yet, -1 = unreadable).
+        ALTER TABLE gallery_images ADD COLUMN width  INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE gallery_images ADD COLUMN height INTEGER NOT NULL DEFAULT 0;
+
+        -- Dumped files belong to a profile, so one profile never lists another's files. Existing marks take the
+        -- profile of a catalog that holds the file, else the profile of the only import, else the only profile
+        -- (left empty when unsure; importing again fills those in).
+        ALTER TABLE file_marks ADD COLUMN profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE;
+        UPDATE file_marks SET profile_id = (
+          SELECT k.profile_id FROM items i JOIN catalogs k ON k.id = i.catalog_id
+          WHERE i.path = file_marks.path ORDER BY k.updated_at DESC LIMIT 1);
+        UPDATE file_marks SET profile_id = (SELECT MAX(profile_id) FROM imports)
+        WHERE profile_id IS NULL AND (SELECT COUNT(DISTINCT profile_id) FROM imports WHERE profile_id IS NOT NULL) = 1
+          AND EXISTS (SELECT 1 FROM profiles WHERE id = (SELECT MAX(profile_id) FROM imports));
+        UPDATE file_marks SET profile_id = (SELECT MIN(id) FROM profiles)
+        WHERE profile_id IS NULL AND (SELECT COUNT(*) FROM profiles) = 1;
+        CREATE INDEX ix_file_marks_profile ON file_marks(profile_id, bucket);
+        """,
     ];
 }

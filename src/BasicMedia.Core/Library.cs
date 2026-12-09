@@ -12,6 +12,7 @@ public sealed class Library
     public CatalogRepo Catalogs { get; }
     public ClipRepo Clips { get; }
     public WebRepo Web { get; }
+    public DumpRepo Dump { get; }
     public LibraryRepo Folders { get; }
     public SettingsRepo Settings { get; }
 
@@ -25,6 +26,7 @@ public sealed class Library
         Catalogs = new CatalogRepo(Db, paths);
         Clips = new ClipRepo(Db, paths);
         Web = new WebRepo(Db);
+        Dump = new DumpRepo(Db);
         Folders = new LibraryRepo(Db);
         Settings = new SettingsRepo(Db);
     }

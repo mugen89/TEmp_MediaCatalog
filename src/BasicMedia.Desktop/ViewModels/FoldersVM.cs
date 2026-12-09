@@ -177,6 +177,27 @@ public sealed partial class FoldersVM : PageVM
         try { Process.Start("explorer.exe", $"/select,\"{file.File.Path}\""); } catch { }
     }
 
+    /// <summary>Put files on the Dump, to file into catalogs later (the files stay where they are). Can be undone.</summary>
+    public async Task SendToDump(IReadOnlyList<MediaFileVM> files)
+    {
+        if (files.Count == 0) return;
+        var pid = ProfileId;
+        var paths = files.Select(f => f.File.Path).ToList();
+        var (n, fresh) = await Task.Run(() =>
+        {
+            var before = Lib.Dump.Files(pid).Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var added = paths.Where(p => !before.Contains(Path.GetFullPath(p))).Select(Path.GetFullPath).ToList();
+            return (Lib.Dump.Mark(pid, paths), added);
+        });
+        Shell.RefreshDumpCount();
+        if (n == 0) { Shell.Toast(files.Count == 1 ? "Already on the Dump" : "Already on the Dump, all of them"); return; }
+        Shell.Toast($"Put {LinkActions.Count(n, "file", "files")} on the Dump", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => Lib.Dump.Unmark(fresh));
+            Shell.RefreshDumpCount();
+        });
+    }
+
     public async Task AddToCatalog(IReadOnlyList<MediaFileVM> files)
     {
         var media = files.Where(f => f.File.Kind != "image").ToList();

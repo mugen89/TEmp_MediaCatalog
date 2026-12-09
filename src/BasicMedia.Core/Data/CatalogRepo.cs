@@ -5,6 +5,16 @@ namespace BasicMedia.Core.Data;
 
 public sealed class DuplicateNameException(string message) : Exception(message);
 
+/// <summary>What <see cref="CatalogRepo.MoveImages"/> changed, so it can be undone.</summary>
+public sealed class ImageMove
+{
+    /// <summary>Each moved image with the catalog and position it came from.</summary>
+    public List<(long Id, long? From, int Position)> Images { get; } = [];
+    /// <summary>Covers and backdrops that stopped pointing at a moved image.</summary>
+    public List<(string Table, long Id, string Column, string Path)> Cleared { get; } = [];
+    public int Count => Images.Count;
+}
+
 public sealed class CatalogRepo(Db db, AppPaths paths)
 {
     // ---- listing ------------------------------------------------------------------------------
@@ -228,15 +238,100 @@ public sealed class CatalogRepo(Db db, AppPaths paths)
         return c.Query<GalleryImage>("SELECT * FROM gallery_images WHERE catalog_id=@catalogId ORDER BY position, id", new { catalogId }).ToList();
     }
 
-    /// <summary>Every gallery image of a profile (the Gallery page), newest first.</summary>
+    /// <summary>
+    /// The Gallery page: every image of the profile's catalogs plus its unassigned images, newest first, with the
+    /// catalog's name and category. Playlists have no gallery (as in the Docker app).
+    /// </summary>
     public List<GalleryImage> ProfileGallery(long profileId)
     {
         using var c = db.Open();
         return c.Query<GalleryImage>("""
-            SELECT gi.*, k.name AS catalog_name FROM gallery_images gi LEFT JOIN catalogs k ON k.id = gi.catalog_id
-            WHERE k.profile_id = @profileId OR (gi.catalog_id IS NULL AND gi.profile_id = @profileId)
+            SELECT gi.*, k.name AS catalog_name, k.category_id, g.name AS category_name
+            FROM gallery_images gi
+            LEFT JOIN catalogs k ON k.id = gi.catalog_id
+            LEFT JOIN categories g ON g.id = k.category_id
+            WHERE (k.profile_id = @profileId AND k.kind = 'catalog') OR (gi.catalog_id IS NULL AND gi.profile_id = @profileId)
             ORDER BY gi.added_at DESC, gi.id DESC
             """, new { profileId }).ToList();
+    }
+
+    /// <summary>Copy image files into the store as unassigned images of a profile (assets/gallery/), to be filed later.</summary>
+    public List<GalleryImage> AddUnassignedImages(long profileId, IEnumerable<string> files)
+    {
+        var dir = Path.Combine(paths.AssetsDir, "gallery");
+        Directory.CreateDirectory(dir);
+        var added = new List<GalleryImage>();
+        using var c = db.Open();
+        foreach (var f in files)
+        {
+            if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
+            var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
+            File.Copy(f, Path.Combine(dir, name));
+            var rel = $"gallery/{name}";
+            var now = Db.Now();
+            var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, profile_id, path, position, added_at) VALUES(NULL, @profileId, @rel, 0, @now) RETURNING id",
+                new { profileId, rel, now });
+            added.Add(new GalleryImage { Id = id, ProfileId = profileId, Path = rel, AddedAt = now });
+        }
+        return added;
+    }
+
+    /// <summary>
+    /// Move images into a catalog's gallery, at its end (null = make them unassigned). An image leaving a catalog stops
+    /// being that catalog's cover, backdrop or section cover. The result can put everything back (<see cref="UndoMove"/>).
+    /// </summary>
+    public ImageMove MoveImages(IReadOnlyCollection<long> imageIds, long? catalogId, long profileId) => db.Tx((c, t) =>
+    {
+        var move = new ImageMove();
+        var rows = c.Query<GalleryImage>("SELECT * FROM gallery_images WHERE id IN @imageIds", new { imageIds }, t).ToDictionary(r => r.Id);
+        var pos = catalogId is null ? 0
+            : c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM gallery_images WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var now = Db.Now();
+        foreach (var id in imageIds.Distinct())
+        {
+            if (!rows.TryGetValue(id, out var row) || row.CatalogId == catalogId) continue;
+            move.Images.Add((id, row.CatalogId, row.Position));
+            if (row.CatalogId is long old)
+            {
+                var rel = row.Path;
+                foreach (var col in new[] { "cover_path", "backdrop_path" })
+                    if (c.Execute($"UPDATE catalogs SET {col}=NULL WHERE id=@old AND {col}=@rel", new { old, rel }, t) > 0)
+                        move.Cleared.Add(("catalogs", old, col, rel));
+                foreach (var sid in c.Query<long>("SELECT id FROM sections WHERE catalog_id=@old AND cover_path=@rel", new { old, rel }, t).ToList())
+                {
+                    c.Execute("UPDATE sections SET cover_path=NULL WHERE id=@sid", new { sid }, t);
+                    move.Cleared.Add(("sections", sid, "cover_path", rel));
+                }
+                c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@old", new { old, now }, t);
+            }
+            c.Execute("UPDATE gallery_images SET catalog_id=@catalogId, profile_id=@profileId, position=@p WHERE id=@id",
+                new { catalogId, profileId, p = catalogId is null ? 0 : ++pos, id }, t);
+        }
+        if (catalogId is not null && move.Images.Count > 0) c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now }, t);
+        return move;
+    });
+
+    /// <summary>Put images back where a <see cref="MoveImages"/> found them, covers included.</summary>
+    public void UndoMove(ImageMove move) => db.Tx((c, t) =>
+    {
+        foreach (var (id, from, position) in move.Images)
+            c.Execute("UPDATE gallery_images SET catalog_id=@from, position=@position WHERE id=@id", new { id, from, position }, t);
+        foreach (var (table, id, column, path) in move.Cleared)
+        {
+            var known = (table == "catalogs" && column is "cover_path" or "backdrop_path") || (table == "sections" && column == "cover_path");
+            if (known) c.Execute($"UPDATE {table} SET {column}=@path WHERE id=@id AND {column} IS NULL", new { id, path }, t);
+        }
+    });
+
+    /// <summary>Store measured pixel sizes (-1 marks a file that could not be read).</summary>
+    public void SetImageSizes(IReadOnlyCollection<(long Id, int Width, int Height)> sizes)
+    {
+        if (sizes.Count == 0) return;
+        db.Tx((c, t) =>
+        {
+            foreach (var (id, width, height) in sizes)
+                c.Execute("UPDATE gallery_images SET width=@width, height=@height WHERE id=@id", new { id, width, height }, t);
+        });
     }
 
     /// <summary>Copy picked image files into the asset store (assets/cat&lt;id&gt;/) and append them to the gallery.</summary>

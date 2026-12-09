@@ -1,0 +1,129 @@
+<UserControl x:Class="BasicMedia.Desktop.Views.AssignPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+             xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
+             Width="304">
+    <UserControl.Resources>
+        <DataTemplate DataType="{x:Type vm:AssignHeader}">
+            <TextBlock Text="{Binding Title}" Style="{StaticResource Caption}" Margin="10,12,0,6" />
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type vm:AssignCreateRow}">
+            <Border x:Name="bd" CornerRadius="9" Padding="10,9" Margin="0,4,0,1" Cursor="Hand" Background="Transparent"
+                    BorderBrush="{DynamicResource B.Border}" BorderThickness="1" MouseLeftButtonUp="Create_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{DynamicResource B.Accent}"
+                               VerticalAlignment="Center" Margin="0,0,9,0" />
+                    <TextBlock Text="{Binding Text}" Foreground="{DynamicResource B.Accent}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="230" />
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="bd" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.Hover}" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type vm:AssignTargetVM}">
+            <Border x:Name="bd" CornerRadius="9" Padding="7,5" Margin="0,1" Cursor="Hand" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"
+                    AllowDrop="True" MouseLeftButtonUp="Target_Click" DragEnter="Target_DragOver" DragOver="Target_DragOver" DragLeave="Target_DragLeave" Drop="Target_Drop"
+                    ToolTip="{Binding Name}" ToolTipService.InitialShowDelay="900">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <c:CoverView x:Name="cover" Width="30" Height="40" Radius="5" Margin="0,0,10,0" Source="{Binding Cover}" Fallback="{Binding Fallback}"
+                                 Initials="{Binding Initials}"
+                                 Visibility="{Binding DataContext.Covers, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Vis}}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Meta}" Style="{StaticResource Mute}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                    </StackPanel>
+                    <!-- where the selection already is -->
+                    <Border x:Name="state" Grid.Column="2" Style="{StaticResource SoftPill}" VerticalAlignment="Center" Margin="0,0,2,0"
+                            Visibility="{Binding HasState, Converter={StaticResource Vis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="stateIcon" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="10" Margin="0,0,4,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource B.TextDim}" />
+                            <TextBlock x:Name="stateText" Text="{Binding StateText}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource B.TextDim}" />
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="open" Grid.Column="3" Style="{StaticResource BtnIcon}" Padding="5" c:Ui.Icon="&#xE8A7;" Opacity="0"
+                            ToolTip="Open this catalog" Click="Open_Click" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="bd" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.Hover}" />
+                    <Setter TargetName="open" Property="Opacity" Value="1" />
+                </Trigger>
+                <DataTrigger Binding="{Binding AllIn}" Value="True">
+                    <Setter TargetName="state" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                    <Setter TargetName="stateIcon" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                    <Setter TargetName="stateText" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsTop}" Value="True">
+                    <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource B.AccentSoft2}" />
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                    <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource B.Accent}" />
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Border Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1,0,0,0">
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="14,14,14,8">
+                <Grid>
+                    <TextBlock Text="File into" Style="{StaticResource H3}" VerticalAlignment="Center" />
+                    <Button HorizontalAlignment="Right" Style="{StaticResource BtnIcon}" Padding="5" c:Ui.Icon="&#xE711;" ToolTip="Hide this strip"
+                            Click="Hide_Click" />
+                </Grid>
+                <TextBlock x:Name="HintText" Text="{Binding Hint}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,4,0,10" />
+
+                <Border Style="{StaticResource SegmentHost}" Margin="0,0,0,8" HorizontalAlignment="Stretch"
+                        Visibility="{Binding CatalogsOnly, Converter={StaticResource Vis}, ConverterParameter=not}">
+                    <UniformGrid Rows="1">
+                        <RadioButton Style="{StaticResource Segment}" HorizontalContentAlignment="Center"
+                                     IsChecked="{Binding Kind, Converter={StaticResource Eq}, ConverterParameter=catalog}">
+                            <TextBlock><Run Text="Catalogs" /><Run Text="  " /><Run Text="{Binding CatalogCount, Mode=OneWay}" Foreground="{DynamicResource B.TextMute}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton Style="{StaticResource Segment}" HorizontalContentAlignment="Center"
+                                     IsChecked="{Binding Kind, Converter={StaticResource Eq}, ConverterParameter=playlist}">
+                            <TextBlock><Run Text="Playlists" /><Run Text="  " /><Run Text="{Binding PlaylistCount, Mode=OneWay}" Foreground="{DynamicResource B.TextMute}" /></TextBlock>
+                        </RadioButton>
+                    </UniformGrid>
+                </Border>
+
+                <TextBox x:Name="SearchBox" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Find or create… (Ctrl+K)"
+                         Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="Search_KeyDown" />
+
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding SortLabel}" Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="2,0,0,0"
+                               Visibility="{Binding ShowCategory, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                    <ComboBox ItemsSource="{Binding CategoryChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding CategoryId}"
+                              ToolTip="Category" Visibility="{Binding ShowCategory, Converter={StaticResource Vis}}" />
+                    <Button Grid.Column="1" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8CB;" Margin="6,0,0,0" Click="Sort_Click"
+                            ToolTip="{Binding SortLabel}" />
+                    <ToggleButton Grid.Column="2" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8B9;" Margin="4,0,0,0" IsChecked="{Binding Covers}"
+                                  ToolTip="Show covers" />
+                </Grid>
+            </StackPanel>
+
+            <!-- no bottom padding: it would clip the end of a virtualizing list (see CLAUDE.md, WPF traps) -->
+            <ItemsControl x:Name="List" Style="{StaticResource RowList}" ItemsSource="{Binding Rows}" Padding="8,0,8,0" />
+        </DockPanel>
+    </Border>
+</UserControl>

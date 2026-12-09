@@ -175,30 +175,32 @@ public partial class CatalogView : UserControl
 
     // ---- gallery ------------------------------------------------------------------------------------
 
-    private async void Gallery_Click(object sender, MouseButtonEventArgs e)
+    private void Gallery_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: GalleryImage g } || _vm is not { } vm) return;
-        var maxW = Math.Max(420, ActualWidth - 160);
-        var maxH = Math.Max(300, ActualHeight - 230);
-        var img = new Image { Stretch = Stretch.Uniform, MaxWidth = maxW, MaxHeight = maxH, HorizontalAlignment = HorizontalAlignment.Center };
-        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        var panel = new StackPanel();
-        panel.Children.Add(img);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
-        Action<bool>? close = null;
-        Button Act(string text, string glyph, Action a)
-        {
-            var b = new Button { Content = text, Margin = new Thickness(4, 0, 4, 0) };
-            Ui.SetIcon(b, glyph);
-            b.Click += (_, _) => { a(); close?.Invoke(true); };
-            return b;
-        }
-        row.Children.Add(Act("Use as cover", Glyph.Photo, () => vm.SetCover(g.Path)));
-        row.Children.Add(Act("Use as backdrop", Glyph.Palette, () => vm.SetBackdrop(g.Path)));
-        panel.Children.Add(row);
-        var shown = Dialogs.Show("Image", panel, "Close", null, width: Math.Min(maxW + 60, 1400), closer: c => close = c);
-        img.Source = await ImageLoader.LoadAsync(g.Path, (int)maxW, (int)maxH, CancellationToken.None);
-        await shown;
+        if (sender is FrameworkElement { DataContext: GalleryImage g }) ShowGallery(g, slideshow: false);
+    }
+
+    private void GallerySlideshow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm?.Gallery.FirstOrDefault() is { } g) ShowGallery(g, slideshow: true);
+    }
+
+    /// <summary>The catalog's pictures in the full-window viewer, from <paramref name="start"/>.</summary>
+    private void ShowGallery(GalleryImage start, bool slideshow)
+    {
+        if (_vm is not { } vm) return;
+        var list = vm.Gallery.ToList();
+        static GalleryImage Of(ViewerImage i) => (GalleryImage)i.Tag!;
+        ImageViewer.Show(list.Select(g => new ViewerImage(g.Path, g.FileName, vm.Catalog?.Name, g)).ToList(), list.IndexOf(start),
+        [
+            new("Use as cover", Glyph.Photo, i => { vm.SetCover(Of(i).Path); ShellVM.Instance.Toast("Cover set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
+            new("Use as backdrop", Glyph.Palette, i => { vm.SetBackdrop(Of(i).Path); ShellVM.Instance.Toast("Backdrop set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
+            new("Delete", Glyph.Delete, async i =>
+            {
+                await vm.DeleteImage(Of(i));
+                return vm.Gallery.Contains(Of(i)) ? ViewerAfter.Stay : ViewerAfter.Removed;
+            }, Danger: true),
+        ], slideshow);
     }
 
     private void Gallery_Menu(object sender, MouseButtonEventArgs e)
@@ -338,7 +340,7 @@ public partial class CatalogView : UserControl
             many || vm.IsPlaylist ? null : Menus.Item("Use as spotlight", Glyph.Sparkle, () => vm.SetSpotlight(c)),
             Menus.Sep(),
             many ? null : c.IsWeb
-                ? Menus.Item("Open in the browser", Glyph.OpenExternal, () => WebLinksVM.OpenExternal(c.Location ?? ""))
+                ? Menus.Item("Open in the browser", Glyph.OpenExternal, () => LinkActions.OpenExternal(c.Location ?? ""))
                 : Menus.Item("Show in Explorer", Glyph.Folder, () => Reveal(c.Location)),
             many ? null : Menus.Item(c.IsWeb ? "Copy link" : "Copy path", Glyph.Copy, () => CopyText(c.Location)),
             Menus.Item(many ? $"Copy {targets.Count} clips to…" : "Copy to another catalog…", Glyph.Copy, () => _ = CopyTo(targets)),

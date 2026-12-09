@@ -83,6 +83,57 @@ public sealed class ClipRepo(Db db, AppPaths paths)
         return n;
     });
 
+    /// <summary>File links into a catalog, skipping links it already has. Returns the new clips' ids (for undo).</summary>
+    public List<long> AssignWebItems(long catalogId, IReadOnlyCollection<long> webItemIds) => db.Tx((c, t) =>
+    {
+        var have = c.Query<long>("SELECT web_item_id FROM items WHERE catalog_id=@catalogId AND web_item_id IN @webItemIds",
+            new { catalogId, webItemIds }, t).ToHashSet();
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var now = Db.Now();
+        var added = new List<long>();
+        foreach (var wid in webItemIds.Distinct())
+        {
+            if (!have.Add(wid)) continue;
+            var url = c.ExecuteScalar<string?>("SELECT url FROM web_items WHERE id=@wid", new { wid }, t);
+            if (url is null) continue;
+            added.Add(c.ExecuteScalar<long>("""
+                INSERT INTO items(catalog_id, position, source_type, web_item_id, url, added_at)
+                VALUES(@catalogId, @pos, 'url', @wid, @url, @now) RETURNING id
+                """, new { catalogId, pos = ++pos, wid, url, now }, t));
+        }
+        if (added.Count > 0) c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now }, t);
+        return added;
+    });
+
+    /// <summary>File local files into a catalog, skipping files it already has. Returns the new clips' ids (for undo).</summary>
+    public List<long> AssignFiles(long catalogId, IReadOnlyCollection<string> paths) => db.Tx((c, t) =>
+    {
+        var have = c.Query<string>("SELECT path FROM items WHERE catalog_id=@catalogId AND path IS NOT NULL", new { catalogId }, t)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var now = Db.Now();
+        var added = new List<long>();
+        foreach (var f in paths)
+        {
+            var full = Path.GetFullPath(f);
+            if (!have.Add(full)) continue;
+            added.Add(c.ExecuteScalar<long>("""
+                INSERT INTO items(catalog_id, position, source_type, path, title, added_at)
+                VALUES(@catalogId, @pos, 'file', @full, @title, @now) RETURNING id
+                """, new { catalogId, pos = ++pos, full, title = Path.GetFileName(full), now }, t));
+        }
+        if (added.Count > 0) c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now }, t);
+        return added;
+    });
+
+    /// <summary>The clips that play these links (to delete them properly, screenshots included, before the links go).</summary>
+    public List<long> ItemsForLinks(IReadOnlyCollection<long> webItemIds)
+    {
+        if (webItemIds.Count == 0) return [];
+        using var c = db.Open();
+        return c.Query<long>("SELECT id FROM items WHERE web_item_id IN @webItemIds", new { webItemIds }).ToList();
+    }
+
     // ---- editing --------------------------------------------------------------------------------
 
     public void Patch(long itemId, ClipPatch p) => Bulk([itemId], p);

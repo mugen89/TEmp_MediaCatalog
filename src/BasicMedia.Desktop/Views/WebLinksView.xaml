@@ -3,7 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
              xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
-             xmlns:v="clr-namespace:BasicMedia.Desktop.Views">
+             xmlns:v="clr-namespace:BasicMedia.Desktop.Views"
+             xmlns:glob="clr-namespace:System.Globalization;assembly=System.Runtime"
+             PreviewKeyDown="Page_KeyDown">
+    <Grid>
+    <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+    <Border Grid.Column="1" Visibility="{Binding ShowStrip, Converter={StaticResource Vis}}">
+        <v:AssignPanel DataContext="{Binding Assign}" />
+    </Border>
     <Grid Margin="28,22,28,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -18,8 +28,12 @@
                 <TextBlock Text="Web links" Style="{StaticResource H1}" />
                 <TextBlock Text="{Binding Summary}" Style="{StaticResource Dim}" Margin="1,4,0,0" />
             </StackPanel>
-            <Button x:Name="AddSelectedBtn" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE710;"
-                    Click="AddSelected_Click" Visibility="Collapsed" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="AddSelectedBtn" Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE8B9;" Click="AddSelected_Click" Visibility="Collapsed"
+                        ToolTip="Pick a catalog for the selected links (Ctrl+K)" />
+                <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8A0;" IsChecked="{Binding ShowStrip}" Margin="8,0,0,0"
+                              ToolTip="Show the catalogs strip, to file what you select (Ctrl+K)" />
+            </StackPanel>
         </Grid>
 
         <!-- add a link -->
@@ -48,10 +62,22 @@
             <Border Style="{StaticResource SegmentHost}" Margin="0,0,10,6">
                 <StackPanel Orientation="Horizontal">
                     <RadioButton Style="{StaticResource Segment}" Content="All" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=all}" />
-                    <RadioButton Style="{StaticResource Segment}" Content="Inbox" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=web1}" />
-                    <RadioButton Style="{StaticResource Segment}" Content="Dump" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=web2}" />
+                    <RadioButton Style="{StaticResource Segment}" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=web1}"
+                                 ToolTip="Where new links land">
+                        <TextBlock><Run Text="Inbox" /><Run Text="  " /><Run Text="{Binding InboxCount, Mode=OneWay, StringFormat=N0, ConverterCulture={x:Static glob:CultureInfo.CurrentCulture}}" Foreground="{DynamicResource B.TextMute}" /></TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Segment}" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=dump}"
+                                 ToolTip="Links waiting to be filed into catalogs (the Dump page shows them with your dumped files)">
+                        <TextBlock><Run Text="Dump" /><Run Text="  " /><Run Text="{Binding DumpCount, Mode=OneWay, StringFormat=N0, ConverterCulture={x:Static glob:CultureInfo.CurrentCulture}}" Foreground="{DynamicResource B.TextMute}" /></TextBlock>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Segment}" IsChecked="{Binding Bucket, Converter={StaticResource Eq}, ConverterParameter=web2}"
+                                 Visibility="{Binding ShowWeb2, Converter={StaticResource Vis}}" ToolTip="The Docker app's second shelf">
+                        <TextBlock><Run Text="Web 2" /><Run Text="  " /><Run Text="{Binding Web2Count, Mode=OneWay, StringFormat=N0, ConverterCulture={x:Static glob:CultureInfo.CurrentCulture}}" Foreground="{DynamicResource B.TextMute}" /></TextBlock>
+                    </RadioButton>
                 </StackPanel>
             </Border>
+            <ToggleButton Style="{StaticResource Chip}" Content="Not in a catalog" c:Ui.Icon="&#xE71C;" IsChecked="{Binding UnfiledOnly}" Margin="0,0,8,6"
+                          ToolTip="Only links no catalog or playlist of this profile has" />
             <ToggleButton Style="{StaticResource Chip}" Content="Problems only" c:Ui.Icon="&#xE7BA;" IsChecked="{Binding ErrorsOnly}" Margin="0,0,10,6" />
             <TextBlock Text="Double-click to play · Ctrl/Shift-click to select several" Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="4,0,0,6" />
         </WrapPanel>
@@ -59,12 +85,15 @@
         <!-- list -->
         <ListBox x:Name="List" Grid.Row="3" ItemsSource="{Binding Items}" SelectionMode="Extended" Background="Transparent" BorderThickness="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                 VirtualizingPanel.ScrollUnit="Pixel" Padding="0,0,0,24" SelectionChanged="List_SelectionChanged">
+                 VirtualizingPanel.ScrollUnit="Pixel" SelectionChanged="List_SelectionChanged">
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem" BasedOn="{StaticResource RowItem}">
                     <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
                     <EventSetter Event="MouseDoubleClick" Handler="Row_DoubleClick" />
                     <EventSetter Event="MouseRightButtonUp" Handler="Row_Menu" />
+                    <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Row_Down" />
+                    <EventSetter Event="MouseMove" Handler="Row_Move" />
+                    <EventSetter Event="PreviewMouseLeftButtonUp" Handler="Row_Up" />
                 </Style>
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
@@ -96,7 +125,8 @@
                                 <Border Style="{StaticResource SoftPill}" Margin="0,0,6,0" Visibility="{Binding HasEmbed, Converter={StaticResource Vis}}">
                                     <TextBlock Text="CUSTOM EMBED" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource B.Accent}" />
                                 </Border>
-                                <TextBlock Text="{Binding UsedText}" Style="{StaticResource Mute}" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock x:Name="used" Text="{Binding UsedText}" Style="{StaticResource Mute}" FontSize="11" VerticalAlignment="Center" MaxWidth="260"
+                                           ToolTip="{Binding UsedTip}" />
                                 <TextBlock Text="  ·  " Style="{StaticResource Mute}" FontSize="11" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding BucketLabel}" Style="{StaticResource Mute}" FontSize="11" VerticalAlignment="Center" />
                                 <TextBlock Text="  ·  " Style="{StaticResource Mute}" FontSize="11" VerticalAlignment="Center" />
@@ -111,6 +141,11 @@
                             <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="More_Click" />
                         </StackPanel>
                     </Grid>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Filed}" Value="True">
+                            <Setter TargetName="used" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
@@ -123,5 +158,6 @@
             <TextBlock Text="Paste links above, or import a list from a file. Links live in the profile's library and can be added to any number of catalogs."
                        Foreground="{DynamicResource B.TextDim}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" Margin="0,6,0,0" />
         </StackPanel>
+    </Grid>
     </Grid>
 </UserControl>

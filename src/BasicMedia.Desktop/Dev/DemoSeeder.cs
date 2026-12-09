@@ -77,6 +77,8 @@ public static class DemoSeeder
                      })
                 lib.Web.Add(pid, url, title);
 
+            Dump(pid, neon, rivers, deep);
+
             Directory.CreateDirectory(Path.Combine(_media, "Film Club"));
             lib.Folders.AddFolder(pid, _media, "Demo media");
             foreach (var f in lib.Folders.Folders(pid)) new LibraryScanner(lib).Scan(f);
@@ -130,6 +132,66 @@ public static class DemoSeeder
             var blender = Catalog(pid, "3D in a Weekend", design, rating: 0, tags: ["3d"], description: null);
             Module(blender, 1, "Day one", ["The interface", "Modeling a mug", "Materials"], done: 0);
             Module(blender, 2, "Day two", ["Lights", "Camera", "Rendering"], done: 0);
+        }
+
+        /// <summary>
+        /// The Dump and the Gallery's loose pictures: links waiting to be filed (two already are, one page is gone, one
+        /// address is there twice), files on the Dump (one is missing on purpose) and pictures not in a catalog.
+        /// </summary>
+        private void Dump(long pid, long neon, long rivers, long deep)
+        {
+            var links = new (string Url, string? Title, string Status, double Duration)[]
+            {
+                ("https://example.com/watch/lighthouse-keepers", "The lighthouse keepers", "ready", 1460),
+                ("https://example.com/watch/night-ferry", "Night ferry crossing", "ready", 812),
+                ("https://example.org/talks/building-miniatures", "Building miniatures for film", "ready", 2290),
+                ("https://example.net/clips/rain-on-glass", "Rain on glass, one hour", "ready", 3600),
+                ("https://example.com/watch/old-observatory", "Inside an old observatory", "ready", 1745),
+                ("https://example.org/shorts/paper-boats", "Paper boats (short film)", "ready", 640),
+                ("https://example.com/watch/removed-video", null, "error", 0),
+                ("https://example.net/clips/harbor-lights", "Harbor lights", "ready", 420),
+                ("http://www.example.net/clips/harbor-lights/", "Harbor lights", "ready", 420),
+                ("https://example.com/watch/dunes-at-dusk", "Dunes at dusk, a timelapse", "ready", 980),
+                ("https://example.org/shorts/kite-festival", "Kite festival", "ready", 515),
+                ("https://example.com/watch/tram-line-nine", "Tram line nine, end to end", "ready", 2710),
+            };
+            var (ids, _) = lib.Web.AddMany(pid, links.Select(l => l.Url), Shelves.Dump);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                if (lib.Web.Get(ids[i]) is not { } w) continue;
+                (w.Title, w.Status, w.Duration) = (links[i].Title, links[i].Status, links[i].Duration);
+                w.Error = w.Status == "error" ? "The page is gone (404)" : null;
+                w.LastCheck = Db.Now(); // read already: no network while screenshotting
+                if (i % 4 != 3 && w.Status != "error") w.Thumbnail = Picture($"demo/web-{w.Id}.jpg", 480, 270, Next());
+                lib.Web.Update(w);
+            }
+            lib.Clips.AssignWebItems(neon, [ids[1], ids[4]]);
+            lib.Clips.AssignWebItems(deep, [ids[4], ids[9]]);
+
+            var (spare, _) = lib.Web.AddMany(pid, ["https://example.org/talks/sound-design", "https://example.net/clips/city-at-night"], Shelves.Web2);
+            foreach (var (id, title) in spare.Zip(new[] { "Sound design for small films", "City at night" }))
+                if (lib.Web.Get(id) is { } w)
+                {
+                    (w.Title, w.Status, w.Duration, w.LastCheck) = (title, "ready", 1320, Db.Now());
+                    lib.Web.Update(w);
+                }
+
+            var dir = Path.Combine(_media, "Dump");
+            Directory.CreateDirectory(dir);
+            var files = new[] { "Street parade.mp4", "Interview, raw.mp4", "Field recording.mp3" }.Select(n => Path.Combine(dir, n)).ToList();
+            foreach (var f in files) if (!File.Exists(f)) File.WriteAllBytes(f, []);
+            lib.Dump.Mark(pid, files.Append(Path.Combine(dir, "Moved away.mp4")));
+            lib.Clips.AssignFiles(rivers, [Path.GetFullPath(files[0])]);
+
+            Directory.CreateDirectory(_src);
+            var loose = new (int W, int H)[] { (1600, 900), (800, 1200), (1000, 1000), (2400, 800), (900, 1350), (1280, 720), (1200, 1500) }
+                .Select((s, i) =>
+                {
+                    var f = Path.Combine(_src, $"loose-{i + 1}.jpg");
+                    Draw(f, s.W, s.H, Next());
+                    return f;
+                }).ToList();
+            lib.Catalogs.AddUnassignedImages(pid, loose);
         }
 
         // ---------------- helpers ----------------

@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows.Media;
+using BasicMedia.Core.Data;
 using BasicMedia.Core.Models;
 using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Infrastructure;
@@ -20,7 +20,7 @@ public sealed partial class WebLinkVM : ObservableObject
     public long Id => Item.Id;
     public string Title => string.IsNullOrWhiteSpace(Item.Title) ? Item.Url : Item.Title!;
     public string Url => Item.Url;
-    public string Provider => (Item.Provider ?? Core.Data.WebRepo.ProviderOf(Item.Url)).ToUpperInvariant();
+    public string Provider => (Item.Provider ?? WebRepo.ProviderOf(Item.Url)).ToUpperInvariant();
     public string? Thumb => Item.Thumbnail;
     public Brush Fallback { get; }
     public string DurationText => DurationConverter.Format(Item.Duration);
@@ -29,9 +29,13 @@ public sealed partial class WebLinkVM : ObservableObject
     public bool IsError => Item.Status == "error";
     public bool HasEmbed => !string.IsNullOrWhiteSpace(Item.EmbedHtml);
     public int UsedIn => Item.UsedIn;
-    public string UsedText => Item.UsedIn == 0 ? "not in a catalog" : $"in {Item.UsedIn} catalog{(Item.UsedIn == 1 ? "" : "s")}";
-    public string Added => Core.Data.Iso.Ago(Item.CreatedAt);
-    public string BucketLabel => Item.Bucket == "web2" ? "Dump" : "Inbox";
+    /// <summary>The profile's catalogs and playlists that have this link.</summary>
+    public IReadOnlyList<CatalogRef> In { get; private set; } = [];
+    public bool Filed => In.Count > 0;
+    public string UsedText => In.Count switch { 0 => "not in a catalog", 1 => $"in “{In[0].Name}”", _ => $"in {In.Count} catalogs" };
+    public string UsedTip => In.Count == 0 ? "No catalog or playlist of this profile has this link" : "In " + string.Join(", ", In.Select(c => c.Name));
+    public string Added => Iso.Ago(Item.CreatedAt);
+    public string BucketLabel => Shelves.Label(Item.Bucket);
 
     [ObservableProperty] private string _playMode;
     [ObservableProperty] private bool _isSelected;
@@ -49,6 +53,16 @@ public sealed partial class WebLinkVM : ObservableObject
         OnPropertyChanged(string.Empty);
     }
 
+    public void SetIn(IReadOnlyList<CatalogRef> list)
+    {
+        if (In.Count == 0 && list.Count == 0) return;
+        In = list;
+        OnPropertyChanged(nameof(In));
+        OnPropertyChanged(nameof(Filed));
+        OnPropertyChanged(nameof(UsedText));
+        OnPropertyChanged(nameof(UsedTip));
+    }
+
     public Clip ToClip() => new()
     {
         Id = 0, SourceType = "url", WebItemId = Item.Id, Url = Item.Url, Title = Item.Title, WTitle = Item.Title, WUrl = Item.Url,
@@ -56,49 +70,180 @@ public sealed partial class WebLinkVM : ObservableObject
     };
 }
 
-/// <summary>The profile's web-link library (links can be used by many catalogs).</summary>
-public sealed partial class WebLinksVM : PageVM
+/// <summary>The profile's web-link library (links can be used by many catalogs), on its shelves: Inbox, Dump, Web 2.</summary>
+public sealed partial class WebLinksVM : PageVM, IAssignHost
 {
     public override string NavKey => "web";
     public override string Title => "Web links";
 
     private List<WebLinkVM> _all = [];
+    private List<WebLinkVM> _selection = [];
+    private readonly bool _ready;
     public ObservableCollection<WebLinkVM> Items { get; } = [];
+
+    public WebLinksVM()
+    {
+        _showStrip = Prefs.Flag("web.strip", true);
+        Assign = new AssignPanelVM(this);
+        Assign.HideRequested += (_, _) => ShowStrip = false;
+        _ready = true;
+    }
+
+    public AssignPanelVM Assign { get; }
+
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _bucket = "all";
     [ObservableProperty] private string _newUrl = "";
     [ObservableProperty] private string _summary = "";
     [ObservableProperty] private bool _errorsOnly;
+    [ObservableProperty] private bool _unfiledOnly;
+    [ObservableProperty] private bool _showStrip;
+    [ObservableProperty] private int _inboxCount;
+    [ObservableProperty] private int _dumpCount;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowWeb2))] private int _web2Count;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelection))] private int _selectedCount;
 
-    public static readonly (string Value, string Label)[] Modes =
-        [("auto", "Auto"), ("direct", "Direct stream"), ("embed", "Embed player"), ("page", "Site page"), ("external", "Browser")];
-    public IEnumerable<KeyValuePair<string, string>> ModeChoices => Modes.Select(m => new KeyValuePair<string, string>(m.Value, m.Label));
+    /// <summary>Web 2 is the Docker app's second shelf: shown when it has links.</summary>
+    public bool ShowWeb2 => Web2Count > 0 || Bucket == Shelves.Web2;
+    public bool HasSelection => SelectedCount > 0;
+
+    public IEnumerable<KeyValuePair<string, string>> ModeChoices => LinkActions.Modes.Select(m => new KeyValuePair<string, string>(m.Value, m.Label));
 
     public override async Task ActivateAsync()
     {
+        LinkProber.Probed -= OnProbed;
+        LinkProber.Probed += OnProbed;
+        await ReloadAsync();
+        await Assign.LoadAsync();
+        LinkProber.Probe(_all.Where(w => WebProbe.Due(w.Item)).Select(w => w.Id));
+    }
+
+    public override void Deactivate() => LinkProber.Probed -= OnProbed;
+
+    private async Task ReloadAsync()
+    {
         var pid = ProfileId;
-        var items = await Task.Run(() => Lib.Web.ForProfile(pid));
-        _all = items.Select(w => new WebLinkVM(w)).ToList();
+        var (items, inLinks) = await Task.Run(() => (Lib.Web.ForProfile(pid), Lib.Web.CatalogsOfLinks(pid)));
+        var old = _all.ToDictionary(w => w.Id);
+        _all = items.Select(w =>
+        {
+            if (old.TryGetValue(w.Id, out var vm)) vm.Refresh(w);
+            else vm = new WebLinkVM(w);
+            vm.SetIn(inLinks.TryGetValue(w.Id, out var cats) ? cats : []);
+            return vm;
+        }).ToList();
         Apply();
-        Probe(_all.Where(w => WebProbe.Due(w.Item)).Select(w => w.Id));
+    }
+
+    private async Task RefreshMembershipAsync()
+    {
+        var pid = ProfileId;
+        var inLinks = await Task.Run(() => Lib.Web.CatalogsOfLinks(pid));
+        foreach (var w in _all) w.SetIn(inLinks.TryGetValue(w.Id, out var cats) ? cats : []);
+        if (UnfiledOnly) Apply();
+        Assign.OnSelection();
+        Shell.RefreshDumpCount();
+    }
+
+    private void OnProbed(WebItem w)
+    {
+        if (_all.FirstOrDefault(x => x.Id == w.Id) is not { } vm) return;
+        WebRepo.CopyDetails(w, vm.Item);
+        vm.Refresh(vm.Item);
     }
 
     partial void OnSearchChanged(string value) => Apply();
-    partial void OnBucketChanged(string value) => Apply();
+    partial void OnBucketChanged(string value) { OnPropertyChanged(nameof(ShowWeb2)); Apply(); }
     partial void OnErrorsOnlyChanged(bool value) => Apply();
+    partial void OnUnfiledOnlyChanged(bool value) => Apply();
+    partial void OnShowStripChanged(bool value) { if (_ready) Prefs.Set("web.strip", value); }
 
     private void Apply()
     {
+        InboxCount = _all.Count(w => w.Item.Bucket == Shelves.Inbox);
+        DumpCount = _all.Count(w => w.Item.Bucket == Shelves.Dump);
+        Web2Count = _all.Count(w => w.Item.Bucket == Shelves.Web2);
         IEnumerable<WebLinkVM> q = _all;
         if (Bucket != "all") q = q.Where(w => w.Item.Bucket == Bucket);
         if (ErrorsOnly) q = q.Where(w => w.IsError);
+        if (UnfiledOnly) q = q.Where(w => !w.Filed);
         var s = Search.Trim();
         if (s.Length > 0) q = q.Where(w => w.Title.Contains(s, StringComparison.CurrentCultureIgnoreCase) || w.Url.Contains(s, StringComparison.OrdinalIgnoreCase) || w.Provider.Contains(s, StringComparison.OrdinalIgnoreCase));
         var list = q.ToList();
-        Items.Clear();
-        foreach (var w in list) Items.Add(w);
-        Summary = list.Count == _all.Count ? $"{_all.Count} links" : $"{list.Count} of {_all.Count} links";
+        Sync(Items, list);
+        Summary = list.Count == _all.Count ? LinkActions.Count(_all.Count, "link", "links") : $"{list.Count:N0} of {LinkActions.Count(_all.Count, "link", "links")}";
     }
+
+    /// <summary>
+    /// Make the shown list match <paramref name="next"/> by removing and inserting only what changed, so the list keeps
+    /// its scroll position and selection (filters keep the order, so that is enough; else it is rebuilt).
+    /// </summary>
+    private static void Sync(ObservableCollection<WebLinkVM> target, List<WebLinkVM> next)
+    {
+        var keep = next.ToHashSet();
+        for (var i = target.Count - 1; i >= 0; i--)
+            if (!keep.Contains(target[i])) target.RemoveAt(i);
+        var have = target.ToHashSet();
+        var j = 0;
+        foreach (var x in next)
+        {
+            if (j < target.Count && ReferenceEquals(target[j], x)) { j++; continue; }
+            if (have.Contains(x)) { Rebuild(); return; }
+            target.Insert(j++, x);
+        }
+        return;
+
+        void Rebuild()
+        {
+            target.Clear();
+            foreach (var x in next) target.Add(x);
+        }
+    }
+
+    /// <summary>The list's selection (the view tells), for the strip and the menus.</summary>
+    public void SetSelection(List<WebLinkVM> selection)
+    {
+        _selection = selection;
+        SelectedCount = selection.Count;
+        AssignSelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---- IAssignHost ----------------------------------------------------------------------------------
+
+    public int AssignCount => _selection.Count;
+    public string AssignNoun => LinkActions.Count(_selection.Count, "link", "links");
+    public bool CatalogsOnly => false;
+    public event EventHandler? AssignSelectionChanged;
+
+    public Dictionary<long, int> Membership()
+    {
+        var map = new Dictionary<long, int>();
+        foreach (var w in _selection)
+            foreach (var c in w.In) map[c.Id] = map.GetValueOrDefault(c.Id) + 1;
+        return map;
+    }
+
+    public async Task<AssignOutcome> AssignAsync(CatalogRef target)
+    {
+        var ids = _selection.Select(w => w.Id).ToList();
+        var made = await Task.Run(() => Lib.Clips.AssignWebItems(target.Id, ids));
+        foreach (var w in _selection.Where(w => w.In.All(c => c.Id != target.Id))) w.Item.UsedIn++;
+        await RefreshMembershipAsync();
+        return new AssignOutcome(made.Count, ids.Count - made.Count, LinkActions.Count(made.Count, "link", "links"), "Added",
+            made.Count == 0 ? null : async () =>
+            {
+                await Task.Run(() => Lib.Clips.Delete(made));
+                await ReloadAsync();
+                Assign.OnSelection();
+                Shell.RefreshDumpCount();
+                Shell.Toast("Taken back out", "ok");
+            });
+    }
+
+    [RelayCommand]
+    private void ToggleStrip() => ShowStrip = !ShowStrip;
+
+    // ---- adding ---------------------------------------------------------------------------------------
 
     /// <summary>Adds every link in the box: one address, or any text with many in it.</summary>
     [RelayCommand]
@@ -146,64 +291,31 @@ public sealed partial class WebLinksVM : PageVM
         if (links.Count > 0) await AddLinks(links);
     }
 
-    /// <summary>Adds links to the profile's library (those already there are skipped), then reads their details in the background.</summary>
+    /// <summary>Adds links to the profile's Inbox (those already in the library are skipped), then reads their details in the background.</summary>
     public async Task AddLinks(IReadOnlyList<string> links)
     {
         var pid = ProfileId;
         var (added, existing) = await Task.Run(() => Lib.Web.AddMany(pid, links));
-        var already = existing == 0 ? "" : $", {existing} already in the library";
+        var already = existing.Count == 0 ? "" : $", {existing.Count:N0} already in the library";
         Shell.Toast(added.Count switch
         {
-            0 when existing == 1 => "That link is already in the library",
-            0 => $"All {existing} links are already in the library",
+            0 when existing.Count == 1 => "That link is already in the library",
+            0 => $"All {existing.Count:N0} links are already in the library",
             1 => $"Link added{already}",
-            _ => $"{added.Count} links added{already}",
+            _ => $"{added.Count:N0} links added{already}",
         }, added.Count > 0 ? "ok" : "info");
-        await ActivateAsync();
+        await ReloadAsync();
+        LinkProber.Probe(added);
     }
 
-    // ---- link details (title, picture, length), read from each page ----------------------
-
-    private static readonly SemaphoreSlim ProbeGate = new(3);
-    private static readonly HashSet<long> Probing = [];
-
-    private void Probe(IEnumerable<long> ids, bool refresh = false)
-    {
-        if (!App.Online) return;
-        foreach (var id in ids)
-            if (Probing.Add(id)) _ = ProbeOne(id, refresh);
-    }
-
-    private async Task ProbeOne(long id, bool refresh)
-    {
-        try
-        {
-            var item = await Task.Run(async () =>
-            {
-                await ProbeGate.WaitAsync();
-                try
-                {
-                    if (Lib.Web.Get(id) is not { } w) return null;
-                    await WebProbe.FillAsync(w, refresh);
-                    Lib.Web.Update(w);
-                    return w;
-                }
-                finally { ProbeGate.Release(); }
-            });
-            if (item is null) return;
-            item.UsedIn = _all.FirstOrDefault(x => x.Id == id)?.UsedIn ?? 0;
-            _all.FirstOrDefault(x => x.Id == id)?.Refresh(item);
-        }
-        catch (Exception e) { App.Log(e); }
-        finally { Probing.Remove(id); }
-    }
+    // ---- what can be done with links ------------------------------------------------------------------
 
     /// <summary>Reads the links' pages again (title, picture, length; a gone page shows as a problem).</summary>
     public void RefreshDetails(IReadOnlyList<WebLinkVM> links)
     {
         if (!App.Online) { Shell.Toast("The app runs offline", "error"); return; }
-        Probe(links.Select(l => l.Id), refresh: true);
-        Shell.Toast(links.Count == 1 ? "Reading the page again…" : $"Reading {links.Count} pages again…");
+        LinkProber.Probe(links.Select(l => l.Id), refresh: true);
+        Shell.Toast(links.Count == 1 ? "Reading the page again…" : $"Reading {links.Count:N0} pages again…");
     }
 
     public void Play(WebLinkVM w)
@@ -212,61 +324,55 @@ public sealed partial class WebLinksVM : PageVM
         PlayerWindow.Play(queue, Items.IndexOf(w), null);
     }
 
-    public static void OpenExternal(string url)
-    {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception e) { ShellVM.Instance.Toast($"Could not open the browser: {e.Message}", "error"); }
-    }
-
     public async Task Edit(WebLinkVM w)
     {
-        var item = w.Item;
-        var f = new Form();
-        var title = f.Text("Title", item.Title);
-        var url = f.Text("URL", item.Url);
-        var mode = f.Combo("Play with", Modes.Select(m => (m.Value, m.Label)), item.PlayMode,
-            "Auto tries: downloaded copy → custom embed → embed rule → direct stream (yt-dlp) → the site's page.");
-        var embed = f.Text("Custom embed HTML", item.EmbedHtml, "<iframe src=…> or <video src=…>", multiline: true,
-            hint: "For sites with their own embed code. Used by Auto and Embed modes.");
-        var headers = f.Text("Extra HTTP headers (JSON)", item.Headers, "{\"Referer\": \"https://…\"}");
-        var bucket = f.Combo("Shelf", [("web1", "Inbox"), ("web2", "Dump")], item.Bucket);
-        if (!await Dialogs.Show("Edit link", f.Panel, "Save", width: 600)) return;
-        item.Title = string.IsNullOrWhiteSpace(title()) ? null : title().Trim();
-        if (!string.IsNullOrWhiteSpace(url())) item.Url = url().Trim();
-        item.PlayMode = mode() ?? "auto";
-        item.EmbedHtml = string.IsNullOrWhiteSpace(embed()) ? null : embed().Trim();
-        item.Headers = string.IsNullOrWhiteSpace(headers()) ? null : headers().Trim();
-        item.Bucket = bucket() ?? "web1";
-        Lib.Web.Update(item);
-        w.Refresh(item);
-        w.PlayMode = item.PlayMode;
-    }
-
-    public async Task Delete(WebLinkVM w)
-    {
-        var used = w.UsedIn > 0 ? $" It is used by {w.UsedIn} catalog clip{(w.UsedIn == 1 ? "" : "s")}, which are removed too." : "";
-        if (!await Dialogs.Confirm("Delete this link?", $"“{w.Title}” is removed from the library.{used}")) return;
-        Lib.Web.Delete(w.Id);
-        _all.Remove(w);
-        Items.Remove(w);
-    }
-
-    public void MoveBucket(WebLinkVM w)
-    {
-        w.Item.Bucket = w.Item.Bucket == "web2" ? "web1" : "web2";
-        Lib.Web.Update(w.Item);
+        var bucket = w.Item.Bucket;
+        if (!await LinkActions.EditAsync(w.Item)) return;
         w.Refresh(w.Item);
-        Apply();
+        w.PlayMode = w.Item.PlayMode;
+        if (w.Item.Bucket != bucket) { Apply(); Shell.RefreshDumpCount(); }
     }
 
+    public async Task Delete(IReadOnlyList<WebLinkVM> links)
+    {
+        if (!await LinkActions.DeleteAsync(links.Select(l => l.Item).ToList(), links.Sum(l => l.UsedIn))) return;
+        var gone = links.ToHashSet();
+        _all.RemoveAll(gone.Contains);
+        Apply();
+        Shell.RefreshDumpCount();
+    }
+
+    /// <summary>Put links on another shelf (catalogs keep using them). Can be undone.</summary>
+    public async Task MoveTo(IReadOnlyList<WebLinkVM> links, string bucket)
+    {
+        var from = links.Where(l => l.Item.Bucket != bucket).GroupBy(l => l.Item.Bucket).ToDictionary(g => g.Key, g => g.ToList());
+        var ids = from.Values.SelectMany(l => l).Select(l => l.Id).ToList();
+        if (ids.Count == 0) return;
+        await Task.Run(() => Lib.Web.MoveTo(ids, bucket));
+        foreach (var l in from.Values.SelectMany(l => l)) { l.Item.Bucket = bucket; l.Item.Position = 0; l.Refresh(l.Item); }
+        Apply();
+        Shell.RefreshDumpCount();
+        Shell.Toast($"Moved {LinkActions.Count(ids.Count, "link", "links")} to {ShelfName(bucket)}", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => { foreach (var (b, list) in from) Lib.Web.MoveTo(list.Select(l => l.Id).ToList(), b); });
+            foreach (var (b, list) in from)
+                foreach (var l in list) { l.Item.Bucket = b; l.Refresh(l.Item); }
+            Apply();
+            Shell.RefreshDumpCount();
+        });
+    }
+
+    public static string ShelfName(string bucket) => bucket switch { Shelves.Inbox => "the Inbox", Shelves.Dump => "the Dump", _ => "Web 2" };
+
+    /// <summary>File links with the catalog picker (when the strip is hidden).</summary>
     public async Task AddToCatalog(IReadOnlyList<WebLinkVM> links)
     {
         if (links.Count == 0) return;
-        var target = await CatalogPicker.PickAsync(ProfileId, $"Add {links.Count} link{(links.Count == 1 ? "" : "s")} to…");
+        var target = await CatalogPicker.PickAsync(ProfileId, $"Add {LinkActions.Count(links.Count, "link", "links")} to…");
         if (target is null) return;
-        Lib.Clips.AddWebItems(target.Value.Id, links.Select(l => l.Id));
-        Shell.Toast($"Added to “{target.Value.Name}”", "ok");
-        await ActivateAsync();
+        var made = Lib.Clips.AssignWebItems(target.Value.Id, links.Select(l => l.Id).ToList());
+        Shell.Toast(made.Count == 0 ? $"Already in “{target.Value.Name}”" : $"Added {LinkActions.Count(made.Count, "link", "links")} to “{target.Value.Name}”", "ok");
+        await RefreshMembershipAsync();
     }
 }
 
@@ -286,7 +392,7 @@ public static class CatalogPicker
             var n = newName().Trim();
             if (n.Length == 0) { ShellVM.Instance.Toast("Enter a name for the new catalog.", "error"); return null; }
             try { return (lib.Catalogs.Create(profileId, n), n); }
-            catch (Core.Data.DuplicateNameException e) { ShellVM.Instance.Toast(e.Message, "error"); return null; }
+            catch (DuplicateNameException e) { ShellVM.Instance.Toast(e.Message, "error"); return null; }
         }
         return long.TryParse(pick(), out var id) ? (id, cats.First(c => c.Id == id).Name) : null;
     }

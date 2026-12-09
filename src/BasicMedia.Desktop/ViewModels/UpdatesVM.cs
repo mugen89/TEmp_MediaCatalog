@@ -306,7 +306,7 @@ public sealed partial class UpdatesVM : ObservableObject
     private void OpenReleasePage()
     {
         var url = Available?.PageUrl is { Length: > 0 } u ? u : UpdateService.IsFeedFile(Repo) || Repo.Length == 0 ? null : $"https://github.com/{Repo}/releases";
-        if (url is not null) WebLinksVM.OpenExternal(url);
+        if (url is not null) LinkActions.OpenExternal(url);
     }
 
     /// <summary>After a restart: report how the last update went and tidy the update folder (keeps the newest backup).</summary>

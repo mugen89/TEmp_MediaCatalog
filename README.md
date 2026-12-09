@@ -11,12 +11,22 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   films, one for series and one for tutorials. A profile can have an optional PIN, a theme and a default page style.
 - **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
   ratings, favorites, watched state with resume, a journal and a spotlight.
+- **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
+  so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and three sizes. Click a
+  picture to view it full-window with next/previous and a slideshow; drag pictures in from Explorer to add them.
+- **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
+  links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
+  duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
+  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**).
+- **File into… strip.** A panel on the right of the Gallery, the Dump and Web links: pick where the selection goes.
+  Search it (Ctrl+K, arrows, Enter), see recent targets and where the selection already is, create a catalog or
+  playlist from the search text, or drag the selection onto a target. Every filing can be undone from its message.
 - **Three page styles.** You can override the style per category and per catalog.
   - *General*: a thumbnail grid or list.
   - *Series*: seasons, the next episode, watched marks.
   - *Course*: modules, lessons with checkboxes, course progress.
 - **Web links from any site.** Paste one link or many at once: a list, notes, a chat, a page's source. Every link in
-  the text is added once. **Import…** reads the links from a text, CSV, HTML or Excel file. Each link's title, picture
+  the text is added once. Links sit on three shelves, as in the web app: Inbox, Dump and Web 2. **Import…** reads the links from a text, CSV, HTML or Excel file. Each link's title, picture
   and length are read from its page. Choose how a link plays:
   - the media file directly (MP4, WebM, HLS `.m3u8` streams…), found by yt-dlp or in the page's own details;
   - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own);
@@ -92,7 +102,7 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`. The `-filed` and `-undo` shots file things into catalogs in the library given by `--data`. |
 | `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,

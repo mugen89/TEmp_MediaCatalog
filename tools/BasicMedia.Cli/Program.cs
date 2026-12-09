@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using BasicMedia.Core;
 using BasicMedia.Core.Import;
+using BasicMedia.Core.Models;
 using Dapper;
 
 // bmcli — maintenance and test tool for BasicMedia Desktop's library (same Data folder rules as the app).
@@ -152,6 +153,12 @@ int Check()
         }
         Console.WriteLine($"  clips={clips} links={web} watched={watched} favorite={fav} rated={rated} shots={shots} sections={sections} gallery={gallery} tagged catalogs={tagged}");
         Console.WriteLine($"  covers={covers} (missing files {missingCover}); continue={lib.Clips.Smart(p.Id, "continue").Count} edits={lib.Clips.Edits(p.Id).Count} web library={lib.Web.ForProfile(p.Id).Count}");
+        var page = lib.Catalogs.ProfileGallery(p.Id);
+        _ = lib.Web.CatalogsOfLinks(p.Id);
+        _ = lib.Dump.CatalogsOfFiles(p.Id);
+        Console.WriteLine($"  gallery page={page.Count} (not in a catalog {page.Count(g => !g.IsAssigned)}, not measured {page.Count(g => g.Width == 0)}); " +
+                          $"shelves inbox={lib.Web.ForProfile(p.Id, Shelves.Inbox).Count} dump={lib.Web.ForProfile(p.Id, Shelves.Dump).Count} web2={lib.Web.ForProfile(p.Id, Shelves.Web2).Count}; " +
+                          $"dumped files={lib.Dump.Files(p.Id).Count}; unfiled on the Dump={lib.Dump.UnfiledCount(p.Id)}");
         var first = cards.FirstOrDefault();
         if (first is not null) Console.WriteLine($"  effective page style of first catalog: {lib.Catalogs.EffectivePageStyle(first.Id)}");
     }

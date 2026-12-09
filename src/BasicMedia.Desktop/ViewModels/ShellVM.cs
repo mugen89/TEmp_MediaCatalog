@@ -17,16 +17,22 @@ public abstract partial class PageVM : ObservableObject
     public virtual string Title => "";
     /// <summary>Reload data when navigated to (also on Back).</summary>
     public virtual Task ActivateAsync() => Task.CompletedTask;
+    /// <summary>Navigated away from (the page may come back with Back): let go of app-wide events.</summary>
+    public virtual void Deactivate() { }
 
     protected static Library Lib => App.Lib;
     protected static ShellVM Shell => ShellVM.Instance;
     protected static long ProfileId => Shell.Profile?.Id ?? 0;
 }
 
-public sealed partial class ToastVM(string text, string kind) : ObservableObject
+public sealed partial class ToastVM(string text, string kind, string? actionText = null, Func<Task>? action = null) : ObservableObject
 {
     public string Text { get; } = text;
     public string Kind { get; } = kind;
+    /// <summary>An optional button on the toast ("Undo").</summary>
+    public string? ActionText { get; } = actionText;
+    public Func<Task>? Action { get; } = action;
+    public bool HasAction => Action is not null;
     public string Icon => Kind switch { "error" => Controls.Glyph.Warning, "ok" => Controls.Glyph.Check, _ => Controls.Glyph.Info };
 }
 
@@ -44,6 +50,10 @@ public sealed partial class ShellVM : ObservableObject
     private PageVM? _page;
 
     [ObservableProperty] private string _nav = "home";
+
+    /// <summary>Links and files on the Dump that no catalog uses yet (the sidebar badge).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DumpBadge))] private int _dumpUnfiled;
+    public string? DumpBadge => DumpUnfiled > 0 ? DumpUnfiled.ToString("N0") : null;
 
     public ObservableCollection<ToastVM> Toasts { get; } = [];
     public bool HasProfile => Profile is not null;
@@ -110,8 +120,22 @@ public sealed partial class ShellVM : ObservableObject
         Profile = Lib.Profiles.Get(p.Id);
         ApplyTheme();
         _back.Clear();
+        DumpUnfiled = 0;
+        RefreshDumpCount();
         Go(new HomeVM("catalog"), push: false);
         return true;
+    }
+
+    /// <summary>Re-count the Dump's unfiled links and files for the badge (in the background).</summary>
+    public async void RefreshDumpCount()
+    {
+        if (Profile is not { } p) return;
+        try
+        {
+            var n = await Task.Run(() => Lib.Dump.UnfiledCount(p.Id));
+            if (Profile?.Id == p.Id) DumpUnfiled = n;
+        }
+        catch (Exception e) { App.Log(e); }
     }
 
     /// <summary>Profile theme override, else the app theme.</summary>
@@ -125,6 +149,7 @@ public sealed partial class ShellVM : ObservableObject
 
     public void Go(PageVM page, bool push = true)
     {
+        Page?.Deactivate();
         if (push && Page is not null) _back.Push(Page);
         Page = page;
         Nav = page.NavKey;
@@ -134,6 +159,7 @@ public sealed partial class ShellVM : ObservableObject
 
     private async Task SafeActivate(PageVM page)
     {
+        RefreshDumpCount();
         try { await page.ActivateAsync(); }
         catch (Exception e) { App.Log(e); Toast($"Could not load: {e.Message}", "error"); }
     }
@@ -143,6 +169,7 @@ public sealed partial class ShellVM : ObservableObject
     {
         if (_back.Count == 0) return;
         var p = _back.Pop();
+        Page?.Deactivate();
         Page = p;
         Nav = p.NavKey;
         OnPropertyChanged(nameof(CanGoBack));
@@ -158,6 +185,8 @@ public sealed partial class ShellVM : ObservableObject
         {
             "playlists" => new HomeVM("playlist"),
             "web" => new WebLinksVM(),
+            "dump" => new DumpVM(),
+            "gallery" => new GalleryVM(),
             "folders" => new FoldersVM(),
             "import" => new ImportVM(),
             "settings" => new SettingsVM(),
@@ -171,16 +200,28 @@ public sealed partial class ShellVM : ObservableObject
     [RelayCommand]
     private void SwitchProfile() => ShowProfiles();
 
-    public void Toast(string text, string kind = "info")
+    public void Toast(string text, string kind = "info") => Toast(text, kind, null, null);
+
+    /// <summary>A toast with a button (e.g. "Undo") that runs <paramref name="action"/>; it stays a little longer.</summary>
+    public void Toast(string text, string kind, string? actionText, Func<Task>? action)
     {
-        var t = new ToastVM(text, kind);
+        var t = new ToastVM(text, kind, actionText, action);
         Toasts.Add(t);
         while (Toasts.Count > 4) Toasts.RemoveAt(0);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(kind == "error" ? 6 : 3.5) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(action is not null ? 8 : kind == "error" ? 6 : 3.5) };
         timer.Tick += (_, _) => { timer.Stop(); Toasts.Remove(t); };
         timer.Start();
     }
 
     [RelayCommand]
     private void DismissToast(ToastVM t) => Toasts.Remove(t);
+
+    [RelayCommand]
+    private async Task RunToastAction(ToastVM t)
+    {
+        Toasts.Remove(t);
+        if (t.Action is null) return;
+        try { await t.Action(); }
+        catch (Exception e) { App.Log(e); Toast($"That did not work: {e.Message}", "error"); }
+    }
 }

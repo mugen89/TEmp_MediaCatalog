@@ -52,14 +52,18 @@ public static class ImageLoader
 
     public static bool IsUrl(string s) => s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
-    private static string Key(string src, int w, int h) => $"{src}|{Bucket(w)}x{Bucket(h)}";
+    private static string Key(string src, int w, int h, bool fit = false) => $"{src}|{Bucket(w)}x{Bucket(h)}{(fit ? "|fit" : "")}";
     private static int Bucket(int v) => v <= 0 ? 0 : (int)(Math.Ceiling(v / 64.0) * 64);
 
-    public static BitmapSource? TryGet(string src, int w, int h)
+    public static BitmapSource? TryGet(string src, int w, int h) => Get(Key(src, w, h));
+
+    public static BitmapSource? TryGetFit(string src, int w, int h) => Get(Key(src, w, h, fit: true));
+
+    private static BitmapSource? Get(string key)
     {
         lock (Sync)
         {
-            if (!Index.TryGetValue(Key(src, w, h), out var node)) return null;
+            if (!Index.TryGetValue(key, out var node)) return null;
             Lru.Remove(node);
             Lru.AddFirst(node);
             return node.Value.Bmp;
@@ -67,9 +71,15 @@ public static class ImageLoader
     }
 
     /// <summary>Load an image decoded to cover a w×h box (device pixels). Returns null when unavailable.</summary>
-    public static async Task<BitmapSource?> LoadAsync(string src, int w, int h, CancellationToken ct = default)
+    public static Task<BitmapSource?> LoadAsync(string src, int w, int h, CancellationToken ct = default) => Load(src, w, h, false, ct);
+
+    /// <summary>Load an image decoded to fit inside a w×h box, never larger than the file (the full-window viewer).</summary>
+    public static Task<BitmapSource?> LoadFitAsync(string src, int w, int h, CancellationToken ct = default) => Load(src, w, h, true, ct);
+
+    private static async Task<BitmapSource?> Load(string src, int w, int h, bool fit, CancellationToken ct)
     {
-        if (TryGet(src, w, h) is { } hit) return hit;
+        var key = Key(src, w, h, fit);
+        if (Get(key) is { } hit) return hit;
         Interlocked.Increment(ref _pending);
         try
         {
@@ -82,8 +92,8 @@ public static class ImageLoader
             try
             {
                 ct.ThrowIfCancellationRequested();
-                var bmp = await Task.Run(() => Decode(file, w, h), ct);
-                if (bmp is not null) Add(Key(src, w, h), bmp);
+                var bmp = await Task.Run(() => Decode(file, w, h, fit), ct);
+                if (bmp is not null) Add(key, bmp);
                 return bmp;
             }
             finally { Gate.Release(); }
@@ -93,7 +103,20 @@ public static class ImageLoader
         finally { Interlocked.Decrement(ref _pending); }
     }
 
-    private static BitmapSource? Decode(string file, int w, int h)
+    /// <summary>The pixel size of an image file without decoding it, or null when it can't be read.</summary>
+    public static (int Width, int Height)? MeasureFile(string? file)
+    {
+        if (file is null || !File.Exists(file)) return null;
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 12);
+            var frame = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+            return frame.PixelWidth > 0 && frame.PixelHeight > 0 ? (frame.PixelWidth, frame.PixelHeight) : null;
+        }
+        catch { return null; }
+    }
+
+    private static BitmapSource? Decode(string file, int w, int h, bool fit = false)
     {
         using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
         int pw = 0, ph = 0;
@@ -111,8 +134,11 @@ public static class ImageLoader
         bi.StreamSource = fs;
         if (pw > 0 && ph > 0 && (w > 0 || h > 0))
         {
-            // Decode just big enough to cover the box (UniformToFill crops the rest).
-            var scale = Math.Max(w > 0 ? (double)w / pw : 0, h > 0 ? (double)h / ph : 0);
+            // Cover: decode just big enough to cover the box (UniformToFill crops the rest).
+            // Fit: just big enough to fill the box without cropping.
+            var sw = w > 0 ? (double)w / pw : double.MaxValue;
+            var sh = h > 0 ? (double)h / ph : double.MaxValue;
+            var scale = fit ? Math.Min(sw, sh) : Math.Max(w > 0 ? sw : 0, h > 0 ? sh : 0);
             if (scale < 1) bi.DecodePixelWidth = Math.Max(1, (int)Math.Ceiling(pw * scale));
         }
         else if (w > 0) bi.DecodePixelWidth = w;

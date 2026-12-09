@@ -149,8 +149,42 @@ public sealed class GalleryImage
     public string Path { get; set; } = "";
     public int Position { get; set; }
     public string? AddedAt { get; set; }
+    /// <summary>Pixel size: 0 = not measured yet, -1 = the file could not be read.</summary>
+    public int Width { get; set; }
+    public int Height { get; set; }
+    // joined from the catalog (the Gallery page)
     public string? CatalogName { get; set; }
+    public long? CategoryId { get; set; }
+    public string? CategoryName { get; set; }
+
+    public bool IsAssigned => CatalogId is not null;
+    public string FileName => System.IO.Path.GetFileName(Path);
 }
+
+/// <summary>
+/// The shelves a web link sits on. They come from the Docker app: Web (the inbox where new links land), Web 2 and the
+/// Dump, where links wait to be filed into catalogs. A shelf never changes which catalogs use a link.
+/// </summary>
+public static class Shelves
+{
+    public const string Inbox = "web1", Web2 = "web2", Dump = "dump";
+
+    public static string Label(string? bucket) => bucket switch { Dump => "Dump", Web2 => "Web 2", _ => "Inbox" };
+    public static bool IsValid(string? bucket) => bucket is Inbox or Web2 or Dump;
+}
+
+/// <summary>A local file put on the Dump (the Docker app's combined Dump of files and links).</summary>
+public sealed class DumpFile
+{
+    public string Path { get; set; } = "";
+    public long? ProfileId { get; set; }
+    public string Bucket { get; set; } = Shelves.Dump;
+    public int Position { get; set; }
+    public string? AddedAt { get; set; }
+}
+
+/// <summary>A catalog or playlist by id and name ("in: …" lines, the assign strip).</summary>
+public sealed record CatalogRef(long Id, string Name);
 
 /// <summary>A clip with everything a catalog page shows (web-link fields joined live).</summary>
 public sealed class Clip

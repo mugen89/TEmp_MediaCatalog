@@ -42,6 +42,7 @@ public partial class FoldersView : UserControl
         [
             f.File.Kind == "image" ? null : Menus.Item("Play", Glyph.Play, () => vm.Play(f)),
             Menus.Item(sel.Count > 1 ? $"Add {sel.Count} files to a catalog…" : "Add to a catalog…", Glyph.Collection, () => _ = vm.AddToCatalog(sel)),
+            Menus.Item(sel.Count > 1 ? $"Put {sel.Count} files on the Dump" : "Put on the Dump", Glyph.Dump, () => _ = vm.SendToDump(sel)),
             Menus.Sep(),
             Menus.Item("Show in Explorer", Glyph.Folder, () => FoldersVM.Reveal(f)),
             Menus.Item("Copy path", Glyph.Copy, () =>
