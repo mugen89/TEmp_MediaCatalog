@@ -165,7 +165,7 @@ public static class DemoSeeder
                 if (i % 4 != 3 && w.Status != "error") w.Thumbnail = Picture($"demo/web-{w.Id}.jpg", 480, 270, Next());
                 lib.Web.Update(w);
             }
-            lib.Clips.AssignWebItems(neon, [ids[1], ids[4]]);
+            lib.Clips.AssignWebItems(neon, [ids[1], ids[4], ids[6]]); // the gone page too: dead links show amber
             lib.Clips.AssignWebItems(deep, [ids[4], ids[9]]);
 
             var (spare, _) = lib.Web.AddMany(pid, ["https://example.org/talks/sound-design", "https://example.net/clips/city-at-night"], Shelves.Web2);

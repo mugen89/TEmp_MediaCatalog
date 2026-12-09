@@ -51,6 +51,8 @@ public sealed partial class DumpEntryVM : ObservableObject
     /// <summary>Set for a file that is not where it was (moved, deleted, or its drive is not connected).</summary>
     public bool Missing { get; set; }
     public bool IsError => IsLink ? Link!.Status == "error" : Missing;
+    /// <summary>Links wear the red link frame (see the LinkFrame style); dead ones are amber.</summary>
+    public bool IsDeadLink => IsLink && Link!.Status == "error";
     public string? Problem => IsLink ? Link!.Status == "error" ? Link.Error ?? "The page could not be read" : null : Missing ? "The file is not there" : null;
     public bool IsPending => IsLink && Link!.Status == "pending";
 
@@ -86,7 +88,7 @@ public sealed partial class DumpEntryVM : ObservableObject
     public void Refresh(WebItem w)
     {
         Link = w;
-        foreach (var p in new[] { nameof(Link), nameof(Title), nameof(Thumb), nameof(Badge), nameof(HasDuration), nameof(DurationText), nameof(IsError), nameof(Problem), nameof(IsPending), nameof(Url), nameof(Sub) })
+        foreach (var p in new[] { nameof(Link), nameof(Title), nameof(Thumb), nameof(Badge), nameof(HasDuration), nameof(DurationText), nameof(IsError), nameof(IsDeadLink), nameof(Problem), nameof(IsPending), nameof(Url), nameof(Sub) })
             OnPropertyChanged(p);
     }
 
@@ -599,6 +601,13 @@ public sealed partial class DumpVM : PageVM, IAssignHost
         if (files.Count > 0) await TakeOffAsync(files);
         else await ReloadAsync();
         Shell.RefreshDumpCount();
+    }
+
+    /// <summary>Deletes the files themselves (Recycle Bin) after asking; their clips leave every catalog too.</summary>
+    public async Task DeleteFilesFromDiskAsync(IReadOnlyList<DumpEntryVM> entries)
+    {
+        var paths = entries.Where(e => e.IsFile).Select(e => e.File!.Path).ToList();
+        if ((await FileActions.DeleteFromDiskAsync(paths)).Count > 0) await ReloadAsync();
     }
 
     [RelayCommand]

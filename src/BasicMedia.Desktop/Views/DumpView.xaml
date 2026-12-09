@@ -136,13 +136,14 @@
                                 Visibility="{Binding HasDuration, Converter={StaticResource Vis}}">
                             <TextBlock Text="{Binding DurationText}" FontSize="10" Foreground="White" />
                         </Border>
+                        <Border CornerRadius="7" Style="{StaticResource LinkFrame}" />
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Sub}" Style="{StaticResource Mute}" Margin="0,2,0,0" />
                         <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                            <Border Style="{StaticResource SoftPill}" Margin="0,0,6,0">
-                                <TextBlock Text="{Binding Badge}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource B.TextDim}" />
+                            <Border x:Name="badge" Style="{StaticResource SoftPill}" Margin="0,0,6,0">
+                                <TextBlock x:Name="badgeText" Text="{Binding Badge}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource B.TextDim}" />
                             </Border>
                             <Border Style="{StaticResource SoftPill}" Margin="0,0,6,0" Background="{DynamicResource B.DangerSoft}" ToolTip="{Binding Problem}"
                                     Visibility="{Binding IsError, Converter={StaticResource Vis}}">
@@ -186,6 +187,13 @@
                     <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
                     <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource B.AccentSoft2}" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding Entry.IsLink}" Value="True">
+                    <Setter TargetName="badge" Property="Background" Value="{StaticResource LinkRed}" />
+                    <Setter TargetName="badgeText" Property="Foreground" Value="White" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Entry.IsDeadLink}" Value="True">
+                    <Setter TargetName="badge" Property="Background" Value="{StaticResource LinkDead}" />
+                </DataTrigger>
                 <!-- hidden, not collapsed: the catalog pills of all lines stay in one column -->
                 <DataTrigger Binding="{Binding Entry.Playable}" Value="False">
                     <Setter TargetName="playBtn" Property="Visibility" Value="Hidden" />
@@ -203,7 +211,7 @@
                 <StackPanel>
                     <Grid Height="{Binding DataContext.ThumbHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
                         <c:CoverView Source="{Binding Thumb}" Fallback="{Binding Fallback}" Initials="{Binding Icon}" IsIcon="True" Radius="8" />
-                        <Border Style="{StaticResource Pill}" Margin="6" VerticalAlignment="Top">
+                        <Border Style="{StaticResource BadgePill}" Margin="6" VerticalAlignment="Top">
                             <TextBlock Text="{Binding Badge}" FontSize="9" FontWeight="Bold" Foreground="White" />
                         </Border>
                         <Border Style="{StaticResource Pill}" Margin="6" HorizontalAlignment="Right" VerticalAlignment="Bottom"
@@ -218,6 +226,7 @@
                                 ToolTip="{Binding Problem}" Visibility="{Binding IsError, Converter={StaticResource Vis}}">
                             <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="White" />
                         </Border>
+                        <Border CornerRadius="8" Style="{StaticResource LinkFrame}" />
                     </Grid>
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap" MaxHeight="36"
                                TextTrimming="CharacterEllipsis" Margin="2,7,2,0" LineHeight="18" />

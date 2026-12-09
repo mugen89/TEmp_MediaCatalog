@@ -13,6 +13,13 @@ public static class Dialogs
 {
     public static Grid? Layer { get; set; }
     public static int OpenCount => Layer?.Children.Count ?? 0;
+    private static readonly List<Action<bool>> Closers = [];
+
+    /// <summary>Cancels every open dialog (used by dev screenshots between shots).</summary>
+    public static void CloseAll()
+    {
+        foreach (var close in Closers.ToList()) close(false);
+    }
 
     /// <param name="closer">Receives a function that closes the dialog from code (true = OK).</param>
     public static Task<bool> Show(string title, UIElement body, string ok = "OK", string? cancel = "Cancel", bool danger = false,
@@ -68,9 +75,11 @@ public static class Dialogs
             if (result && validate is not null && !validate()) return;
             Layer.Children.Remove(frame);
             if (Layer.Children.Count == 0) Layer.Visibility = Visibility.Collapsed;
+            Closers.Remove(Close);
             tcs.TrySetResult(result);
         }
         closer?.Invoke(Close);
+        Closers.Add(Close);
 
         if (cancel is not null)
         {

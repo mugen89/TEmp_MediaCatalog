@@ -20,6 +20,8 @@ public sealed class AppPaths
     public string ThumbCacheDir => Path.Combine(CacheDir, "thumbs");
     public string WebThumbCacheDir => Path.Combine(CacheDir, "web");
     public string LogsDir => Path.Combine(DataDir, "logs");
+    /// <summary>Copies of the library taken before big changes (made only when needed).</summary>
+    public string BackupsDir => Path.Combine(DataDir, "backups");
     /// <summary>Optional bundled tools (ffmpeg.exe, ffprobe.exe, yt-dlp.exe) next to the app.</summary>
     public string ToolsDir => Path.Combine(AppDir, "Tools");
 

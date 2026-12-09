@@ -10,7 +10,12 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **Profiles.** Each profile is its own space with its own categories, catalogs, links and folders, for example one for
   films, one for series and one for tutorials. A profile can have an optional PIN, a theme and a default page style.
 - **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
-  ratings, favorites, watched state with resume, a journal and a spotlight.
+  ratings, favorites, watched state with resume, a journal and a spotlight. Links wear a red frame and a red badge so
+  they stand apart from files (amber when the page is gone), here, on the Dump and on Home.
+- **Continue watching** on Home: clips you are partway through. **Clear** empties the strip, and right-click takes one
+  clip off; resume positions are kept, and playing a clip again brings it back.
+- **Files stay where they are.** A clip is a shortcut to its file. **Delete the file from disk…** (on a clip, a Dump
+  file or a Folders file) sends the original to the Recycle Bin and removes every clip that played it.
 - **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
   so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and three sizes. Click a
   picture to view it full-window with next/previous and a slideshow; drag pictures in from Explorer to add them.
@@ -44,6 +49,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - Light: Daylight, Mint and Paper.
 - **Portable.** The library, images and caches live in the `Data` folder next to `BasicMedia.exe`. Copy the folder to
   move everything.
+- **Developer tools** (Settings): **Remove all files…** takes every file out of the library (file clips, the Dump's
+  files and, if you tick it, the folder list) in all profiles, to connect files again from scratch. Links stay, files on
+  disk are not touched, and a copy of the library is saved in `Dataackups` first.
 - **Updates from GitHub Releases.** Each package is verified with SHA-256, and a failed install rolls back.
 
 ## Install
@@ -102,7 +110,7 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`. The `-filed` and `-undo` shots file things into catalogs in the library given by `--data`. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `home-cleared`, `catalog-end`. The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
 | `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,

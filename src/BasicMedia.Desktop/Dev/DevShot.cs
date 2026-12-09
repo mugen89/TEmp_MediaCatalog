@@ -22,7 +22,8 @@ public static class DevShot
     public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings";
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
-    public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip";
+    public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
+                                     "settings-dev,settings-remove,home-cleared,catalog-end";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -63,6 +64,7 @@ public static class DevShot
                     Save(shell, file);
                     log.Add($"ok   {file}{(note is null ? "" : " | " + note)}");
                     ImageViewer.CloseCurrent();
+                    Infrastructure.Dialogs.CloseAll();
                 }
                 catch (Exception e)
                 {
@@ -108,6 +110,10 @@ public static class DevShot
         "dump-filed" => ("dump", "file-entry"),
         "dump-undo" => ("dump", "file-undo"),
         "web-strip" => ("web", "web-strip"),
+        "settings-dev" => ("settings", "scroll-end"),
+        "catalog-end" => ("catalog-general", "scroll-end"),
+        "settings-remove" => ("settings", "remove-files"),
+        "home-cleared" => ("home", "clear-continue"),
         _ => (shot, null),
     };
 
@@ -166,6 +172,39 @@ public static class DevShot
             case "web-strip" when page is WebLinksVM w:
                 w.Bucket = Core.Models.Shelves.Dump;
                 return "";
+            case "scroll-end" or "remove-files":
+            {
+                await Task.Delay(300); // counts and rows load in the background
+                if (Find<System.Windows.Controls.ScrollViewer>(Application.Current.MainWindow, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
+                    sv.ScrollToEnd();
+                if (page is not SettingsVM s) return extra == "scroll-end" ? "" : null;
+                if (extra == "remove-files") _ = s.RemoveAllFilesCommand.ExecuteAsync(null); // the dialog; closed after the shot
+                return s.FileRefsText;
+            }
+            case "clear-continue" when page is HomeVM h && h.ContinueClips.Count > 0:
+            {
+                var before = h.ContinueClips.Count;
+                await h.HideContinue();
+                var note = $"continue {before} -> {h.ContinueClips.Count}; toast: {shell.Toasts.LastOrDefault()?.Text}";
+                if (shell.Toasts.LastOrDefault(x => x.HasAction) is not { } toast) return note + "; no undo";
+                await shell.RunToastActionCommand.ExecuteAsync(toast);
+                await Task.Delay(300);
+                var back = h.ContinueClips.Count;
+                await h.HideContinue(); // leave it cleared for the picture
+                return note + $"; after undo {back}; cleared again {h.ContinueClips.Count}";
+            }
+        }
+        return null;
+    }
+
+    private static T? Find<T>(DependencyObject? root, Func<T, bool> match) where T : DependencyObject
+    {
+        if (root is null) return null;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T t && match(t)) return t;
+            if (Find(child, match) is { } found) return found;
         }
         return null;
     }

@@ -198,6 +198,13 @@ public sealed partial class FoldersVM : PageVM
         });
     }
 
+    /// <summary>Deletes the files themselves (Recycle Bin) after asking; clips that played them leave every catalog.</summary>
+    public async Task DeleteFromDisk(IReadOnlyList<MediaFileVM> files)
+    {
+        var gone = await FileActions.DeleteFromDiskAsync(files.Select(f => f.File.Path).ToList());
+        if (gone.Count > 0) await ActivateAsync(); // fresh counts; the file list reloads with the selection
+    }
+
     public async Task AddToCatalog(IReadOnlyList<MediaFileVM> files)
     {
         var media = files.Where(f => f.File.Kind != "image").ToList();

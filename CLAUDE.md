@@ -47,6 +47,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Schema v2 (the Gallery and the Dump): `gallery_images.width/height` (0 = not measured, -1 = unreadable; the Gallery
     page measures and saves them), unassigned images (`catalog_id` NULL, `profile_id` set, files in `assets/gallery/`),
     and `file_marks.profile_id` (dumped files belong to a profile).
+  - Schema v3: `items.continue_hidden` (taken off Continue watching; any progress save clears it). v1–v2 shipped in
+    0.3.0, so new columns need a new step.
+  - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
+    tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
+    `Backup` (SQLite online backup into `Dataackups`, taken before bulk removals). It never deletes a file on disk;
+    the Desktop's `FileActions.DeleteFromDiskAsync` does that, through the Recycle Bin (`SHFileOperation`).
   - Shelves (`Models.Shelves`): links sit on `web1` (Inbox), `dump` or `web2`, as in the web app; files on the Dump are
     `file_marks` rows with bucket `dump`. A shelf never changes which catalogs use a link. "Filed" means used by a
     catalog or playlist of the same profile.
@@ -80,6 +86,9 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   any UI.
 - `Theming/Palettes.cs` holds 11 palettes, applied as `B.*` brushes and `C.*` colors. Always use them with
   `DynamicResource`. `Theming/Controls.xaml` holds every style (Btn*, Card, Pill, Chip, Segment, RowList, …).
+  Links vs files: put a `LinkFrame` border over a thumbnail and use `BadgePill` for its badge; both read `IsLink` and
+  `IsDeadLink` from the item (`ClipVM`, `DumpEntryVM`). Red `LinkRed` #BE0000 and amber `LinkDead` #CA8A04 match the
+  container app.
 - Pages are one virtualized `ItemsControl` (style `RowList`) of mixed rows (`Views/ViewKit.cs`).
   - Row types: `PageRow`, `SectionRow`, `ClipRow`, `ClipLineRow`, `TileRow`, `EmptyRow`, `SpacerRow`.
   - `RowTemplateSelector` picks `Row.<kind>`, `Line.<kind>` or `Section.<kind>`.

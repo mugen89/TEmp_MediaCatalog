@@ -50,6 +50,8 @@ public partial class FoldersView : UserControl
                 try { Clipboard.SetText(string.Join(Environment.NewLine, sel.Select(s => s.File.Path))); ShellVM.Instance.Toast("Copied"); }
                 catch { ShellVM.Instance.Toast("The clipboard is busy, try again.", "error"); }
             }),
+            Menus.Sep(),
+            Menus.Item(sel.Count > 1 ? $"Delete {sel.Count} files from disk…" : "Delete the file from disk…", Glyph.Delete, () => _ = vm.DeleteFromDisk(sel)),
         ]);
     }
 

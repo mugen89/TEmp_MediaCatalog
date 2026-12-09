@@ -245,6 +245,8 @@ public partial class DumpView : UserControl
             Menus.Sep(),
             Menus.Item(files.Count == 0 ? "Move to the Inbox" : "Take off the Dump", Glyph.Layers, () => _ = vm.TakeOffAsync(sel)),
             links.Count > 0 ? Menus.Item(links.Count > 1 ? $"Delete {links.Count} links…" : "Delete link…", Glyph.Delete, () => _ = vm.RemoveAsync(links), gesture: "Del") : null,
+            files.Count > 0 ? Menus.Item(files.Count > 1 ? $"Delete {files.Count} files from disk…" : "Delete the file from disk…", Glyph.Delete,
+                () => _ = vm.DeleteFilesFromDiskAsync(files)) : null,
         ];
     }
 

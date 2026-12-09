@@ -691,6 +691,13 @@ public sealed partial class CatalogVM : PageVM
         await ActivateAsync();
     }
 
+    /// <summary>Deletes the files these clips play (Recycle Bin) after asking; the clips go from every catalog.</summary>
+    public async Task DeleteFromDisk(IReadOnlyCollection<ClipVM> clips)
+    {
+        var files = clips.Where(c => !c.IsWeb && !string.IsNullOrEmpty(c.Location)).Select(c => c.Location!).ToList();
+        if ((await FileActions.DeleteFromDiskAsync(files)).Count > 0) await ActivateAsync();
+    }
+
     public void Bulk(IReadOnlyCollection<ClipVM> clips, ClipPatch patch)
     {
         Lib.Clips.Bulk(clips.Select(c => c.Id).ToList(), patch);

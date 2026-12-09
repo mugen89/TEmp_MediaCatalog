@@ -289,6 +289,27 @@
                     <Button Content="Open the data folder" c:Ui.Icon="&#xE8B7;" Command="{Binding OpenDataFolderCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" />
                 </StackPanel>
             </Border>
+
+            <!-- ============ developer tools ============ -->
+            <TextBlock Text="Developer tools" Style="{StaticResource Section}" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Big one-off changes to the library. Each one asks first and saves a copy of the library before it changes anything."
+                               Style="{StaticResource Dim}" TextWrapping="Wrap" />
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Remove all files" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding FileRefsText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource BtnDanger}" Content="Remove all files…" c:Ui.Icon="&#xE74D;" VerticalAlignment="Center"
+                                Command="{Binding RemoveAllFilesCommand}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

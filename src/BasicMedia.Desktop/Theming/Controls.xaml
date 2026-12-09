@@ -61,6 +61,35 @@
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Left" />
     </Style>
+    <!-- ================= links vs files =================
+         Links (web pages) wear a red frame and a red badge, as in the container app; dead links are amber.
+         Both styles read IsLink / IsDeadLink from the item they show. -->
+    <SolidColorBrush x:Key="LinkRed" Color="#BE0000" />
+    <SolidColorBrush x:Key="LinkDead" Color="#CA8A04" />
+    <Style x:Key="LinkFrame" TargetType="Border">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsLink}" Value="True">
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="BorderBrush" Value="{StaticResource LinkRed}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsDeadLink}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource LinkDead}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="BadgePill" TargetType="Border" BasedOn="{StaticResource Pill}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsLink}" Value="True">
+                <Setter Property="Background" Value="{StaticResource LinkRed}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsDeadLink}" Value="True">
+                <Setter Property="Background" Value="{StaticResource LinkDead}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
     <Style x:Key="SoftPill" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource B.Surface3}" />
         <Setter Property="CornerRadius" Value="10" />

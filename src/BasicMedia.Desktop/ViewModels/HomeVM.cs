@@ -315,4 +315,28 @@ public sealed partial class HomeVM : PageVM
     }
 
     public void PlayContinue(ClipVM clip) => Player.PlayerWindow.Play([clip], 0, null);
+
+    public void OpenCatalogOf(ClipVM clip) => Shell.Go(new CatalogVM(clip.Clip.CatalogId));
+
+    /// <summary>
+    /// Takes clips off Continue watching: these, or every clip of the profile when <paramref name="clips"/> is null.
+    /// Resume positions stay, and playing a clip again brings it back. Can be undone.
+    /// </summary>
+    public async Task HideContinue(IReadOnlyCollection<ClipVM>? clips = null)
+    {
+        var pid = ProfileId;
+        var ids = clips?.Select(c => c.Id).ToList();
+        var hidden = await Task.Run(() => Lib.Clips.HideFromContinue(pid, ids));
+        if (hidden.Count == 0) return;
+        var gone = hidden.ToHashSet();
+        foreach (var c in ContinueClips.Where(c => gone.Contains(c.Id)).ToList()) ContinueClips.Remove(c);
+        Shell.Toast(clips is null ? "Cleared Continue watching" : "Taken off Continue watching", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => Lib.Clips.ShowInContinue(hidden));
+            await ActivateAsync();
+        });
+    }
+
+    [RelayCommand]
+    private Task ClearContinue() => HideContinue();
 }

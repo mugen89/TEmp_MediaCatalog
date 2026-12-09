@@ -358,5 +358,11 @@ internal static class Schema
         WHERE profile_id IS NULL AND (SELECT COUNT(*) FROM profiles) = 1;
         CREATE INDEX ix_file_marks_profile ON file_marks(profile_id, bucket);
         """,
+
+        // ---- v3: Continue watching can be cleared ---------------------------------------------------
+        """
+        -- A clip taken off Continue watching keeps its resume position; playing it again brings it back.
+        ALTER TABLE items ADD COLUMN continue_hidden INTEGER NOT NULL DEFAULT 0;
+        """,
     ];
 }

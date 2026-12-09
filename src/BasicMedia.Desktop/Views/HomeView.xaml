@@ -194,7 +194,12 @@
         <!-- continue watching strip -->
         <DataTemplate x:Key="Row.continue">
             <StackPanel DataContext="{Binding Page}" Margin="0,8,0,20">
-                <TextBlock Text="Continue watching" Style="{StaticResource H3}" Margin="2,0,0,10" />
+                <DockPanel Margin="2,0,0,10" LastChildFill="False">
+                    <TextBlock Text="Continue watching" Style="{StaticResource H3}" VerticalAlignment="Center" />
+                    <Button Style="{StaticResource BtnGhost}" Content="Clear" c:Ui.Icon="&#xE894;" Margin="12,0,0,0" Padding="8,3" VerticalAlignment="Center"
+                            Command="{Binding ClearContinueCommand}"
+                            ToolTip="Take everything off this strip. Resume positions are kept, and playing a clip again brings it back." />
+                </DockPanel>
                 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" v:Behave.WheelToParent="True" Padding="0,0,0,8">
                     <ItemsControl ItemsSource="{Binding ContinueClips}" Focusable="False">
                         <ItemsControl.ItemsPanel>
@@ -204,7 +209,8 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ClipVM}">
-                                <StackPanel x:Name="root" Width="224" Margin="0,0,14,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Continue_Click">
+                                <StackPanel x:Name="root" Width="224" Margin="0,0,14,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Continue_Click"
+                                            MouseRightButtonUp="Continue_Menu">
                                     <Grid Height="126">
                                         <c:CoverView Source="{Binding Thumb}" Fallback="{Binding Fallback}" Initials="{Binding FallbackGlyph}" IsIcon="True" Radius="10" />
                                         <Border Style="{StaticResource Pill}" Margin="7" HorizontalAlignment="Right" VerticalAlignment="Bottom"
@@ -212,6 +218,7 @@
                                             <TextBlock Text="{Binding DurationText}" FontSize="11" Foreground="White" />
                                         </Border>
                                         <ProgressBar VerticalAlignment="Bottom" Height="3" Margin="8,0,8,3" Maximum="1" Value="{Binding Progress, Mode=OneWay}" />
+                                        <Border CornerRadius="10" Style="{StaticResource LinkFrame}" />
                                         <Border x:Name="play" Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.Pill}" Opacity="0">
                                             <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="White"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0" />

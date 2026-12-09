@@ -27,6 +27,9 @@ public sealed partial class ClipVM : ObservableObject
 
     public long Id => Clip.Id;
     public bool IsWeb => Clip.IsWeb;
+    /// <summary>Links wear the red link frame (see the LinkFrame style); dead ones are amber.</summary>
+    public bool IsLink => Clip.IsWeb;
+    public bool IsDeadLink => Clip.IsWeb && Clip.WStatus == "error";
     public string? Thumb => Clip.CoverPath ?? (Clip.IsWeb ? Clip.WThumb : null);
     public Brush Fallback { get; }
     public string FallbackGlyph => IsWeb ? Glyph.Globe : Clip.IsAudio ? Glyph.Music : Glyph.Video;
@@ -75,6 +78,7 @@ public sealed partial class ClipVM : ObservableObject
         Rating = fresh.Rating;
         Progress = fresh.Progress;
         OnPropertyChanged(nameof(Thumb));
+        OnPropertyChanged(nameof(IsDeadLink));
         OnPropertyChanged(nameof(Note));
         OnPropertyChanged(nameof(Tags));
         OnPropertyChanged(nameof(DurationText));

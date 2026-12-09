@@ -111,6 +111,20 @@ public partial class HomeView : UserControl
         if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.PlayContinue(c);
     }
 
+    private void Continue_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ClipVM c } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe,
+        [
+            Menus.Item("Play", Glyph.Play, () => vm.PlayContinue(c)),
+            Menus.Item("Open the catalog", Glyph.Forward, () => vm.OpenCatalogOf(c)),
+            Menus.Sep(),
+            Menus.Item("Remove from Continue watching", Glyph.Close, () => _ = vm.HideContinue([c])),
+            Menus.Item("Clear Continue watching", Glyph.Delete, () => _ = vm.HideContinue()),
+        ]);
+    }
+
     private void Tile_Menu(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: CatalogTileVM t } fe || _vm is not { } vm) return;

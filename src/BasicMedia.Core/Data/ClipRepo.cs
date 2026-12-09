@@ -148,7 +148,11 @@ public sealed class ClipRepo(Db db, AppPaths paths)
         if (p.Note is not null) Add("note", string.IsNullOrWhiteSpace(p.Note) ? null : p.Note);
         if (p.Watched is bool w) Add("watched", w);
         if (p.Favorite is bool f) Add("favorite", f);
-        if (p.Progress is double pr) Add("progress", Math.Clamp(pr, 0, 1));
+        if (p.Progress is double pr)
+        {
+            Add("progress", Math.Clamp(pr, 0, 1));
+            sets.Add("continue_hidden=0"); // played again: back on Continue watching
+        }
         if (p.Duration is double d) Add("duration", Math.Max(0, d));
         if (p.Tags is not null) Add("tags", Json.Write(p.Tags.Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList()));
         if (p.Reactions is not null) Add("reactions", Json.Write(p.Reactions));
@@ -351,7 +355,7 @@ public sealed class ClipRepo(Db db, AppPaths paths)
             "favorites" => "i.favorite = 1",
             "top" => "i.rating >= 4",
             "unwatched" => "i.watched = 0",
-            "continue" => "i.progress > 0.02 AND i.progress < 0.95",
+            "continue" => ContinueWhere,
             _ => "1=1",
         };
         var order = kind switch
@@ -365,6 +369,32 @@ public sealed class ClipRepo(Db db, AppPaths paths)
         return c.Query<Clip>(ClipSelect.Replace("SELECT i.*,", "SELECT i.*, k.name AS catalog_name,")
             .Replace("LEFT JOIN web_items w", "JOIN catalogs k ON k.id = i.catalog_id AND k.kind = 'catalog' LEFT JOIN web_items w")
             + $" WHERE k.profile_id = @profileId AND {where} ORDER BY {order} LIMIT @limit", new { profileId, limit }).ToList();
+    }
+
+    private const string ContinueWhere = "i.progress > 0.02 AND i.progress < 0.95 AND i.continue_hidden = 0";
+
+    /// <summary>
+    /// Takes clips off Continue watching (all of the profile's when <paramref name="itemIds"/> is null). Their resume
+    /// positions stay; playing one again brings it back. Returns the clips taken off, for undo.
+    /// </summary>
+    public List<long> HideFromContinue(long profileId, IReadOnlyCollection<long>? itemIds = null)
+    {
+        using var c = db.Open();
+        var ids = c.Query<long>($"""
+            SELECT i.id FROM items i JOIN catalogs k ON k.id = i.catalog_id AND k.kind = 'catalog'
+            WHERE k.profile_id = @profileId AND {ContinueWhere}
+            """, new { profileId }).ToList();
+        if (itemIds is not null) ids = ids.Intersect(itemIds).ToList();
+        foreach (var chunk in ids.Chunk(500))
+            c.Execute("UPDATE items SET continue_hidden=1 WHERE id IN @chunk", new { chunk });
+        return ids;
+    }
+
+    public void ShowInContinue(IReadOnlyCollection<long> itemIds)
+    {
+        using var c = db.Open();
+        foreach (var chunk in itemIds.Chunk(500))
+            c.Execute("UPDATE items SET continue_hidden=0 WHERE id IN @chunk", new { chunk });
     }
 
     // ---- ELO ------------------------------------------------------------------------------------

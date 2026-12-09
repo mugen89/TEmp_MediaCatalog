@@ -5,6 +5,7 @@ using System.Windows.Media;
 using BasicMedia.Core.Playback;
 using BasicMedia.Core.Updates;
 using BasicMedia.Core.Web;
+using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -66,6 +67,8 @@ public sealed partial class SettingsVM : PageVM
     [ObservableProperty] private string _ytDlpVersion = "";
     [ObservableProperty] private string _ytDlpStatus = "";
     [ObservableProperty] private bool _ytDlpBusy;
+    [ObservableProperty] private string _fileRefsText = "";
+    [ObservableProperty] private bool _devBusy;
     private bool _loading;
 
     public string DataDir => App.Paths.DataDir;
@@ -103,6 +106,7 @@ public sealed partial class SettingsVM : PageVM
         _loading = false;
         BlockStatus = BlockSummary();
         _ = LoadYtDlpVersion();
+        _ = LoadFileRefs();
         var paths = App.Paths;
         StorageText = "Measuring…";
         StorageText = await Task.Run(() =>
@@ -232,6 +236,72 @@ public sealed partial class SettingsVM : PageVM
     [RelayCommand] private async Task ManageCategories() => await CategoryManager.ShowAsync(ProfileId);
 
     [RelayCommand] private void OpenDataFolder() => OpenFolder(App.Paths.DataDir);
+
+    // ---- developer tools ----------------------------------------------------------------------
+
+    private async Task LoadFileRefs()
+    {
+        var n = await Task.Run(() => Lib.FileRefs.Count());
+        FileRefsText = n.Clips + n.DumpFiles + n.Folders == 0
+            ? "No catalog or playlist plays a file, the Dump has no files and the folder list is empty."
+            : $"{LinkActions.Count(n.Clips, "clip plays", "clips play")} a file ({n.CatalogClips:N0} in catalogs, {n.PlaylistClips:N0} in playlists) · "
+              + $"{n.DumpFiles:N0} on the Dump · {LinkActions.Count(n.Folders, "folder", "folders")} with {n.IndexedFiles:N0} files scanned. Links are not affected.";
+    }
+
+    /// <summary>
+    /// Takes every file out of the library, in all profiles, so files can be connected again from scratch. Files on
+    /// disk are never touched; links stay. A copy of the library is saved first.
+    /// </summary>
+    [RelayCommand]
+    private async Task RemoveAllFiles()
+    {
+        if (DevBusy) return;
+        var n = await Task.Run(() => Lib.FileRefs.Count());
+        if (n.Clips + n.DumpFiles + n.Folders == 0)
+        {
+            await Dialogs.Info("Nothing to remove", "No catalog or playlist plays a file, the Dump has no files and the folder list is empty.");
+            return;
+        }
+        var f = new Form();
+        f.Note("This takes files out of the library in every profile, so you can connect them again from scratch. The files on disk are not touched and links are kept. A copy of the library is saved in the backups folder first.");
+        var clips = f.Check($"File clips: {n.CatalogClips:N0} in catalogs, {n.PlaylistClips:N0} in playlists", n.Clips > 0,
+            "Their ratings, notes, screenshots and bookmarks go with them. Catalogs themselves stay, with their galleries.");
+        var dump = f.Check($"Files on the Dump: {n.DumpFiles:N0}", n.DumpFiles > 0);
+        var folders = f.Check($"The folder list: {LinkActions.Count(n.Folders, "folder", "folders")}, {n.IndexedFiles:N0} files scanned", false,
+            "Leave this off to keep your folders; you can scan them again to list their files.");
+        if (!await Dialogs.Show("Remove all files?", f.Panel, "Remove", danger: true, width: 580,
+                validate: () => clips() || dump() || folders())) return;
+        bool c = clips(), d = dump(), fo = folders();
+        DevBusy = true;
+        try
+        {
+            var (backup, done) = await Task.Run(() =>
+            {
+                var b = Lib.FileRefs.Backup("before-removing-files");
+                return (b, Lib.FileRefs.RemoveAll(c, d, fo));
+            });
+            Shell.RefreshDumpCount();
+            var parts = new List<string>();
+            if (c) parts.Add(LinkActions.Count(done.Clips, "file clip", "file clips"));
+            if (d) parts.Add(LinkActions.Count(done.DumpFiles, "file from the Dump", "files from the Dump"));
+            if (fo) parts.Add(LinkActions.Count(done.Folders, "folder", "folders"));
+            Shell.Toast($"Removed {string.Join(", ", parts)}. A copy of the library was saved first.", "ok", "Show the copy", () =>
+            {
+                LinkActions.Reveal(backup);
+                return Task.CompletedTask;
+            });
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Shell.Toast($"Could not remove the files: {e.Message}", "error");
+        }
+        finally
+        {
+            DevBusy = false;
+            await LoadFileRefs();
+        }
+    }
 
     [RelayCommand]
     private void OpenToolsFolder()

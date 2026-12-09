@@ -15,6 +15,7 @@ public sealed class Library
     public DumpRepo Dump { get; }
     public LibraryRepo Folders { get; }
     public SettingsRepo Settings { get; }
+    public FileRefRepo FileRefs { get; }
 
     public Library(AppPaths paths)
     {
@@ -29,5 +30,6 @@ public sealed class Library
         Dump = new DumpRepo(Db);
         Folders = new LibraryRepo(Db);
         Settings = new SettingsRepo(Db);
+        FileRefs = new FileRefRepo(Db, paths, Clips);
     }
 }

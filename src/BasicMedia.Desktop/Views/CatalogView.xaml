@@ -17,7 +17,7 @@
                 <Grid Height="{Binding DataContext.ThumbHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
                     <c:CoverView Source="{Binding Thumb}" Fallback="{Binding Fallback}" Initials="{Binding FallbackGlyph}" IsIcon="True" Radius="10" />
                     <Border x:Name="dim" CornerRadius="10" Background="#73000000" Visibility="Collapsed" />
-                    <Border Style="{StaticResource Pill}" Margin="7" VerticalAlignment="Top" MaxWidth="130" Visibility="{Binding Badge, Converter={StaticResource Vis}}">
+                    <Border Style="{StaticResource BadgePill}" Margin="7" VerticalAlignment="Top" MaxWidth="130" Visibility="{Binding Badge, Converter={StaticResource Vis}}">
                         <TextBlock Text="{Binding Badge}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
                     </Border>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="7">
@@ -46,6 +46,7 @@
                     <Border x:Name="play" Width="46" Height="46" CornerRadius="23" Background="{DynamicResource B.Pill}" Opacity="0">
                         <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0" />
                     </Border>
+                    <Border CornerRadius="10" Style="{StaticResource LinkFrame}" />
                     <Border x:Name="sel" CornerRadius="10" BorderThickness="3" BorderBrush="{DynamicResource B.Accent}" Visibility="Collapsed" />
                     <Border x:Name="selDot" Width="22" Height="22" CornerRadius="11" Margin="7" HorizontalAlignment="Left" VerticalAlignment="Top"
                             Background="{DynamicResource B.Accent}" Visibility="Collapsed">
@@ -107,6 +108,7 @@
                             <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource B.Warn}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
+                        <Border CornerRadius="6" Style="{StaticResource LinkFrame}" />
                     </Grid>
                     <StackPanel Grid.Column="2" Margin="14,0" VerticalAlignment="Center">
                         <TextBlock x:Name="title" Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
@@ -165,6 +167,7 @@
                             <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="White"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0" />
                         </Border>
+                        <Border CornerRadius="8" Style="{StaticResource LinkFrame}" />
                     </Grid>
                     <StackPanel Grid.Column="2" Margin="18,0" VerticalAlignment="Center">
                         <TextBlock x:Name="title" Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap"
@@ -223,7 +226,11 @@
                     </Grid.ColumnDefinitions>
                     <CheckBox IsChecked="{Binding Watched, Mode=OneWay}" PreviewMouseLeftButtonDown="LessonCheck_Down" VerticalAlignment="Center" ToolTip="Done" />
                     <TextBlock Grid.Column="1" Text="{Binding Number}" Style="{StaticResource Mute}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <TextBlock x:Name="title" Grid.Column="2" Text="{Binding Title}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <DockPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="linkGlyph" Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource LinkRed}"
+                                   Margin="0,0,7,0" VerticalAlignment="Center" ToolTip="A link" Visibility="{Binding IsLink, Converter={StaticResource Vis}}" />
+                        <TextBlock x:Name="title" Text="{Binding Title}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </DockPanel>
                     <Border Grid.Column="3" Style="{StaticResource Pill}" Background="{DynamicResource B.AccentSoft}" Margin="10,0,0,0" Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
                         <TextBlock Text="NEXT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource B.Accent}" />
                     </Border>
@@ -241,6 +248,9 @@
                 </Trigger>
                 <DataTrigger Binding="{Binding Clip.Watched}" Value="True">
                     <Setter TargetName="title" Property="Foreground" Value="{DynamicResource B.TextMute}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Clip.IsDeadLink}" Value="True">
+                    <Setter TargetName="linkGlyph" Property="Foreground" Value="{StaticResource LinkDead}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Clip.IsSelected}" Value="True">
                     <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />

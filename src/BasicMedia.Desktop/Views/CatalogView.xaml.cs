@@ -319,6 +319,7 @@ public partial class CatalogView : UserControl
         var many = targets.Count > 1;
         var manual = vm.ClipSort == "position" && !vm.SortReverse;
         var sectionWord = vm.IsSeries ? "season" : vm.IsCourse ? "module" : "section";
+        var fileCount = targets.Count(t => !t.IsWeb && !string.IsNullOrEmpty(t.Location));
         Menus.Show(fe,
         [
             Menus.Item("Play", Glyph.Play, () => vm.Play(c)),
@@ -346,6 +347,8 @@ public partial class CatalogView : UserControl
             Menus.Item(many ? $"Copy {targets.Count} clips to…" : "Copy to another catalog…", Glyph.Copy, () => _ = CopyTo(targets)),
             Menus.Sep(),
             Menus.Item(many ? $"Remove {targets.Count} clips…" : "Remove from this catalog…", Glyph.Delete, () => _ = vm.Remove(targets)),
+            fileCount == 0 ? null : Menus.Item(fileCount == 1 ? "Delete the file from disk…" : $"Delete {fileCount} files from disk…", Glyph.Delete,
+                () => _ = vm.DeleteFromDisk(targets)),
         ]);
     }
 
