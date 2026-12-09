@@ -31,6 +31,12 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   them, make one the clip's cover, play the clip from that moment, save a copy or delete one. The **Screenshots** page
   shows every screenshot of the profile: covers only at first (one per clip), shuffled across catalogs or newest first,
   in four sizes, with the clip's rating; click one to play its clip from that moment.
+- **Rankings.** ELO battles between your clips: 2, 4, 6 or 8 clips from different catalogs, the least-played first so
+  the standings settle. Pick the best and it beats every other clip shown. Filter by rating, watched and cover; click a
+  picture to watch the clip first; keys 1–8 pick and Space skips. **Random** is the same screen with clips drawn at
+  random: picks change no score, and they wait in a list to play afterwards. **Standings** lists the ranked clips, best
+  first. A catalog's menu › **Rank the clips…** battles that catalog's clips alone; catalogs marked "Exclude from
+  rankings" stay out of All catalogs.
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
@@ -126,7 +132,7 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `settings-seal`, `home-cleared`, `catalog-end`, `screenshots-all` (every screenshot, newest first), `clip-shots` (a clip's screenshots panel), and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `settings-seal`, `home-cleared`, `catalog-end`, `screenshots-all` (every screenshot, newest first), `clip-shots` (a clip's screenshots panel), `rankings-8` (an 8-clip battle), `rankings-standings` (six picks, then the standings), `rankings-random` (three random picks; the log shows the scores did not change), `catalog-rank` (one catalog's battle), and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, `home-cleared` clears Continue watching and `rankings-standings` changes ELO scores, in the library given by `--data`. |
 | `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. `player-crop` adds it to the first catalog, takes a screenshot after the wait, selects a box, saves the window and then the box (in the library given by `--data`); `player-from` adds it the same way and plays it from second 6. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,

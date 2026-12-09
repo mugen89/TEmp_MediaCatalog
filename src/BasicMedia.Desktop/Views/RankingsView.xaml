@@ -1,0 +1,224 @@
+<UserControl x:Class="BasicMedia.Desktop.Views.RankingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+             xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
+             Focusable="True" FocusVisualStyle="{x:Null}">
+    <UserControl.Resources>
+        <!-- ===================== a battle card ===================== -->
+        <DataTemplate DataType="{x:Type vm:BattleCardVM}">
+            <Border Margin="8" Padding="6" CornerRadius="12" Background="{DynamicResource B.Surface2}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1"
+                    MouseRightButtonUp="Card_Menu">
+                <StackPanel>
+                    <Grid x:Name="thumb" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Watch_Click" ToolTip="Watch it in the player"
+                          Height="{Binding ThumbHeight, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                        <c:CoverView Source="{Binding Clip.Thumb}" Radius="8" Fallback="{Binding Clip.Fallback}" Initials="{Binding Clip.FallbackGlyph}" IsIcon="True" />
+                        <Border CornerRadius="8" Style="{StaticResource LinkFrame}" DataContext="{Binding Clip}" />
+                        <Border Background="#99000000" CornerRadius="4" Padding="7,1" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
+                                ToolTip="Press this number to pick it">
+                            <TextBlock Text="{Binding Number}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+                        </Border>
+                        <Border Background="#99000000" CornerRadius="4" Padding="5,1" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                                Visibility="{Binding Clip.DurationText, Converter={StaticResource Vis}}">
+                            <TextBlock Text="{Binding Clip.DurationText}" FontSize="10.5" Foreground="White" />
+                        </Border>
+                        <Border x:Name="play" Width="48" Height="48" CornerRadius="24" Background="#E6FFFFFF" Opacity="0" IsHitTestVisible="False"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="#FF0F172A" Margin="2,0,0,0"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                    <Grid Margin="4,9,2,3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Clip.Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Clip.CatalogName}" FontSize="11.5" Foreground="{DynamicResource B.TextDim}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                <c:StarRating Value="{Binding Clip.Rating}" StarSize="12" Rated="Card_Rated" VerticalAlignment="Center" ToolTip="The clip's rating" />
+                                <TextBlock Text="{Binding EloText}" ToolTip="{Binding MatchesText}" FontSize="11" Foreground="{DynamicResource B.TextMute}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding DataContext.IsRandom, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xEA8E;" Margin="10,0,0,0" VerticalAlignment="Center" Click="Pick_Click"
+                                Content="{Binding DataContext.PickLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                IsEnabled="{Binding DataContext.CanPick, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="thumb" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="play" Property="Opacity" Value="1" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- ===================== a standings row ===================== -->
+        <DataTemplate DataType="{x:Type vm:StandingVM}">
+            <Border x:Name="row" CornerRadius="8" Padding="6,5" Margin="0,0,0,2" Background="Transparent" Cursor="Hand"
+                    MouseLeftButtonUp="Standing_Click" MouseRightButtonUp="Standing_Menu" ToolTip="Click to play · right-click for more">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="rank" Text="{Binding Rank}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource B.TextMute}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Grid Grid.Column="1" Width="72" Height="40">
+                        <c:CoverView Source="{Binding Clip.Thumb}" Radius="5" Fallback="{Binding Clip.Fallback}" Initials="{Binding Clip.FallbackGlyph}" IsIcon="True" />
+                        <Border CornerRadius="5" Style="{StaticResource LinkFrame}" DataContext="{Binding Clip}" />
+                    </Grid>
+                    <StackPanel Grid.Column="2" Margin="14,0,12,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Clip.Title}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Clip.CatalogName}" FontSize="11.5" Foreground="{DynamicResource B.TextDim}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding EloText}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource B.Text}" HorizontalAlignment="Right" />
+                        <TextBlock Text="{Binding MatchesText}" FontSize="11" Foreground="{DynamicResource B.TextMute}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="row" Property="Background" Value="{DynamicResource B.Hover}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsTop}" Value="True">
+                    <Setter TargetName="rank" Property="Foreground" Value="#FFF59E0B" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,22,28,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- header -->
+        <Grid>
+            <StackPanel>
+                <TextBlock Text="Rankings" Style="{StaticResource H1}" />
+                <TextBlock Text="{Binding Stats}" Style="{StaticResource Dim}" Margin="1,4,0,0" />
+            </StackPanel>
+            <Border Style="{StaticResource SegmentHost}" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource Segment}" Content="Battle" c:Ui.Icon="&#xEA8E;" Padding="12,6"
+                                 IsChecked="{Binding Tab, Converter={StaticResource Eq}, ConverterParameter=battle}" />
+                    <RadioButton Style="{StaticResource Segment}" Content="Standings" c:Ui.Icon="&#xE8FD;" Padding="12,6"
+                                 IsChecked="{Binding Tab, Converter={StaticResource Eq}, ConverterParameter=standings}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- toolbar -->
+        <WrapPanel Grid.Row="1" Margin="0,16,0,6">
+            <ComboBox Width="230" Margin="0,0,8,6" ItemsSource="{Binding ScopeChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                      SelectedValue="{Binding Scope}" ToolTip="Which clips battle: every catalog's, or one catalog's" />
+            <WrapPanel Visibility="{Binding IsBattle, Converter={StaticResource Vis}}">
+                <Border Style="{StaticResource SegmentHost}" Margin="0,0,8,6">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource Segment}" Content="Ranked" Padding="10,5" ToolTip="ELO: the picked clip beats the others shown, and the clips with the fewest matches come first"
+                                     IsChecked="{Binding Mode, Converter={StaticResource Eq}, ConverterParameter=ranked}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Random" Padding="10,5" ToolTip="Clips at random; picks change no score and wait below, to play afterwards"
+                                     IsChecked="{Binding Mode, Converter={StaticResource Eq}, ConverterParameter=random}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SegmentHost}" Margin="0,0,8,6" ToolTip="Clips per battle">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource Segment}" Content="2" Padding="10,5" IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=2}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="4" Padding="10,5" IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=4}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="6" Padding="10,5" IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=6}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="8" Padding="10,5" IsChecked="{Binding Size, Converter={StaticResource Eq}, ConverterParameter=8}" />
+                    </StackPanel>
+                </Border>
+                <ComboBox Width="120" Margin="0,0,8,6" ItemsSource="{x:Static vm:RankingsVM.RatingChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                          SelectedValue="{Binding MinRating}" ToolTip="Only clips rated at least" />
+                <ComboBox Width="140" Margin="0,0,8,6" ItemsSource="{x:Static vm:RankingsVM.WatchedChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                          SelectedValue="{Binding Watched}" />
+                <ComboBox Width="190" Margin="0,0,8,6" ItemsSource="{x:Static vm:RankingsVM.ShotChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                          SelectedValue="{Binding Shot}" />
+            </WrapPanel>
+        </WrapPanel>
+
+        <!-- battle -->
+        <ScrollViewer x:Name="Scroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsBattle, Converter={StaticResource Vis}}">
+            <StackPanel x:Name="BattleArea" Margin="0,6,0,28">
+                <TextBlock HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,6">
+                    <Run Text="{Binding Prompt, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                    <LineBreak />
+                    <Run Text="{Binding Counter, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource B.TextMute}" />
+                </TextBlock>
+                <ItemsControl x:Name="CardList" ItemsSource="{Binding Cards}" Focusable="False" HorizontalAlignment="Center">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="{Binding Columns}" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+                <StackPanel HorizontalAlignment="Center" Margin="0,60,0,0" Visibility="{Binding HasCards, Converter={StaticResource Vis}, ConverterParameter=not}">
+                    <TextBlock Text="&#xEA8E;" FontFamily="{StaticResource IconFont}" FontSize="40" Foreground="{DynamicResource B.TextMute}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource B.TextDim}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"
+                               MaxWidth="480" Margin="0,12,0,0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="{Binding HasCards, Converter={StaticResource Vis}}">
+                    <Button Content="Skip these" c:Ui.Icon="&#xE893;" Style="{StaticResource BtnGhost}" Command="{Binding DrawCommand}" ToolTip="Draw other clips (Space)" />
+                    <TextBlock Text="Click a picture to watch it first · 1–8 picks" Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                </StackPanel>
+
+                <!-- random picks -->
+                <Border Margin="8,22,8,0" Padding="14,12" CornerRadius="12" Background="{DynamicResource B.Surface2}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1"
+                        Visibility="{Binding HasPicks, Converter={StaticResource Vis}}">
+                    <StackPanel>
+                        <DockPanel>
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button Content="Play them" c:Ui.Icon="&#xE768;" Style="{StaticResource BtnPrimary}" Command="{Binding PlayPicksCommand}" />
+                                <Button Content="Clear" Style="{StaticResource BtnGhost}" Command="{Binding ClearPicksCommand}" Margin="6,0,0,0" />
+                            </StackPanel>
+                            <TextBlock VerticalAlignment="Center">
+                                <Run Text="Your picks" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                                <Run Text="{Binding PicksText, Mode=OneWay}" Foreground="{DynamicResource B.TextMute}" />
+                            </TextBlock>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Picks}" Margin="0,10,0,0" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:ClipVM}">
+                                    <Border Margin="0,0,8,8" Padding="4,4,8,4" CornerRadius="8" Background="{DynamicResource B.Surface3}" Cursor="Hand"
+                                            MouseLeftButtonUp="PickChip_Click" ToolTip="{Binding CatalogName}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Grid Width="48" Height="27">
+                                                <c:CoverView Source="{Binding Thumb}" Radius="4" Fallback="{Binding Fallback}" Initials="{Binding FallbackGlyph}" IsIcon="True" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding Title}" MaxWidth="200" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.Text}"
+                                                       VerticalAlignment="Center" Margin="8,0,6,0" />
+                                            <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" Padding="4" Click="PickRemove_Click" ToolTip="Take it off the picks" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- standings -->
+        <Grid Grid.Row="2" Visibility="{Binding IsStandings, Converter={StaticResource Vis}}">
+            <ItemsControl ItemsSource="{Binding Standings}" Style="{StaticResource RowList}" Padding="0,4,0,24" />
+            <StackPanel HorizontalAlignment="Center" Margin="0,60,0,0" Visibility="{Binding HasStandings, Converter={StaticResource Vis}, ConverterParameter=not}">
+                <TextBlock Text="&#xE8FD;" FontFamily="{StaticResource IconFont}" FontSize="40" Foreground="{DynamicResource B.TextMute}" HorizontalAlignment="Center" />
+                <TextBlock Text="No ranked clips yet: run a battle." Foreground="{DynamicResource B.TextDim}" HorizontalAlignment="Center" Margin="0,12,0,0" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -5,6 +5,25 @@ using Microsoft.Data.Sqlite;
 namespace BasicMedia.Core.Data;
 
 /// <summary>A partial update for one or many clips; null members are left unchanged.</summary>
+/// <summary>Which clips a battle draws from: a minimum rating, watched or not, and whether the cover is a screenshot.</summary>
+public sealed record RankFilter(int MinRating = 0, string Watched = "any", string Shot = "any")
+{
+    public bool IsAny => MinRating <= 0 && Watched == "any" && Shot == "any";
+
+    /// <summary>SQL conditions over <c>i</c> (the rating comes in as <c>@minRating</c>).</summary>
+    public IEnumerable<string> Conditions()
+    {
+        if (MinRating is >= 1 and <= 5) yield return "i.rating >= @minRating";
+        if (Watched == "yes") yield return "i.watched = 1";
+        else if (Watched == "un") yield return "i.watched = 0";
+        if (Shot == "has") yield return "i.cover_is_shot = 1";
+        else if (Shot == "no") yield return "i.cover_is_shot = 0";
+    }
+}
+
+/// <summary>How far the rankings are: clips with a match, clips that can battle, matches played.</summary>
+public sealed record RankStats(int Ranked, int Total, int Matches);
+
 public sealed class ClipPatch
 {
     public int? Rating { get; set; }
@@ -402,21 +421,66 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
     // ---- ELO ------------------------------------------------------------------------------------
 
     /// <summary>Standard ELO (K=32) for one match; updates both clips and their match counters.</summary>
-    public (int Winner, int Loser) ApplyElo(long winnerId, long loserId)
+    public (int Winner, int Loser) ApplyElo(long winnerId, long loserId) =>
+        db.Tx((c, t) => Elo(c, t, winnerId, loserId) is { } r ? ((int)Math.Round(r.Winner), (int)Math.Round(r.Loser)) : (0, 0));
+
+    /// <summary>One match: both scores and match counters change. Null when either clip is gone.</summary>
+    private static (double Winner, double Loser)? Elo(System.Data.IDbConnection c, System.Data.IDbTransaction t, long winnerId, long loserId)
     {
-        return db.Tx((c, t) =>
-        {
-            var w = c.ExecuteScalar<double>("SELECT elo FROM items WHERE id=@winnerId", new { winnerId }, t);
-            var l = c.ExecuteScalar<double>("SELECT elo FROM items WHERE id=@loserId", new { loserId }, t);
-            const double K = 32;
-            var expW = 1 / (1 + Math.Pow(10, (l - w) / 400));
-            var newW = w + K * (1 - expW);
-            var newL = l - K * (1 - expW);
-            c.Execute("UPDATE items SET elo=@newW, elo_matches = elo_matches + 1 WHERE id=@winnerId", new { newW, winnerId }, t);
-            c.Execute("UPDATE items SET elo=@newL, elo_matches = elo_matches + 1 WHERE id=@loserId", new { newL, loserId }, t);
-            return ((int)Math.Round(newW), (int)Math.Round(newL));
-        });
+        var w = c.ExecuteScalar<double?>("SELECT elo FROM items WHERE id=@winnerId", new { winnerId }, t);
+        var l = c.ExecuteScalar<double?>("SELECT elo FROM items WHERE id=@loserId", new { loserId }, t);
+        if (w is not { } we || l is not { } le || winnerId == loserId) return null;
+        const double K = 32;
+        var expW = 1 / (1 + Math.Pow(10, (le - we) / 400));
+        var newW = we + K * (1 - expW);
+        var newL = le - K * (1 - expW);
+        c.Execute("UPDATE items SET elo=@newW, elo_matches = elo_matches + 1 WHERE id=@winnerId", new { newW, winnerId }, t);
+        c.Execute("UPDATE items SET elo=@newL, elo_matches = elo_matches + 1 WHERE id=@loserId", new { newL, loserId }, t);
+        return (newW, newL);
     }
+
+    /// <summary>A battle's result: the picked clip beats every other clip shown (one match each, in turn). Returns the matches played.</summary>
+    public int ApplyBattle(long winnerId, IReadOnlyCollection<long> loserIds) =>
+        db.Tx((c, t) => loserIds.Count(l => Elo(c, t, winnerId, l) is not null));
+
+    /// <summary>
+    /// Clips for a battle: <paramref name="n"/> clips of the profile's catalogs (catalogs excluded from rankings
+    /// left out, unless <paramref name="catalogId"/> names one), from different catalogs where possible. A ranked
+    /// draw takes the clips with the fewest matches first, so the standings settle; a random draw ignores that.
+    /// </summary>
+    public List<Clip> DrawBattle(long profileId, int n, RankFilter filter, bool random, long? catalogId = null)
+    {
+        var where = new List<string> { "k.profile_id = @profileId", "k.kind = 'catalog'" };
+        where.Add(catalogId is null ? "k.exclude_from_rankings = 0" : "i.catalog_id = @catalogId");
+        where.AddRange(filter.Conditions());
+        using var c = db.Open();
+        var pool = c.Query<Clip>(CrossCatalog + $" WHERE {string.Join(" AND ", where)} ORDER BY {(random ? "random()" : "i.elo_matches, random()")} LIMIT @take",
+            new { profileId, catalogId, minRating = filter.MinRating, take = n * 5 }).ToList();
+        var picked = new List<Clip>(n);
+        var catalogs = new HashSet<long>();
+        foreach (var x in pool)
+            if (picked.Count < n && catalogs.Add(x.CatalogId)) picked.Add(x);
+        foreach (var x in pool)
+            if (picked.Count < n && !picked.Contains(x)) picked.Add(x);
+        return picked;
+    }
+
+    /// <summary>The clips that played at least one match, best first, and the totals for the same clips.</summary>
+    public (List<Clip> Clips, RankStats Stats) Standings(long profileId, long? catalogId = null, int limit = 200)
+    {
+        var where = $"k.profile_id = @profileId AND k.kind = 'catalog' AND {(catalogId is null ? "k.exclude_from_rankings = 0" : "i.catalog_id = @catalogId")}";
+        using var c = db.Open();
+        var clips = c.Query<Clip>(CrossCatalog + $" WHERE {where} AND i.elo_matches > 0 ORDER BY i.elo DESC, i.elo_matches DESC, i.id LIMIT @limit",
+            new { profileId, catalogId, limit }).ToList();
+        var s = c.QuerySingle<(long Ranked, long Total, long Slots)>(
+            $"SELECT COALESCE(SUM(i.elo_matches > 0), 0), COUNT(*), COALESCE(SUM(i.elo_matches), 0) FROM items i JOIN catalogs k ON k.id = i.catalog_id WHERE {where}",
+            new { profileId, catalogId });
+        return (clips, new RankStats((int)s.Ranked, (int)s.Total, (int)(s.Slots / 2)));
+    }
+
+    /// <summary>Clips with their catalog's name (callers add WHERE over <c>i</c> and <c>k</c>).</summary>
+    private static readonly string CrossCatalog = ClipSelect.Replace("SELECT i.*,", "SELECT i.*, k.name AS catalog_name,")
+        .Replace("LEFT JOIN web_items w", "JOIN catalogs k ON k.id = i.catalog_id LEFT JOIN web_items w");
 
     /// <summary>Paths of file clips that no longer exist on disk (for a "missing files" report).</summary>
     public List<(long Id, string Path)> MissingFiles(long profileId)

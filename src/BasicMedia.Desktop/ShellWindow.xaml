@@ -20,6 +20,7 @@
         <DataTemplate DataType="{x:Type vm:DumpVM}"><v:DumpView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:GalleryVM}"><v:GalleryView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:ScreenshotsVM}"><v:ScreenshotsView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:RankingsVM}"><v:RankingsView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:FoldersVM}"><v:FoldersView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:ImportVM}"><v:ImportView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:SettingsVM}"><v:SettingsView /></DataTemplate>
@@ -125,6 +126,10 @@
                                          ToolTip="The screenshots you took of catalog clips"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=screenshots}"
                                          Command="{Binding NavToCommand}" CommandParameter="screenshots" />
+                            <RadioButton Style="{StaticResource NavItem}" Content="Rankings" c:Ui.Icon="&#xEA8E;" GroupName="nav"
+                                         ToolTip="ELO battles between your clips, random draws, and the standings"
+                                         IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=rankings}"
+                                         Command="{Binding NavToCommand}" CommandParameter="rankings" />
                             <RadioButton Style="{StaticResource NavItem}" Content="Web links" c:Ui.Icon="&#xE774;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=web}"
                                          Command="{Binding NavToCommand}" CommandParameter="web" />

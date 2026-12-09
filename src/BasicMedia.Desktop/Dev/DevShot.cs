@@ -20,11 +20,12 @@ namespace BasicMedia.Desktop.Dev;
 /// </summary>
 public static class DevShot
 {
-    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,web,dump,folders,import,settings";
+    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,web,dump,folders,import,settings";
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
-                                     "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots";
+                                     "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
+                                     "rankings-8,rankings-standings,rankings-random,catalog-rank";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -142,6 +143,10 @@ public static class DevShot
         "home-cleared" => ("home", "clear-continue"),
         "screenshots-all" => ("screenshots", "all-shots"),
         "clip-shots" => ("catalog-general", "clip-shots"),
+        "rankings-8" => ("rankings", "battle-8"),
+        "rankings-standings" => ("rankings", "battle-standings"),
+        "rankings-random" => ("rankings", "battle-random"),
+        "catalog-rank" => ("catalog-general", "rank-catalog"),
         _ => (shot, null),
     };
 
@@ -178,6 +183,32 @@ public static class DevShot
                 await Task.Delay(300);
                 return note + $"; after undo {d.UnfiledCount}, badge {shell.DumpUnfiled}";
             }
+            case "battle-8" when page is RankingsVM r:
+                r.Size = "8";
+                await r.Draw();
+                return $"{r.Cards.Count} clips from {r.Cards.Select(c => c.Clip.Clip.CatalogId).Distinct().Count()} catalogs";
+            case "battle-standings" when page is RankingsVM r && r.Cards.Count > 1:
+            {
+                var first = r.Cards[0].Clip.Title;
+                for (var i = 0; i < 6 && r.Cards.Count > 1; i++) await r.Pick(r.Cards[0]);
+                await r.LoadStandings();
+                r.Tab = "standings";
+                return $"6 picks; {r.Stats}; first pick was {(r.Standings.Any(s => s.Clip.Title == first) ? "" : "not ")}ranked";
+            }
+            case "battle-random" when page is RankingsVM r && r.Cards.Count > 1:
+            {
+                await r.LoadStandings();
+                var before = r.Stats;
+                r.Mode = "random";
+                await r.Draw();
+                for (var i = 0; i < 3 && r.Cards.Count > 1; i++) await r.Pick(r.Cards[0]);
+                await r.LoadStandings();
+                return $"random picks {r.Picks.Count}; scores before: {before}; after: {r.Stats}";
+            }
+            case "rank-catalog" when page is CatalogVM c:
+                shell.Go(new RankingsVM(c.Id));
+                await Task.Delay(400);
+                return shell.Page is RankingsVM rv ? $"{rv.Cards.Count} clips, all from this catalog: {rv.Cards.All(x => x.Clip.Clip.CatalogId == c.Id)}" : "no rankings page";
             case "all-shots" when page is ScreenshotsVM s:
                 s.CoversOnly = false;
                 s.Order = "newest";

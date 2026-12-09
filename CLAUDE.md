@@ -139,6 +139,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `UpdatesVM` is the updater UI and logic.
   - `ScreenshotsVM`/`ScreenshotsView`: the Screenshots page (`ClipRepo.ProfileScreenshots`, with `IsCover` and the
     clip's `Rating`; the container's shuffle across catalogs). `Views/ClipShots`: one clip's screenshots panel.
+  - `RankingsVM`/`RankingsView`: ELO battles and standings. `ClipRepo.DrawBattle` (ranked: fewest `elo_matches`
+    first; random: `random()`; different catalogs first, then backfill; `RankFilter`; catalogs with
+    `exclude_from_rankings` only when battled alone), `ApplyBattle` (the pick beats each other clip in turn, K=32),
+    `Standings` (clips with a match, plus `RankStats`). Random mode writes nothing; its picks live in the page.
   - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
     and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
   - The **File into… strip** (`AssignPanelVM` + `Views/AssignPanel`): a page implements `IAssignHost` (count, noun,
@@ -146,7 +150,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     the data format `AssignPanel.DragFormat` with the host page as the value.
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
-  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `web.strip`,
+  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `rank.mode`, `rank.size`, `web.strip`,
     `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
