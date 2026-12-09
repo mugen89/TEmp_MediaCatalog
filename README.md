@@ -34,7 +34,10 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   the text is added once. Links sit on three shelves, as in the web app: Inbox, Dump and Web 2. **Import…** reads the links from a text, CSV, HTML or Excel file. Each link's title, picture
   and length are read from its page. Choose how a link plays:
   - the media file directly (MP4, WebM, HLS `.m3u8` streams…), found by yt-dlp or in the page's own details;
-  - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own);
+  - an embed (rules for YouTube, Vimeo, Dailymotion and Streamable are built in, and you can add your own). YouTube
+    embeds resume where you left off, count as watched and go on to the next clip. When YouTube refuses one (an age
+    limit, a sign-in wall), the player offers **Open on YouTube**, **Sign in to YouTube** and **Open in the browser**.
+    The player has its own browser, so sign in once with **Settings › Playback › Sign in to YouTube…**;
   - the page itself in the built-in browser;
   - your default browser.
   Streams play through a small local server inside the app, so they start at once and seek freely.
@@ -110,7 +113,7 @@ To build the portable package (`dist\BasicMedia-<version>-win-x64\`, plus the `.
 | `--seed-demo` | Fill an empty library with demo content. |
 | `--update` | Install the newest release without asking, then restart. |
 | `--offline` | Skip the update check at startup. |
-| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `home-cleared`, `catalog-end`. The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
+| `--dev-shot <dir>` | Render pages to PNG files and exit. Combine with `--shots`, `--themes`, `--size 1440x900` and `--placeholders` (draws every image as a placeholder). The pages are `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings` (the default), and scripted ones: `gallery-viewer`, `gallery-selected`, `gallery-filed`, `dump-selected`, `dump-grid`, `dump-dups`, `dump-filed`, `dump-undo`, `web-strip`, `settings-dev`, `settings-remove`, `home-cleared`, `catalog-end`, and `signin` (the YouTube sign-in window, after `--wait` seconds). The `-filed` and `-undo` shots file things into catalogs, and `home-cleared` clears Continue watching, in the library given by `--data`. |
 | `--play <link or file>` | With `--dev-shot <dir> --shots player`: play it in the real player (off screen and muted), wait `--wait <seconds>` (default 8), then save the window and log how it played. |
 
 `tools/BasicMedia.Cli` builds `bmcli.exe`, a console tool for a library. Its commands are `stats`, `check`,

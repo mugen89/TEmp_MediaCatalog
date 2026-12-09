@@ -1,0 +1,34 @@
+<Window x:Class="BasicMedia.Desktop.Player.SignInWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Sign in to YouTube — BasicMedia" Width="980" Height="760" MinWidth="520" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource B.Bg}" Foreground="{DynamicResource B.Text}"
+        FontFamily="{StaticResource UiFont}" FontSize="13" UseLayoutRounding="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Border}" BorderThickness="0,0,0,1" Padding="16,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Text="Sign in to YouTube" Style="{StaticResource H3}" />
+                    <TextBlock x:Name="Hint" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,3,0,0"
+                               Text="Sign in with your Google account here, once. The player then plays YouTube videos as you, so YouTube stops asking. If Google says this browser may not be secure, use Open in the browser on those videos instead." />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="SignOutBtn" Style="{StaticResource BtnGhost}" Content="Sign out" c:Ui.Icon="&#xF3B1;" Click="SignOut_Click" Margin="0,0,8,0"
+                            ToolTip="Forget the Google and YouTube sign-in in the app's player" />
+                    <Button Style="{StaticResource BtnPrimary}" Content="Done" c:Ui.Icon="&#xE73E;" Click="Done_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <wv2:WebView2 x:Name="Web" Grid.Row="1" DefaultBackgroundColor="White" />
+    </Grid>
+</Window>

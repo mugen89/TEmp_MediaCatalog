@@ -73,8 +73,11 @@ public static class Dialogs
         {
             if (tcs.Task.IsCompleted) return;
             if (result && validate is not null && !validate()) return;
-            Layer.Children.Remove(frame);
-            if (Layer.Children.Count == 0) Layer.Visibility = Visibility.Collapsed;
+            if (Layer is { } layer)
+            {
+                layer.Children.Remove(frame);
+                if (layer.Children.Count == 0) layer.Visibility = Visibility.Collapsed;
+            }
             Closers.Remove(Close);
             tcs.TrySetResult(result);
         }

@@ -95,19 +95,26 @@ public partial class PlayerWindow : Window
         };
         PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         Closing += (_, _) => SaveProgress(force: true);
+        SignInWindow.Finished += OnSignInFinished;
         Closed += (_, _) =>
         {
             AdBlocker.Changed -= OnBlockListChanged;
+            SignInWindow.Finished -= OnSignInFinished;
             _server.Dispose();
         };
+    }
+
+    /// <summary>After a sign-in, try the current video again: YouTube may play it now.</summary>
+    private void OnSignInFinished()
+    {
+        if (_plan is { Kind: PlayKind.Embed or PlayKind.Page } && Current is not null) _ = LoadCurrent();
     }
 
     private Task EnsureWebAsync() => _init ??= InitWebAsync();
 
     private async Task InitWebAsync()
     {
-        var dir = Path.Combine(App.Paths.CacheDir, "webview");
-        var env = await CoreWebView2Environment.CreateAsync(null, dir, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+        var env = await WebEnv.GetAsync(); // the profile the sign-in window shares
         _env = env;
         await Web.EnsureCoreWebView2Async(env);
         var core = Web.CoreWebView2;
@@ -123,10 +130,21 @@ public partial class PlayerWindow : Window
         core.NewWindowRequested += (_, e) =>
         {
             e.Handled = true; // never a new window: no pop-ups or pop-unders from embeds and sites
+            if (e.IsUserInitiated && WebEnv.IsSignIn(e.Uri))
+            {
+                SignInWindow.Open(e.Uri, this); // an embed's "Sign in" link: Google's page, in the app's own profile
+                return;
+            }
             if (_plan?.Kind == PlayKind.Page && e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var u)
                 && u.Scheme is "http" or "https" && _homeSites.Contains(AdBlockList.SiteOf(u.Host)))
             {
                 core.Navigate(e.Uri); // the site's own link that asked for a new tab (a related video): open it here
+                return;
+            }
+            if (_plan?.Kind == PlayKind.Embed && e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var w)
+                && w.Scheme is "http" or "https" && AdBlockList.SiteOf(w.Host) == _embedSite)
+            {
+                _ = ShowSitePage(e.Uri); // the embed's "Watch on YouTube" (or a related video): that page, here
                 return;
             }
             if (AdBlocker.Enabled) CountBlocked();
@@ -226,7 +244,7 @@ public partial class PlayerWindow : Window
                 await ShowPage(new { type = "load", mode = "html", html = plan.Html, title = clip.Title });
                 break;
             case PlayKind.Embed:
-                await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title });
+                await ShowPage(new { type = "load", mode = "embed", src = plan.Target, title = clip.Title, start = clip.Progress });
                 break;
             case PlayKind.Page:
                 ShowWeb();
@@ -242,12 +260,16 @@ public partial class PlayerWindow : Window
         }
     }
 
-    /// <summary>The stream failed: show the link's own page instead.</summary>
-    private async Task ShowSitePage()
+    /// <summary>
+    /// The stream or embed did not play (or the embed's own link asked for the site): show the link's own page
+    /// (or <paramref name="uri"/>, a page on the same site) in the player instead.
+    /// </summary>
+    private async Task ShowSitePage(string? uri = null)
     {
         if (Current is not { } clip || clip.Clip.LinkUrl is not { } link || !PlaybackService.IsHttp(link)) return;
         PlaybackService.Forget(link); // a stale stream address should not come back from the cache next time
-        await Present(clip, new PlaybackPlan(PlayKind.Page, link, "page") { Note = "the stream did not play" });
+        var target = uri is not null && PlaybackService.IsHttp(uri) ? uri : link;
+        await Present(clip, new PlaybackPlan(PlayKind.Page, target, "page") { Note = _plan?.Kind == PlayKind.Embed ? "the site's page" : "the stream did not play" });
     }
 
     private void UpdateSub()
@@ -347,6 +369,10 @@ public partial class PlayerWindow : Window
             case "escape": if (_fullscreen) SetFullscreen(false); break;
             case "external": External_Click(this, new RoutedEventArgs()); break;
             case "page": _ = ShowSitePage(); break;
+            case "signin": SignInWindow.Open(null, this); break;
+            case "embed-error":
+                Note(m.TryGetProperty("text", out var et) ? et.GetString() ?? "the embed refused to play" : "the embed refused to play");
+                break;
             case "shot":
                 SaveShot(m.GetProperty("data").GetString(), m.TryGetProperty("t", out var st) ? st.GetDouble() : 0);
                 break;
@@ -674,6 +700,7 @@ public partial class PlayerWindow : Window
         await using (var fs = File.Create(file)) enc.Save(fs);
         var state = Web.Visibility == Visibility.Visible
             ? await core.ExecuteScriptAsync("JSON.stringify({title: document.title, focus: window.__bmFocus ? window.__bmFocus.state() : null, " +
+                "embed: window.__bmEmbed ? window.__bmEmbed() : null, bar: (document.getElementById('bar') || {}).textContent || null, " +
                 "videos: [...document.querySelectorAll('video')].map(v => ({t: +v.currentTime.toFixed(1), paused: v.paused, w: v.videoWidth, h: v.videoHeight, err: v.error && v.error.code}))})")
             : $"\"message: {MessageTitle.Text}\"";
         return $"{SubText.Text} | blocked {_blocked} | focus button {(FocusBtn.Visibility == Visibility.Visible ? FocusBtn.IsChecked : "hidden")} | page {state} | at {core.Source}";

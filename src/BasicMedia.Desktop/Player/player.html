@@ -17,16 +17,25 @@
   .msg b { display: block; font-size: 18px; margin-bottom: 8px; }
   .msg button { margin: 14px 6px 0; background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
   .msg button:hover { background: #374151; }
+  #bar { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); display: none; align-items: center; gap: 8px; z-index: 5;
+         background: rgba(15,23,42,.94); border: 1px solid #374151; padding: 8px 8px 8px 14px; border-radius: 10px; max-width: calc(100% - 40px); }
+  #bar.on { display: flex; }
+  #bar span { margin-right: 4px; }
+  #bar button { background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  #bar button:hover { background: #374151; }
+  #bar button.x { background: transparent; border: 0; padding: 4px 8px; }
   audio-art { display: none; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
 <div id="toast"></div>
+<div id="bar"></div>
 <script>
 (() => {
   const stage = document.getElementById('stage');
   const toastEl = document.getElementById('toast');
+  const barEl = document.getElementById('bar');
   const post = (m) => window.chrome?.webview?.postMessage(m);
   let video = null, cfg = null, lastSent = 0, toastTimer = 0;
 
@@ -105,15 +114,170 @@
     video.focus();
   }
 
+  // A bar over the top of the player with a short text and buttons (each posts its type to the app).
+  function showBar(text, buttons) {
+    barEl.innerHTML = '';
+    const s = document.createElement('span');
+    s.textContent = text;
+    barEl.appendChild(s);
+    for (const [label, type] of buttons) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => { hideBar(); post({ type }); };
+      barEl.appendChild(b);
+    }
+    const x = document.createElement('button');
+    x.className = 'x';
+    x.textContent = '✕';
+    x.title = 'Close';
+    x.onclick = hideBar;
+    barEl.appendChild(x);
+    barEl.classList.add('on');
+  }
+  function hideBar() { barEl.classList.remove('on'); }
+
   function playEmbed(c) {
     video = null;
     stage.innerHTML = '';
     const f = document.createElement('iframe');
-    f.src = c.src;
     f.allow = 'autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write';
     f.allowFullscreen = true;
     f.referrerPolicy = 'strict-origin-when-cross-origin';
+    f.src = ytSetup(f, c);
+    if (yt) {
+      f.addEventListener('load', ytListen);
+      yt.hint = setTimeout(ytHint, 10000);
+    }
     stage.appendChild(f);
+  }
+
+  // ---- the YouTube bridge ----------------------------------------------------------------------------------------------
+  // The IFrame API's postMessage protocol, without loading its script: the embed reports its state, time, length and
+  // errors. That gives YouTube clips resume, progress and auto-next, and a way out when YouTube refuses to play
+  // (a sign-in wall, an age limit, embedding turned off).
+  let yt = null;
+  const YT_HOST = /^(www\.)?(youtube\.com|youtube-nocookie\.com)$/i;
+  const YT_ERRORS = {
+    2: 'YouTube did not accept the video address',
+    5: "YouTube's player could not play this video here",
+    100: 'The video is gone or private',
+    101: "YouTube won't play it outside its own site: it may be age-restricted, private or removed, or its owner turned embedding off",
+    150: "YouTube won't play it outside its own site: it may be age-restricted, private or removed, or its owner turned embedding off",
+    152: 'YouTube refused to play this video in an embedded player',
+    153: 'YouTube refused to play this video in an embedded player',
+  };
+
+  function ytStop() {
+    if (!yt) return;
+    clearInterval(yt.listen);
+    clearTimeout(yt.hint);
+    yt = null;
+  }
+
+  function ytSetup(f, c) {
+    ytStop();
+    let u;
+    try { u = new URL(c.src); } catch { return c.src; }
+    if (!YT_HOST.test(u.hostname) || !u.pathname.startsWith('/embed/')) return c.src;
+    u.searchParams.set('enablejsapi', '1');
+    u.searchParams.set('origin', location.origin);
+    u.searchParams.set('playsinline', '1');
+    yt = { frame: f, origin: u.origin, start: c.start || 0, ready: false, sawPlay: false, resumed: false, errored: false,
+           state: -1, t: 0, d: 0, lastSent: 0, listen: 0, hint: 0 };
+    return u.toString();
+  }
+
+  function ytSend(msg) {
+    if (!yt || !yt.frame.contentWindow) return;
+    try { yt.frame.contentWindow.postMessage(JSON.stringify({ ...msg, id: 1, channel: 'widget' }), yt.origin); } catch (e) { }
+  }
+
+  function ytCommand(func, args) { ytSend({ event: 'command', func, args: args || [] }); }
+
+  // The embed answers only once it is ready, so say "listening" until it does.
+  function ytListen() {
+    if (!yt) return;
+    clearInterval(yt.listen);
+    let n = 0;
+    ytSend({ event: 'listening' });
+    yt.listen = setInterval(() => {
+      if (!yt || yt.ready || ++n > 60) { if (yt) clearInterval(yt.listen); return; }
+      ytSend({ event: 'listening' });
+    }, 250);
+  }
+
+  window.addEventListener('message', (e) => {
+    if (!yt || e.source !== yt.frame.contentWindow) return;
+    let m;
+    try { m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+    if (!m || typeof m !== 'object') return;
+    if (!yt.ready) {
+      yt.ready = true;
+      clearInterval(yt.listen);
+      ytCommand('addEventListener', ['onStateChange']);
+      ytCommand('addEventListener', ['onError']);
+    }
+    if (m.event === 'onError') { ytError(m.info); return; }
+    if (m.event === 'onStateChange' && typeof m.info === 'number') ytState(m.info);
+    const info = m.info && typeof m.info === 'object' ? m.info : null;
+    if (!info) return;
+    if (typeof info.duration === 'number' && info.duration > 0) yt.d = info.duration;
+    if (typeof info.currentTime === 'number') yt.t = info.currentTime;
+    if (typeof info.playerState === 'number') ytState(info.playerState);
+    ytTime(false);
+  });
+
+  function ytState(s) {
+    if (!yt || s === yt.state) return;
+    yt.state = s;
+    if (s === 1) {
+      yt.sawPlay = true;
+      clearTimeout(yt.hint);
+      hideBar();
+      if (!yt.resumed && yt.d > 0) ytResume();
+    }
+    if (s === 2) ytTime(true);
+    if (s === 0) { ytTime(true); post({ type: 'ended' }); }
+  }
+
+  function ytResume() {
+    yt.resumed = true;
+    const s = yt.start;
+    if (!(s > 0.02 && s < 0.95)) return;
+    const at = s * yt.d;
+    ytCommand('seekTo', [at, true]);
+    yt.t = at;
+    toast('Resumed at ' + fmt(at));
+  }
+
+  // Progress goes to the app only once the video really played (so an unstarted embed never resets a resume point).
+  function ytTime(force) {
+    if (!yt || !yt.sawPlay || !(yt.d > 0)) return;
+    if (!yt.resumed) ytResume();
+    const now = Date.now();
+    if (!force && now - yt.lastSent < 4000) return;
+    yt.lastSent = now;
+    post({ type: 'time', t: yt.t, d: yt.d, paused: yt.state !== 1 });
+  }
+
+  function ytError(code) {
+    if (!yt || yt.errored) return;
+    yt.errored = true;
+    const text = YT_ERRORS[code] || ('YouTube could not play this video (error ' + code + ')');
+    post({ type: 'embed-error', code, text: 'YouTube: ' + text.charAt(0).toLowerCase() + text.slice(1) });
+    ytStop();
+    hideBar();
+    message("YouTube won't play this video here", text + '. On YouTube itself it may still play, more so when you are signed in.',
+      [['Open on YouTube', 'page'], ['Sign in to YouTube', 'signin'], ['Open in the browser', 'external'], ['Next', 'next']]);
+  }
+
+  // For the app's dev screenshots (--dev-shot): what the YouTube bridge knows.
+  window.__bmEmbed = () => yt && { ready: yt.ready, played: yt.sawPlay, state: yt.state, t: +yt.t.toFixed(1), d: +yt.d.toFixed(1), errored: yt.errored };
+
+  // The embed is ready but nothing played: YouTube is most likely asking to sign in (or to confirm you're not a bot).
+  function ytHint() {
+    if (!yt || !yt.ready || yt.sawPlay || yt.errored) return;
+    showBar('Not playing? YouTube may want you to sign in.', [['Sign in to YouTube', 'signin'], ['Open on YouTube', 'page'], ['Open in the browser', 'external']]);
   }
 
   function playHtml(c) {
@@ -132,6 +296,7 @@
   }
 
   function screenshot() {
+    if (yt) ytTime(true); // the app takes the picture of an embed; tell it the time first
     if (!video || !video.videoWidth) { post({ type: 'shot-native' }); return; }
     try {
       const c = document.createElement('canvas');
@@ -160,6 +325,7 @@
     if (k === 'w') { post({ type: 'watched' }); e.preventDefault(); return; }
     if (k === 'f') { post({ type: 'fullscreen' }); e.preventDefault(); return; }
     if (k === 'escape') { post({ type: 'escape' }); return; }
+    if (!video && yt && yt.ready) { if (ytKey(k)) e.preventDefault(); return; }
     if (!video) return;
     switch (k) {
       case ' ': case 'k': video.paused ? video.play() : video.pause(); break;
@@ -181,10 +347,27 @@
     e.preventDefault();
   });
 
+  // Keys for a YouTube embed while the focus is on this page (inside the embed, YouTube's own keys work).
+  function ytKey(k) {
+    const seek = (to) => { yt.t = Math.max(0, Math.min(yt.d || 1e9, to)); ytCommand('seekTo', [yt.t, true]); };
+    switch (k) {
+      case ' ': case 'k': ytCommand(yt.state === 1 ? 'pauseVideo' : 'playVideo'); return true;
+      case 'j': seek(yt.t - 10); toast('−10 s'); return true;
+      case 'l': seek(yt.t + 10); toast('+10 s'); return true;
+      case 'arrowleft': seek(yt.t - 5); return true;
+      case 'arrowright': seek(yt.t + 5); return true;
+      default:
+        if (k >= '0' && k <= '9' && yt.d > 0) { seek(yt.d * (+k / 10)); return true; }
+        return false;
+    }
+  }
+
   window.chrome?.webview?.addEventListener('message', (e) => {
     const m = e.data;
     if (!m || typeof m !== 'object') return;
     if (m.type === 'load') {
+      ytStop();
+      hideBar();
       cfg = m;
       document.title = m.title || 'BasicMedia player';
       if (m.mode === 'video') playVideo(m);
@@ -193,7 +376,11 @@
       else message(m.title || '', m.text || '', m.buttons || []);
     } else if (m.type === 'shot') screenshot();
     else if (m.type === 'toggle' && video) video.paused ? video.play() : video.pause();
-    else if (m.type === 'stop') { if (video) { sendTime(true); video.pause(); } }
+    else if (m.type === 'toggle' && yt) ytCommand(yt.state === 1 ? 'pauseVideo' : 'playVideo');
+    else if (m.type === 'stop') {
+      if (video) { sendTime(true); video.pause(); }
+      if (yt) { ytTime(true); ytCommand('pauseVideo'); }
+    }
     else if (m.type === 'toast') toast(m.text);
   });
 

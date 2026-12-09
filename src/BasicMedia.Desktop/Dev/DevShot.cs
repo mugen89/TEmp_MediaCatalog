@@ -49,6 +49,7 @@ public static class DevShot
                 try
                 {
                     if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
+                    if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
                     ThemeManager.Apply(theme);

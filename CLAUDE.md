@@ -101,6 +101,15 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     anything else a 403; a site the user opened is never blocked as first party. New windows are refused (a site's own
     link that wanted a new tab opens in place). Top-level navigations the app did not start are cancelled unless
     same-site on a site page. Downloads are cancelled and noisy permissions denied.
+  - `WebEnv`: the one browser profile (`Data\cache\webview`) for the player and `SignInWindow` (Google's sign-in page,
+    so YouTube plays as the user). WebView2 needs identical environment options per profile folder: create
+    environments only through `WebEnv.GetAsync()`. An embed's "Sign in" link opens `SignInWindow`; its "Watch on
+    YouTube" link shows that page in the player (page plan).
+  - The YouTube bridge (`player.html`, `yt*`): for YouTube embeds the page adds `enablejsapi=1&origin=https://bm.local` and talks the IFrame
+    API's postMessage protocol (`listening` until the embed answers, then `addEventListener` commands; `infoDelivery`
+    brings state, time and length). Progress is sent only after real playback (an unstarted embed never resets a
+    resume point); `onError` shows Open on YouTube / Sign in / Open in the browser; no playback 10 s after ready shows
+    a hint bar. The built-in rule uses youtube.com, not youtube-nocookie.com, so a sign-in carries over.
   - `focus.js` (embedded, injected only for page plans, runs in every frame): once the main video plays, its player
     fills the window and the rest of the page is hidden; an iframe player asks its parent to show the iframe.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,

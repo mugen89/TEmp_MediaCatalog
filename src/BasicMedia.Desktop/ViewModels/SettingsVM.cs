@@ -237,6 +237,8 @@ public sealed partial class SettingsVM : PageVM
 
     [RelayCommand] private void OpenDataFolder() => OpenFolder(App.Paths.DataDir);
 
+    [RelayCommand] private static void YouTubeSignIn() => SignInWindow.Open(null, System.Windows.Application.Current.MainWindow);
+
     // ---- developer tools ----------------------------------------------------------------------
 
     private async Task LoadFileRefs()

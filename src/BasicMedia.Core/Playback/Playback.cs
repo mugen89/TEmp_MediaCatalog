@@ -80,7 +80,9 @@ public sealed class EmbedRule
 
     public static readonly EmbedRule[] BuiltIn =
     [
-        new() { Name = "YouTube", Pattern = @"(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/)|youtu\.be/)(?<id>[\w-]{11})", Embed = "https://www.youtube-nocookie.com/embed/{id}?autoplay=1&rel=0" },
+        // youtube.com rather than youtube-nocookie.com: a YouTube sign-in in the app's browser profile then carries over,
+        // so YouTube stops asking anonymous viewers to sign in. The player adds the IFrame API parameters itself.
+        new() { Name = "YouTube", Pattern = @"(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/)|youtu\.be/)(?<id>[\w-]{11})", Embed = "https://www.youtube.com/embed/{id}?autoplay=1&rel=0" },
         new() { Name = "Vimeo", Pattern = @"vimeo\.com/(?:video/|channels/[\w-]+/|groups/[\w-]+/videos/)?(?<id>\d{5,})", Embed = "https://player.vimeo.com/video/{id}?autoplay=1" },
         new() { Name = "Dailymotion", Pattern = @"(?:dailymotion\.com/video/|dai\.ly/)(?<id>[a-z0-9]+)", Embed = "https://www.dailymotion.com/embed/video/{id}?autoplay=1" },
         new() { Name = "Streamable", Pattern = @"streamable\.com/(?:e/)?(?<id>\w+)", Embed = "https://streamable.com/e/{id}?autoplay=1" },
