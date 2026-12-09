@@ -51,7 +51,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     0.3.0, so new columns need a new step.
   - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
     tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
-    `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals). It never deletes a file on disk;
+    `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals and before a delete that
+    removes clips; `keep` prunes older copies of a tag, and the delete copies keep 5). It never deletes a file on disk;
     the Desktop's `FileActions.DeleteFromDiskAsync` does that, through the Recycle Bin (`SHFileOperation`).
     `Forget(files, index: false)` keeps the Folders index rows (the Dump's "Delete from the library" when the file
     stays on disk). `FindMissing` (Settings › Maintenance) collects every path the library points at (clips, Dump

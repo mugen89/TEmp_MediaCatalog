@@ -162,16 +162,17 @@
                                 <MouseBinding MouseAction="LeftClick" Command="{Binding DataContext.DismissToastCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                               CommandParameter="{Binding}" />
                             </Border.InputBindings>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="ic" Text="{Binding Icon}" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
+                            <!-- docked so the action keeps its width and the text wraps in what is left -->
+                            <DockPanel>
+                                <TextBlock x:Name="ic" DockPanel.Dock="Left" Text="{Binding Icon}" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
                                            VerticalAlignment="Center" Margin="0,0,10,0" />
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource B.Text}" VerticalAlignment="Center" />
-                                <Button Content="{Binding ActionText}" Style="{StaticResource BtnGhost}" Foreground="{DynamicResource B.Accent}" FontWeight="SemiBold"
+                                <Button DockPanel.Dock="Right" Content="{Binding ActionText}" Style="{StaticResource BtnGhost}" Foreground="{DynamicResource B.Accent}" FontWeight="SemiBold"
                                         Padding="10,4" Margin="12,-4,-6,-4" VerticalAlignment="Center"
                                         Visibility="{Binding HasAction, Converter={StaticResource Vis}}"
                                         Command="{Binding DataContext.RunToastActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CommandParameter="{Binding}" />
-                            </StackPanel>
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource B.Text}" VerticalAlignment="Center" />
+                            </DockPanel>
                         </Border>
                         <DataTemplate.Triggers>
                             <DataTrigger Binding="{Binding Kind}" Value="error">

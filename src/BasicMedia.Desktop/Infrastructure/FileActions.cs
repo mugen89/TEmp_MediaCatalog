@@ -29,13 +29,15 @@ public static class FileActions
         if (!await Dialogs.Confirm(list.Count == 1 ? "Delete the file from disk?" : $"Delete {list.Count:N0} files from disk?", $"{what}: {where}{used}",
                 list.Count == 1 ? "Delete file" : "Delete files")) return [];
 
+        var (saved, copy) = await BackUpFirstAsync(clips);
+        if (!saved) return [];
         var owner = Application.Current.MainWindow is { } w ? new WindowInteropHelper(w).Handle : IntPtr.Zero;
         var gone = Recycle(list, owner);
         if (gone.Count > 0) await Task.Run(() => App.Lib.FileRefs.Forget(gone));
         var kept = list.Count - gone.Count;
-        if (kept == 0) ShellVM.Instance.Toast(gone.Count == 1 ? $"Deleted “{LinkActions.Short(Path.GetFileName(gone[0]), 50)}”" : $"Deleted {gone.Count:N0} files", "ok");
-        else ShellVM.Instance.Toast(gone.Count == 0 ? "Nothing was deleted: the file is in use or the deletion was cancelled."
-            : $"Deleted {gone.Count:N0} files; {kept:N0} stayed (in use, or the deletion was cancelled).", "error");
+        if (kept == 0) Done(gone.Count == 1 ? $"Deleted “{LinkActions.Short(Path.GetFileName(gone[0]), 50)}”" : $"Deleted {gone.Count:N0} files", "ok", copy);
+        else if (gone.Count == 0) ShellVM.Instance.Toast("Nothing was deleted: the file is in use or the deletion was cancelled.", "error");
+        else Done($"Deleted {gone.Count:N0} files; {kept:N0} stayed (in use, or the deletion was cancelled).", "error", copy);
         ShellVM.Instance.RefreshDumpCount();
         return gone;
     }
@@ -62,6 +64,8 @@ public static class FileActions
         if (!await Dialogs.Show(one ? "Delete the file from the library?" : $"Delete {list.Count:N0} files from the library?", f.Panel, "Delete", danger: true, width: 540))
             return false;
 
+        var (saved, copy) = await BackUpFirstAsync(clips);
+        if (!saved) return false;
         List<string> gone = [];
         if (recycle())
         {
@@ -72,11 +76,41 @@ public static class FileActions
         var removed = await Task.Run(() => App.Lib.FileRefs.Forget(gone) + App.Lib.FileRefs.Forget(kept, index: false));
         var head = one ? $"Deleted “{LinkActions.Short(Path.GetFileName(list[0]), 50)}” from the library" : $"Deleted {list.Count:N0} files from the library";
         var tail = removed == 0 ? "" : $" ({LinkActions.Count(removed, "clip", "clips")})";
-        if (!recycle()) ShellVM.Instance.Toast(head + tail, "ok");
-        else if (kept.Count == 0) ShellVM.Instance.Toast($"{head}{tail}; {(one ? "the file is" : "the files are")} in the Recycle Bin", "ok");
-        else ShellVM.Instance.Toast($"{head}{tail}; {kept.Count:N0} stayed on disk (in use, or the deletion was cancelled)", "error");
+        if (!recycle()) Done(head + tail, "ok", copy);
+        else if (kept.Count == 0) Done($"{head}{tail}; {(one ? "the file is" : "the files are")} in the Recycle Bin", "ok", copy);
+        else Done($"{head}{tail}; {kept.Count:N0} stayed on disk (in use, or the deletion was cancelled)", "error", copy);
         ShellVM.Instance.RefreshDumpCount();
         return true;
+    }
+
+    /// <summary>
+    /// Saves a copy of the library before a delete takes clips out of it; the newest five of these copies are kept.
+    /// Returns false, after saying so, when the copy can't be made: then nothing is deleted.
+    /// </summary>
+    private static async Task<(bool Saved, string? Copy)> BackUpFirstAsync(int clips)
+    {
+        if (clips == 0) return (true, null);
+        try
+        {
+            return (true, await Task.Run(() => App.Lib.FileRefs.Backup("before-deleting-files", keep: 5)));
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            ShellVM.Instance.Toast($"Nothing was deleted: the library couldn't be copied first ({e.Message})", "error");
+            return (false, null);
+        }
+    }
+
+    /// <summary>The toast after a delete; when a copy of the library was saved first, it says so and can show it.</summary>
+    private static void Done(string text, string kind, string? copy)
+    {
+        if (copy is null) ShellVM.Instance.Toast(text, kind);
+        else ShellVM.Instance.Toast($"{text.TrimEnd('.')}. A copy of the library was saved first.", kind, "Show the copy", () =>
+        {
+            LinkActions.Reveal(copy);
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>

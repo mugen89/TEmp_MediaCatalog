@@ -21,6 +21,12 @@ public static class Dialogs
         foreach (var close in Closers.ToList()) close(false);
     }
 
+    /// <summary>Confirms the newest open dialog as its OK button would (used by dev screenshots).</summary>
+    public static void AcceptTop()
+    {
+        if (Closers.Count > 0) Closers[^1](true);
+    }
+
     /// <param name="closer">Receives a function that closes the dialog from code (true = OK).</param>
     public static Task<bool> Show(string title, UIElement body, string ok = "OK", string? cancel = "Cancel", bool danger = false,
         double width = 480, Func<bool>? validate = null, string? subtitle = null, Action<Action<bool>>? closer = null)

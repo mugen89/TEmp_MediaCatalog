@@ -132,15 +132,31 @@ public sealed class FileRefRepo(Db db, AppPaths paths, ClipRepo clips)
         c.Execute("UPDATE catalogs SET spotlight_item_id=NULL WHERE spotlight_item_id IS NOT NULL AND spotlight_item_id NOT IN (SELECT id FROM items)");
     }
 
-    /// <summary>A copy of the library database taken while the app runs (SQLite online backup). Returns its path.</summary>
-    public string Backup(string tag)
+    /// <summary>
+    /// A copy of the library database taken while the app runs (SQLite online backup). Returns its path. With
+    /// <paramref name="keep"/> above 0, older copies with the same tag are deleted so that only the newest
+    /// <paramref name="keep"/> remain (for copies taken often, such as before every delete that removes clips).
+    /// </summary>
+    public string Backup(string tag, int keep = 0)
     {
         Directory.CreateDirectory(paths.BackupsDir);
-        var file = Path.Combine(paths.BackupsDir, $"library-{tag}-{DateTime.Now:yyyyMMdd-HHmmss}.db");
-        using var src = db.Open();
-        using var dst = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString());
-        dst.Open();
-        src.BackupDatabase(dst);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var file = Path.Combine(paths.BackupsDir, $"library-{tag}-{stamp}.db");
+        for (var n = 2; File.Exists(file); n++) file = Path.Combine(paths.BackupsDir, $"library-{tag}-{stamp}-{n}.db");
+        using (var src = db.Open())
+        using (var dst = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString()))
+        {
+            dst.Open();
+            src.BackupDatabase(dst);
+        }
+        if (keep > 0)
+            foreach (var old in new DirectoryInfo(paths.BackupsDir).GetFiles($"library-{tag}-*.db")
+                         .Where(f => !string.Equals(f.FullName, Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase))
+                         .OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name, StringComparer.Ordinal)
+                         .Skip(keep - 1))
+                try { old.Delete(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
         return file;
     }
 }

@@ -27,7 +27,7 @@ public static class DevShot
                                      "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
-                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete";
+                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -252,6 +252,7 @@ public static class DevShot
         "settings-maint" => ("settings", "maint"),
         "settings-missing" => ("settings", "maint-missing"),
         "dump-delete" => ("dump", "dump-delete"),
+        "dump-deleted" => ("dump", "dump-deleted"),
         _ => (shot, null),
     };
 
@@ -430,6 +431,24 @@ public static class DevShot
                 _ = d.RemoveAsync([f]); // the dialog; closed (cancelled) after the shot
                 await Task.Delay(300);
                 return "";
+            }
+            case "dump-deleted" when page is DumpVM d:
+            {
+                // Deletes (from the library only) a Dump file that clips play, confirming the dialog: the library is
+                // copied first, and the toast says so. Changes the library under --data.
+                d.UnfiledOnly = false;
+                await Task.Delay(200);
+                if (d.View.FirstOrDefault(e => e.IsFile && App.Lib.FileRefs.ClipsUsing([e.File!.Path]) > 0) is not { } f) return null;
+                int Copies() => Directory.Exists(App.Lib.Paths.BackupsDir) ? Directory.GetFiles(App.Lib.Paths.BackupsDir).Length : 0;
+                var before = Copies();
+                var clips = App.Lib.FileRefs.ClipsUsing([f.File!.Path]);
+                var done = d.RemoveAsync([f]);
+                await Task.Delay(400);
+                Infrastructure.Dialogs.AcceptTop();
+                await done;
+                await Task.Delay(300);
+                return $"{clips} clip(s) went; copies of the library: {before} -> {Copies()}; " +
+                       $"the file {(File.Exists(f.File.Path) ? "is still on disk" : "is gone from disk")}";
             }
             case "clear-continue" when page is HomeVM h && h.ContinueClips.Count > 0:
             {
