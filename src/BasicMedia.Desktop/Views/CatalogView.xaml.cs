@@ -143,6 +143,7 @@ public partial class CatalogView : UserControl
             Menus.Item(vm.IsSeries ? "Add a season…" : vm.IsCourse ? "Add a module…" : "Add a section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
             Menus.Sep(),
             vm.IsPlaylist ? null : Menus.Item("Rank the clips…", Glyph.Trophy, () => ShellVM.Instance.Go(new RankingsVM(vm.Id))),
+            vm.IsPlaylist ? null : Menus.Item("Tournament of these clips…", "", () => ShellVM.Instance.Go(new TournamentsVM(vm.Id))),
             Menus.Item(vm.IsPlaylist ? "Delete playlist…" : "Delete catalog…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
         ]);
     }

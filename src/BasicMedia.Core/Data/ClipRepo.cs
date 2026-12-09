@@ -478,6 +478,14 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
         return (clips, new RankStats((int)s.Ranked, (int)s.Total, (int)(s.Slots / 2)));
     }
 
+    /// <summary>These clips, with their catalog's name (any profile; missing ids are skipped).</summary>
+    public List<Clip> ByIds(IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count == 0) return [];
+        using var c = db.Open();
+        return c.Query<Clip>(CrossCatalog + " WHERE i.id IN @ids", new { ids = ids.ToArray() }).ToList();
+    }
+
     /// <summary>Clips with their catalog's name (callers add WHERE over <c>i</c> and <c>k</c>).</summary>
     private static readonly string CrossCatalog = ClipSelect.Replace("SELECT i.*,", "SELECT i.*, k.name AS catalog_name,")
         .Replace("LEFT JOIN web_items w", "JOIN catalogs k ON k.id = i.catalog_id LEFT JOIN web_items w");

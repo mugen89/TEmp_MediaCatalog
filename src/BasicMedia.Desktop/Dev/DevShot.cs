@@ -20,12 +20,13 @@ namespace BasicMedia.Desktop.Dev;
 /// </summary>
 public static class DevShot
 {
-    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,web,dump,folders,import,settings";
+    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,tournaments,web,dump,folders,import,settings";
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
                                      "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
-                                     "rankings-8,rankings-standings,rankings-random,catalog-rank";
+                                     "rankings-8,rankings-standings,rankings-random,catalog-rank," +
+                                     "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -125,6 +126,60 @@ public static class DevShot
         return from ? $"ok   {file} | {await pw.DevCaptureAsync(file)} | video: {await pw.DevVideoState()}" : $"ok   {file} | {await pw.DevCropAsync(file)}";
     }
 
+    /// <summary>
+    /// Tournament shots on the demo library: a 16-clip double elimination with 3 matches played (match) or 13
+    /// (bracket), played to the end (results), then a direct one too (standings), or a finished one and one in
+    /// progress (history); an 8-clip direct one played to the end shows its bracket (direct). Winners are drawn from a fixed seed. It changes the library under --data.
+    /// </summary>
+    private static async Task<string> DevTournament(TournamentsVM t, string extra)
+    {
+        for (var i = 0; i < 100 && !(t.IsLoaded && t.Pool is not null); i++) await Task.Delay(50);
+        var rnd = new Random(5);
+        async Task<string> Run(string mode, string size, int matches)
+        {
+            t.Mode = mode;
+            t.Size = size;
+            t.Tab = "new";
+            await t.StartCommand.ExecuteAsync(null);
+            if (t.Current is null) return "no tournament";
+            for (var i = 0; i < matches && t.ShowMatch && t is { SideA: { } a, SideB: { } b }; i++) await t.Pick(rnd.Next(2) == 0 ? a : b);
+            return $"{t.PlayTitle}: {t.ProgressText}; {(t.IsComplete ? $"champion {t.Champion?.Title}" : t.MatchLabel)}";
+        }
+        switch (extra)
+        {
+            case "tourn-match":
+                return await Run("double", "16", 3);
+            case "tourn-bracket":
+            {
+                var note = await Run("double", "16", 13);
+                t.Sub = "bracket";
+                return note;
+            }
+            case "tourn-direct":
+            {
+                var note = await Run("single", "8", 1000);
+                t.Sub = "bracket";
+                return note;
+            }
+            case "tourn-results":
+                return await Run("double", "16", 1000);
+            case "tourn-standings":
+            {
+                var note = await Run("double", "16", 1000) + " | " + await Run("single", "8", 1000);
+                t.Tab = "standings";
+                await t.LoadStandings();
+                return $"{note} | {t.StandingsText}; {t.ClipStandings.Count} clips, {t.CatalogStandings.Count} catalogs";
+            }
+            default: // tourn-history
+            {
+                var note = await Run("single", "8", 1000) + " | " + await Run("double", "8", 4);
+                t.Tab = "history";
+                await t.LoadHistory();
+                return $"{note} | {t.Summary}";
+            }
+        }
+    }
+
     private static (string Page, string? Extra) Extra(string shot) => shot switch
     {
         "gallery-viewer" => ("gallery", "viewer"),
@@ -147,6 +202,13 @@ public static class DevShot
         "rankings-standings" => ("rankings", "battle-standings"),
         "rankings-random" => ("rankings", "battle-random"),
         "catalog-rank" => ("catalog-general", "rank-catalog"),
+        "tournament-match" => ("tournaments", "tourn-match"),
+        "tournament-bracket" => ("tournaments", "tourn-bracket"),
+        "tournament-direct" => ("tournaments", "tourn-direct"),
+        "tournament-results" => ("tournaments", "tourn-results"),
+        "tournament-standings" => ("tournaments", "tourn-standings"),
+        "tournament-history" => ("tournaments", "tourn-history"),
+        "catalog-tournament" => ("catalog-general", "tourn-catalog"),
         _ => (shot, null),
     };
 
@@ -209,6 +271,14 @@ public static class DevShot
                 shell.Go(new RankingsVM(c.Id));
                 await Task.Delay(400);
                 return shell.Page is RankingsVM rv ? $"{rv.Cards.Count} clips, all from this catalog: {rv.Cards.All(x => x.Clip.Clip.CatalogId == c.Id)}" : "no rankings page";
+            case "tourn-match" or "tourn-bracket" or "tourn-direct" or "tourn-results" or "tourn-standings" or "tourn-history" when page is TournamentsVM t:
+                return await DevTournament(t, extra);
+            case "tourn-catalog" when page is CatalogVM c:
+            {
+                shell.Go(new TournamentsVM(c.Id));
+                for (var i = 0; i < 100 && shell.Page is not TournamentsVM { IsLoaded: true, Pool: not null }; i++) await Task.Delay(50);
+                return shell.Page is TournamentsVM tv ? $"{tv.ChosenText}; {tv.PoolText}; catalog has {c.All.Count}; size {tv.Size}" : "no tournaments page";
+            }
             case "all-shots" when page is ScreenshotsVM s:
                 s.CoversOnly = false;
                 s.Order = "newest";

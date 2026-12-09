@@ -21,6 +21,7 @@
         <DataTemplate DataType="{x:Type vm:GalleryVM}"><v:GalleryView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:ScreenshotsVM}"><v:ScreenshotsView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:RankingsVM}"><v:RankingsView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:TournamentsVM}"><v:TournamentsView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:FoldersVM}"><v:FoldersView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:ImportVM}"><v:ImportView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:SettingsVM}"><v:SettingsView /></DataTemplate>
@@ -130,6 +131,10 @@
                                          ToolTip="ELO battles between your clips, random draws, and the standings"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=rankings}"
                                          Command="{Binding NavToCommand}" CommandParameter="rankings" />
+                            <RadioButton Style="{StaticResource NavItem}" Content="Tournaments" c:Ui.Icon="&#xE7C1;" GroupName="nav"
+                                         ToolTip="Bracket tournaments between your clips: direct or double elimination"
+                                         IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=tournaments}"
+                                         Command="{Binding NavToCommand}" CommandParameter="tournaments" />
                             <RadioButton Style="{StaticResource NavItem}" Content="Web links" c:Ui.Icon="&#xE774;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=web}"
                                          Command="{Binding NavToCommand}" CommandParameter="web" />

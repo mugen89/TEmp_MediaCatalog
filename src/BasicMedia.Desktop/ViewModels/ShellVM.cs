@@ -189,6 +189,7 @@ public sealed partial class ShellVM : ObservableObject
             "gallery" => new GalleryVM(),
             "screenshots" => new ScreenshotsVM(),
             "rankings" => new RankingsVM(),
+            "tournaments" => new TournamentsVM(),
             "folders" => new FoldersVM(),
             "import" => new ImportVM(),
             "settings" => new SettingsVM(),

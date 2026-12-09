@@ -97,9 +97,11 @@ public partial class RankingsView : UserControl
         if (Card(sender) is { } card) _vm?.Watch(card);
     }
 
-    private void Pick_Click(object sender, RoutedEventArgs e)
+    private async void Pick_Click(object sender, RoutedEventArgs e)
     {
-        if (Card(sender) is { } card && _vm is { } vm) _ = vm.Pick(card);
+        if (Card(sender) is not { } card || _vm is not { } vm) return;
+        await vm.Pick(card); // reports its own errors
+        Focus(); // the clicked button went with the old cards: keep the keys working
     }
 
     private void Card_Rated(object sender, RoutedEventArgs e)

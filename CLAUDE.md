@@ -64,11 +64,20 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     - `SealAll` seals in place: sealed copy, read back and compared, then moved over the original. Counts and the button
       are in Settings; `bmcli pictures --seal` does the same.
   - `PictureRepo` (`Library.Pictures`): a profile's pictures sorted into folders by catalog, and the plain-copy export.
+  - `TournamentRepo` (`Library.Tournaments`): bracket tournaments, on the container's tables and statuses, so imported
+    ones carry on. `Create` draws `size` clips at random from the pool (`TournamentFilter`), seeds them by rating, then
+    ELO, and stores the entrants (with a name and catalog snapshot that outlives the clip) and every match. `Report`
+    decides a match through `Tournaments/Bracket`; at the end it stores the placements, champion and runner-up. Results
+    never touch ELO.
   - Shelves (`Models.Shelves`): links sit on `web1` (Inbox), `dump` or `web2`, as in the web app; files on the Dump are
     `file_marks` rows with bucket `dump`. A shelf never changes which catalogs use a link. "Filed" means used by a
     catalog or playlist of the same profile.
 - `Import/`: `ExportBundle` reads the web-app export; `BasicMediaImporter` maps it into a profile, using path rules for
   file locations.
+- `Tournaments/Bracket`: the bracket engine, a port of the container's `bracket.js` with no database: `SeedOrder`,
+  `Build` (direct, or double with a losers bracket and a grand final that has a reset), `Seed`, `Apply`, `Placements`.
+  Matches link by index (`win_to_idx`/`lose_to_idx` plus slot a or b). The ready order (winners, then losers, then the
+  final, by round) is the container's.
 - `Playback/`: `PlaybackService` runs resolvers in order: local file → downloaded copy → the link's custom embed → embed
   rules → direct media URL (incl. `.m3u8`) → yt-dlp → page details (`PageMetaResolver`: og:video, JSON-LD, `<video>`,
   probed with a 2-byte range request) → page → external. The play modes are `auto|direct|embed|page|external`.
@@ -143,6 +152,11 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     first; random: `random()`; different catalogs first, then backfill; `RankFilter`; catalogs with
     `exclude_from_rankings` only when battled alone), `ApplyBattle` (the pick beats each other clip in turn, K=32),
     `Standings` (clips with a match, plus `RankStats`). Random mode writes nothing; its picks live in the page.
+  - `TournamentsVM`/`TournamentsView`: tabs New, Play, Standings and History. Play shows the current match (the first
+    ready one, or one clicked in the bracket), the bracket (each round a `UniformGrid` column as tall as its section,
+    so a match sits beside the two that feed it) and the results. `TournamentsVM(catalogId)` opens New with that
+    catalog chosen. After a click on a pick button the view takes focus back, as the button goes with the old cards
+    (Rankings too).
   - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
     and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
   - The **File into… strip** (`AssignPanelVM` + `Views/AssignPanel`): a page implements `IAssignHost` (count, noun,
@@ -150,7 +164,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     the data format `AssignPanel.DragFormat` with the host page as the value.
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
-  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `rank.mode`, `rank.size`, `web.strip`,
+  - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
     `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).

@@ -19,6 +19,7 @@ public sealed class Library
     public AssetVault Vault { get; }
     public PictureRepo Pictures { get; }
     public FileRefRepo FileRefs { get; }
+    public TournamentRepo Tournaments { get; }
 
     public Library(AppPaths paths)
     {
@@ -37,5 +38,6 @@ public sealed class Library
         Settings = new SettingsRepo(Db);
         FileRefs = new FileRefRepo(Db, paths, Clips);
         Pictures = new PictureRepo(Db, paths, Vault);
+        Tournaments = new TournamentRepo(Db, Clips);
     }
 }
