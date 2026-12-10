@@ -356,6 +356,18 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Reset all rankings" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding RankingsText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource BtnDanger}" Content="Reset rankings…" c:Ui.Icon="&#xE72C;" VerticalAlignment="Center"
+                                Command="{Binding ResetRankingsCommand}" />
+                    </Grid>
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                             <TextBlock Text="Encrypt pictures" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
                             <TextBlock Text="{Binding SealText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
                         </StackPanel>

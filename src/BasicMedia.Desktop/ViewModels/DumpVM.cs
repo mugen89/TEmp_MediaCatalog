@@ -575,6 +575,21 @@ public sealed partial class DumpVM : PageVM, IAssignHost
         Shell.Toast(ids.Count == 1 ? "Reading the page again…" : $"Reading {ids.Count:N0} pages again…");
     }
 
+    /// <summary>
+    /// Empties the Dump: every link goes back to the Inbox and every file comes off it. Catalog clips, links and the
+    /// files on disk are not touched. Can be undone from the toast.
+    /// </summary>
+    [RelayCommand]
+    private async Task ClearDump()
+    {
+        if (_all.Count == 0) { Shell.Toast("The Dump is already empty"); return; }
+        int links = _all.Count(e => e.IsLink), files = _all.Count(e => e.IsFile);
+        if (!await Dialogs.Confirm("Clear the Dump?",
+                $"Takes {Noun(links, files)} off the Dump. Links go back to the Inbox; files stay on disk. Clips already filed into catalogs are kept.",
+                "Clear the Dump")) return;
+        await TakeOffAsync(_all.ToList());
+    }
+
     /// <summary>Links go back to the Inbox; files come off the Dump (the files stay where they are). Can be undone.</summary>
     public async Task TakeOffAsync(IReadOnlyList<DumpEntryVM> entries)
     {

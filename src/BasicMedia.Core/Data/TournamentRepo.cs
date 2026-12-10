@@ -149,6 +149,31 @@ public sealed class TournamentException(string message) : Exception(message);
 /// </summary>
 public sealed class TournamentRepo(Db db, ClipRepo clips)
 {
+    /// <summary>How many clips have an ELO score (at least one battle) and how many tournaments exist, in all profiles.</summary>
+    public (int RankedClips, int Tournaments) CountRankings()
+    {
+        using var c = db.Open();
+        return (c.ExecuteScalar<int>("SELECT COUNT(*) FROM items WHERE elo_matches > 0 OR elo <> 1000"),
+            c.ExecuteScalar<int>("SELECT COUNT(*) FROM tournaments"));
+    }
+
+    /// <summary>
+    /// Wipes every ranking in all profiles: ELO scores go back to 1000 with no matches, and (with
+    /// <paramref name="tournaments"/>) every tournament goes with its entrants and matches. Ratings are not touched.
+    /// </summary>
+    public (int RankedClips, int Tournaments) ResetRankings(bool elo, bool tournaments) => db.Tx((c, t) =>
+    {
+        var e = elo ? c.Execute("UPDATE items SET elo = 1000, elo_matches = 0 WHERE elo_matches > 0 OR elo <> 1000", transaction: t) : 0;
+        var n = 0;
+        if (tournaments)
+        {
+            c.Execute("DELETE FROM tournament_matches", transaction: t);
+            c.Execute("DELETE FROM tournament_entrants", transaction: t);
+            n = c.Execute("DELETE FROM tournaments", transaction: t);
+        }
+        return (e, n);
+    });
+
     public static readonly int[] Sizes = [8, 16, 32, 64, 128];
 
     /// <summary>How many clips the filters leave.</summary>

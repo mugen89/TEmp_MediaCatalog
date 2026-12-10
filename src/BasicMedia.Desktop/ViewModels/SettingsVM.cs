@@ -69,6 +69,7 @@ public sealed partial class SettingsVM : PageVM
     [ObservableProperty] private string _ytDlpStatus = "";
     [ObservableProperty] private bool _ytDlpBusy;
     [ObservableProperty] private string _fileRefsText = "";
+    [ObservableProperty] private string _rankingsText = "";
     [ObservableProperty] private bool _devBusy;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanCleanMissing))] private bool _maintBusy;
     public bool CanCleanMissing => !MaintBusy;
@@ -116,6 +117,7 @@ public sealed partial class SettingsVM : PageVM
         BlockStatus = BlockSummary();
         _ = LoadYtDlpVersion();
         _ = LoadFileRefs();
+        _ = LoadRankings();
         _ = LoadPictures();
         var paths = App.Paths;
         StorageText = "Measuring…";
@@ -312,6 +314,52 @@ public sealed partial class SettingsVM : PageVM
         {
             DevBusy = false;
             await LoadFileRefs();
+        }
+    }
+
+    private async Task LoadRankings()
+    {
+        var (clips, tourns) = await Task.Run(() => Lib.Tournaments.CountRankings());
+        RankingsText = clips + tourns == 0
+            ? "No clip has an ELO score and there are no tournaments."
+            : $"{LinkActions.Count(clips, "clip has", "clips have")} an ELO score · {LinkActions.Count(tourns, "tournament", "tournaments")} (all profiles). Star ratings are not affected.";
+    }
+
+    /// <summary>Wipes ELO scores and/or every tournament in all profiles, for a fresh start. Backs up first.</summary>
+    [RelayCommand]
+    private async Task ResetRankings()
+    {
+        if (DevBusy) return;
+        var (clips, tourns) = await Task.Run(() => Lib.Tournaments.CountRankings());
+        if (clips + tourns == 0) { await Dialogs.Info("Nothing to reset", "No clip has an ELO score and there are no tournaments."); return; }
+        var f = new Form();
+        f.Note("This resets rankings in every profile. Star ratings, favorites and clips are kept. A copy of the library is saved in the backups folder first.");
+        var elo = f.Check($"ELO scores: {LinkActions.Count(clips, "clip", "clips")} back to 1000 with no battles", clips > 0);
+        var tn = f.Check($"Tournaments: delete all {tourns:N0}, with their brackets and results", tourns > 0);
+        if (!await Dialogs.Show("Reset all rankings?", f.Panel, "Reset", danger: true, width: 560, validate: () => elo() || tn())) return;
+        bool e = elo(), t = tn();
+        DevBusy = true;
+        try
+        {
+            var (backup, done) = await Task.Run(() => (Lib.FileRefs.Backup("before-resetting-rankings"), Lib.Tournaments.ResetRankings(e, t)));
+            var parts = new List<string>();
+            if (e) parts.Add($"ELO of {LinkActions.Count(done.RankedClips, "clip", "clips")}");
+            if (t) parts.Add(LinkActions.Count(done.Tournaments, "tournament", "tournaments"));
+            Shell.Toast($"Reset {string.Join(" and ", parts)}. A copy of the library was saved first.", "ok", "Show the copy", () =>
+            {
+                LinkActions.Reveal(backup);
+                return Task.CompletedTask;
+            });
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            Shell.Toast($"Could not reset the rankings: {ex.Message}", "error");
+        }
+        finally
+        {
+            DevBusy = false;
+            await LoadRankings();
         }
     }
 
