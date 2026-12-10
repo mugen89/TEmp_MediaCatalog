@@ -45,8 +45,32 @@ public sealed class FieldDef
 {
     [JsonPropertyName("key")] public string Key { get; set; } = "";
     [JsonPropertyName("label")] public string Label { get; set; } = "";
-    /// <summary>text | number | date | url | longtext</summary>
+    /// <summary>text | longtext | number | date | url | choice</summary>
     [JsonPropertyName("type")] public string Type { get; set; } = "text";
+    /// <summary>The choices of a "choice" field.</summary>
+    [JsonPropertyName("options")] public List<string>? Options { get; set; }
+    /// <summary>Show the value under its label across the whole card (long text such as a biography).</summary>
+    [JsonPropertyName("wide")] public bool Wide { get; set; }
+    /// <summary>Hide the row on the catalog page while it has no value.</summary>
+    [JsonPropertyName("hideEmpty")] public bool HideEmpty { get; set; } = true;
+    [JsonPropertyName("placeholder")] public string? Placeholder { get; set; }
+
+    public static readonly (string Id, string Label)[] Types =
+        [("text", "Text"), ("longtext", "Long text"), ("number", "Number"), ("date", "Date"), ("url", "Link"), ("choice", "Choice")];
+}
+
+/// <summary>A named list of custom fields ("Person": Name, Born, Country, Biography…). See schema v4.</summary>
+public sealed class FieldSet
+{
+    public long Id { get; set; }
+    public long ProfileId { get; set; }
+    public string Name { get; set; } = "";
+    public string Fields { get; set; } = "[]";
+    public bool IsDefault { get; set; }
+    public int Position { get; set; }
+    public int CatalogCount { get; set; }
+
+    public List<FieldDef> FieldDefs => Json.Read<List<FieldDef>>(Fields) ?? [];
 }
 
 public sealed class Category
@@ -72,8 +96,25 @@ public sealed class BackdropOptions
     [JsonPropertyName("overlay")] public double Overlay { get; set; } = 40;   // 0..100 darkness
     [JsonPropertyName("blur")] public double Blur { get; set; }               // px
     [JsonPropertyName("showTitle")] public bool ShowTitle { get; set; } = true;
+    /// <summary>A height in px when <see cref="Height"/> is "custom".</summary>
+    [JsonPropertyName("customHeight")] public double CustomHeight { get; set; } = 220;
+    [JsonPropertyName("posX")] public double PosX { get; set; } = 50;          // 0..100 horizontal crop
+    [JsonPropertyName("zoom")] public double Zoom { get; set; } = 100;         // percent, 100 = just fills / fits
+    /// <summary>fill (crop to the banner) | fit (the whole image, with <see cref="FitBack"/> around it)</summary>
+    [JsonPropertyName("fit")] public string Fit { get; set; } = "fill";
+    /// <summary>What shows around a fitted image: blur (a blurred copy of it) | color (<see cref="BackColor"/>)</summary>
+    [JsonPropertyName("fitBack")] public string FitBack { get; set; } = "blur";
+    [JsonPropertyName("backColor")] public string BackColor { get; set; } = "#000000";
+    [JsonPropertyName("mirror")] public bool Mirror { get; set; }
+    [JsonPropertyName("gradient")] public double Gradient { get; set; } = 65;  // 0..100 bottom shade under the title
+    /// <summary>left | center | right</summary>
+    [JsonPropertyName("titleAlign")] public string TitleAlign { get; set; } = "left";
+    /// <summary>bottom | center | top</summary>
+    [JsonPropertyName("titleV")] public string TitleV { get; set; } = "bottom";
 
-    public double HeightPx => Height switch { "sm" => 112, "lg" => 240, "xl" => 320, _ => 168 };
+    public double HeightPx => Height switch { "sm" => 112, "lg" => 240, "xl" => 320, "xxl" => 440, "custom" => Math.Clamp(CustomHeight, 60, 900), _ => 168 };
+
+    public BackdropOptions Clone() => (BackdropOptions)MemberwiseClone();
 }
 
 /// <summary>A catalog as listed on the profile home (one tile).</summary>
@@ -128,6 +169,8 @@ public sealed class Catalog
     public string? CreatedAt { get; set; }
     public string? UpdatedAt { get; set; }
     public string? SourceRef { get; set; }
+    /// <summary>The catalog's own field set; null = the category's fields, else the profile's default set.</summary>
+    public long? FieldSetId { get; set; }
 
     public BackdropOptions Backdrop => Json.Read<BackdropOptions>(BackdropOpts) ?? new BackdropOptions();
     public Dictionary<string, string> FieldValues => Json.ReadStringMap(Fields);

@@ -129,4 +129,7 @@ public sealed partial class SectionGroup : ObservableObject
     }
 }
 
-public sealed record FieldRow(string Key, string Label, string Value, string Type);
+public sealed record FieldRow(string Key, string Label, string Value, string Type, bool Wide = false)
+{
+    public bool IsUrl => Type == "url" && Uri.TryCreate(Value, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https");
+}

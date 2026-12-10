@@ -364,5 +364,22 @@ internal static class Schema
         -- A clip taken off Continue watching keeps its resume position; playing it again brings it back.
         ALTER TABLE items ADD COLUMN continue_hidden INTEGER NOT NULL DEFAULT 0;
         """,
+
+        // ---- v4: field sets ----------------------------------------------------------------------------
+        $$"""
+        -- Named lists of custom fields (Name, Born, Country, Biography…). One per profile can be the default; a catalog
+        -- can pick another. Values stay in catalogs.fields by key, so switching sets never loses what was typed.
+        CREATE TABLE field_sets (
+          id          INTEGER PRIMARY KEY,
+          profile_id  INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+          name        TEXT NOT NULL,
+          fields      TEXT NOT NULL DEFAULT '[]',
+          is_default  INTEGER NOT NULL DEFAULT 0,
+          position    INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL DEFAULT {{Now}}
+        );
+        CREATE INDEX ix_field_sets_profile ON field_sets(profile_id, position);
+        ALTER TABLE catalogs ADD COLUMN field_set_id INTEGER REFERENCES field_sets(id) ON DELETE SET NULL;
+        """,
     ];
 }

@@ -55,18 +55,39 @@ public static class CatalogEditor
     {
         var c = Lib.Catalogs.Get(id);
         if (c is null) return false;
-        var defs = c.CategoryId is long cid ? Lib.Categories.Get(cid)?.FieldDefs ?? [] : [];
+        var eff = Lib.FieldSets.Effective(c);
+        var defs = eff.Defs;
         var values = c.FieldValues;
         var f = new Form();
-        var getters = new List<(string Key, Func<string> Get)>();
-        if (defs.Count == 0) f.Note("This catalog's category has no custom fields. Add them under Categories (field list), or add free fields below as “Name: value” lines.");
+        var from = eff.Source switch
+        {
+            "set" => $"Fields of the set “{eff.Set!.Name}”.",
+            "category" => "Fields of this catalog's category.",
+            "default" => $"Fields of the default set “{eff.Set!.Name}”.",
+            _ => "No field set yet: make one with Field sets… on the Details card (or in Settings › Profile), or add free fields below as “Name: value” lines.",
+        };
+        f.Note(from);
+        var getters = new List<(string Key, Func<string?> Get)>();
         foreach (var d in defs)
-            getters.Add((d.Key, f.Text(string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, values.GetValueOrDefault(d.Key), multiline: d.Type == "longtext")));
+        {
+            var label = string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label;
+            var v = values.GetValueOrDefault(d.Key);
+            Func<string?> get = d.Type switch
+            {
+                "longtext" => f.Text(label, v, d.Placeholder, multiline: true),
+                "choice" => f.Combo(label, new[] { ("", "–") }.Concat((d.Options ?? []).Concat(v is { Length: > 0 } && d.Options?.Contains(v) != true ? [v] : []).Select(o => (o, o))), v ?? ""),
+                "date" => f.Text(label, v, d.Placeholder ?? "e.g. 1985-04-12 or 1985"),
+                "number" => f.Text(label, v, d.Placeholder ?? "a number"),
+                "url" => f.Text(label, v, d.Placeholder ?? "https://…"),
+                _ => f.Text(label, v, d.Placeholder),
+            };
+            getters.Add((d.Key, get));
+        }
         var extra = values.Where(kv => defs.All(d => !d.Key.Equals(kv.Key, StringComparison.OrdinalIgnoreCase))).Select(kv => $"{kv.Key}: {kv.Value}");
-        var free = f.Text("Other fields", string.Join(Environment.NewLine, extra), "Name: value — one per line", multiline: true);
-        if (!await Dialogs.Show("Details", f.Panel, "Save", width: 540)) return false;
+        var free = f.Text("Other fields", string.Join(Environment.NewLine, extra), "Name: value — one per line (values of fields from other sets are kept here)", multiline: true);
+        if (!await Dialogs.Show("Details", f.Panel, "Save", width: 600)) return false;
         var map = new Dictionary<string, string>();
-        foreach (var (k, get) in getters) if (!string.IsNullOrWhiteSpace(get())) map[k] = get().Trim();
+        foreach (var (k, get) in getters) if (get() is { } val && !string.IsNullOrWhiteSpace(val)) map[k] = val.Trim();
         foreach (var line in free().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var i = line.IndexOf(':');
@@ -82,35 +103,74 @@ public static class CatalogEditor
         var c = Lib.Catalogs.Get(vm.Id);
         if (c is null) return false;
         var o = c.Backdrop;
-        var cur = new BackdropOptions { Height = o.Height, PosY = o.PosY, Overlay = o.Overlay, Blur = o.Blur, ShowTitle = o.ShowTitle };
-        var panel = new StackPanel();
+        var cur = o.Clone();
         void Preview() => vm.SaveBackdropPreview(cur);
 
-        var heights = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
-        heights.SetResourceReference(FrameworkElement.StyleProperty, "SegmentHost");
-        var hp = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (v, l) in new[] { ("sm", "Small"), ("md", "Medium"), ("lg", "Large"), ("xl", "X-Large") })
+        var left = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
+        var right = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+        var custom = new StackPanel { Visibility = cur.Height == "custom" ? Visibility.Visible : Visibility.Collapsed };
+        var fitBack = new StackPanel { Visibility = cur.Fit == "fit" ? Visibility.Visible : Visibility.Collapsed };
+        var colorRow = new StackPanel { Visibility = cur.FitBack == "color" ? Visibility.Visible : Visibility.Collapsed };
+
+        // ---- left: size and framing
+        left.Children.Add(Label("Height"));
+        left.Children.Add(Seg([("sm", "S"), ("md", "M"), ("lg", "L"), ("xl", "XL"), ("xxl", "XXL"), ("custom", "Custom")], cur.Height, v =>
         {
-            var rb = new RadioButton { Content = l, GroupName = "bh", IsChecked = cur.Height == v };
-            rb.SetResourceReference(FrameworkElement.StyleProperty, "Segment");
-            rb.Checked += (_, _) => { cur.Height = v; Preview(); };
-            hp.Children.Add(rb);
-        }
-        heights.Child = hp;
-        panel.Children.Add(Label("Height"));
-        panel.Children.Add(heights);
-        panel.Children.Add(Label("Vertical position"));
-        panel.Children.Add(Slider(0, 100, cur.PosY, v => { cur.PosY = v; Preview(); }));
-        panel.Children.Add(Label("Darken"));
-        panel.Children.Add(Slider(0, 90, cur.Overlay, v => { cur.Overlay = v; Preview(); }));
-        panel.Children.Add(Label("Blur"));
-        panel.Children.Add(Slider(0, 30, cur.Blur, v => { cur.Blur = v; Preview(); }));
-        var show = new CheckBox { Content = "Show the title on the image", IsChecked = cur.ShowTitle, Margin = new Thickness(0, 4, 0, 14) };
+            cur.Height = v; custom.Visibility = v == "custom" ? Visibility.Visible : Visibility.Collapsed; Preview();
+        }));
+        custom.Children.Add(Label("Custom height (px)"));
+        custom.Children.Add(Slider(60, 900, cur.CustomHeight, v => { cur.CustomHeight = v; Preview(); }));
+        left.Children.Add(custom);
+        left.Children.Add(Label("Image"));
+        left.Children.Add(Seg([("fill", "Fill the banner (crop)"), ("fit", "Show the whole image")], cur.Fit, v =>
+        {
+            cur.Fit = v; fitBack.Visibility = v == "fit" ? Visibility.Visible : Visibility.Collapsed; Preview();
+        }));
+        fitBack.Children.Add(Label("Around the image"));
+        fitBack.Children.Add(Seg([("blur", "Blurred copy"), ("color", "Solid color")], cur.FitBack, v =>
+        {
+            cur.FitBack = v; colorRow.Visibility = v == "color" ? Visibility.Visible : Visibility.Collapsed; Preview();
+        }));
+        colorRow.Children.Add(ColorRow(cur.BackColor, v => { cur.BackColor = v; Preview(); }));
+        fitBack.Children.Add(colorRow);
+        left.Children.Add(fitBack);
+        left.Children.Add(Label("Zoom (%)"));
+        left.Children.Add(Slider(50, 400, cur.Zoom, v => { cur.Zoom = v; Preview(); }));
+        left.Children.Add(Label("Horizontal position"));
+        left.Children.Add(Slider(0, 100, cur.PosX, v => { cur.PosX = v; Preview(); }));
+        left.Children.Add(Label("Vertical position"));
+        left.Children.Add(Slider(0, 100, cur.PosY, v => { cur.PosY = v; Preview(); }));
+        var mirror = new CheckBox { Content = "Mirror (flip left to right)", IsChecked = cur.Mirror, Margin = new Thickness(0, 0, 0, 8) };
+        mirror.Checked += (_, _) => { cur.Mirror = true; Preview(); };
+        mirror.Unchecked += (_, _) => { cur.Mirror = false; Preview(); };
+        left.Children.Add(mirror);
+
+        // ---- right: look and title
+        right.Children.Add(Label("Darken"));
+        right.Children.Add(Slider(0, 90, cur.Overlay, v => { cur.Overlay = v; Preview(); }));
+        right.Children.Add(Label("Shade under the title"));
+        right.Children.Add(Slider(0, 100, cur.Gradient, v => { cur.Gradient = v; Preview(); }));
+        right.Children.Add(Label("Blur"));
+        right.Children.Add(Slider(0, 30, cur.Blur, v => { cur.Blur = v; Preview(); }));
+        var show = new CheckBox { Content = "Show the title on the image", IsChecked = cur.ShowTitle, Margin = new Thickness(0, 4, 0, 10) };
         show.Checked += (_, _) => { cur.ShowTitle = true; Preview(); };
         show.Unchecked += (_, _) => { cur.ShowTitle = false; Preview(); };
-        panel.Children.Add(show);
+        right.Children.Add(show);
+        right.Children.Add(Label("Title across"));
+        right.Children.Add(Seg([("left", "Left"), ("center", "Center"), ("right", "Right")], cur.TitleAlign, v => { cur.TitleAlign = v; Preview(); }));
+        right.Children.Add(Label("Title up / down"));
+        right.Children.Add(Seg([("top", "Top"), ("center", "Middle"), ("bottom", "Bottom")], cur.TitleV, v => { cur.TitleV = v; Preview(); }));
 
-        var pick = new StackPanel { Orientation = Orientation.Horizontal };
+        var cols = new Grid();
+        cols.ColumnDefinitions.Add(new ColumnDefinition());
+        cols.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(right, 1);
+        cols.Children.Add(left);
+        cols.Children.Add(right);
+        var panel = new StackPanel();
+        panel.Children.Add(cols);
+
+        var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         var choose = new Button { Content = "Choose image…", Margin = new Thickness(0, 0, 8, 0) };
         Ui.SetIcon(choose, Glyph.Photo);
         choose.Click += async (_, _) =>
@@ -119,9 +179,18 @@ public static class CatalogEditor
             if (rel is not null) vm.SetBackdrop(rel.Length == 0 ? null : rel);
         };
         pick.Children.Add(choose);
+        var edit = new Button { Content = "Edit image…", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Crop, rotate or mirror the backdrop picture itself" };
+        Ui.SetIcon(edit, Glyph.Edit);
+        edit.Click += async (_, _) => await vm.EditHeroImageAsync();
+        pick.Children.Add(edit);
+        var reset = new Button { Content = "Reset framing", ToolTip = "Back to the default options (the image is kept)" };
+        reset.SetResourceReference(FrameworkElement.StyleProperty, "BtnGhost");
+        Action<bool>? close = null;
+        reset.Click += (_, _) => { cur = new BackdropOptions(); Preview(); close?.Invoke(true); };
+        pick.Children.Add(reset);
         panel.Children.Add(pick);
 
-        var ok = await Dialogs.Show("Backdrop", panel, "Save", width: 460, subtitle: "Changes preview live on the page.");
+        var ok = await Dialogs.Show("Backdrop", panel, "Save", width: 760, subtitle: "Changes preview live on the page.", closer: x => close = x);
         if (!ok) { vm.SaveBackdropPreview(o); return false; }
         Lib.Catalogs.Set(vm.Id, "backdrop_opts", Json.Write(cur));
         return true;
@@ -134,9 +203,44 @@ public static class CatalogEditor
         }
         static Slider Slider(double min, double max, double value, Action<double> changed)
         {
-            var s = new Slider { Minimum = min, Maximum = max, Value = value, Margin = new Thickness(0, 0, 0, 12) };
+            var s = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Margin = new Thickness(0, 0, 0, 12) };
             s.ValueChanged += (_, e) => changed(Math.Round(e.NewValue));
             return s;
+        }
+        static Border Seg((string Value, string Label)[] options, string selected, Action<string> changed)
+        {
+            var host = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12) };
+            host.SetResourceReference(FrameworkElement.StyleProperty, "SegmentHost");
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var group = Guid.NewGuid().ToString("N");
+            foreach (var (v, l) in options)
+            {
+                var rb = new RadioButton { Content = l, GroupName = group, IsChecked = v == selected };
+                rb.SetResourceReference(FrameworkElement.StyleProperty, "Segment");
+                rb.Checked += (_, _) => changed(v);
+                sp.Children.Add(rb);
+            }
+            host.Child = sp;
+            return host;
+        }
+        static FrameworkElement ColorRow(string value, Action<string> changed)
+        {
+            var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            foreach (var hex in new[] { "#000000", "#111827", "#1F2937", "#374151", "#6B7280", "#D1D5DB", "#FFFFFF", "#1E3A8A", "#14532D", "#7F1D1D", "#78350F", "#4C1D95" })
+            {
+                var b = new Border
+                {
+                    Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, BorderThickness = new Thickness(2),
+                    Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)), ToolTip = hex,
+                };
+                b.SetResourceReference(Border.BorderBrushProperty, "B.Border");
+                b.MouseLeftButtonUp += (_, _) => changed(hex);
+                wrap.Children.Add(b);
+            }
+            var tb = new TextBox { Text = value, Width = 90, Margin = new Thickness(0, 0, 0, 6), ToolTip = "Any color as #RRGGBB" };
+            tb.TextChanged += (_, _) => { if (Regex.IsMatch(tb.Text.Trim(), "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")) changed(tb.Text.Trim()); };
+            wrap.Children.Add(tb);
+            return wrap;
         }
     }
 }
@@ -338,5 +442,194 @@ public static class ProfileEditor
         if (removePin?.Invoke() == true) Lib.Profiles.SetPin(p.Id, null);
         else if (!string.IsNullOrEmpty(pin())) Lib.Profiles.SetPin(p.Id, pin());
         return true;
+    }
+}
+
+/// <summary>
+/// Field sets of a profile (schema v4): named lists of custom fields. One is the default for catalogs that pick none
+/// and whose category has no fields of its own.
+/// </summary>
+public static class FieldSetManager
+{
+    private static Library Lib => App.Lib;
+
+    public static async Task<bool> ShowAsync(long profileId)
+    {
+        var changed = false;
+        var list = new StackPanel();
+        void Refresh()
+        {
+            list.Children.Clear();
+            var sets = Lib.FieldSets.ForProfile(profileId);
+            if (sets.Count == 0)
+                list.Children.Add(Dialogs.Para("No field sets yet. A field set is a list of details a catalog can show (for example Name, Born, Country, Biography). Make as many as you like, pick a default, and switch a catalog to another set from its Details card."));
+            foreach (var g in sets)
+            {
+                var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var n = new TextBlock { Text = g.IsDefault ? $"{g.Name}  ·  default" : g.Name, FontWeight = FontWeights.SemiBold };
+                n.SetResourceReference(TextBlock.ForegroundProperty, g.IsDefault ? "B.Accent" : "B.Text");
+                var defs = g.FieldDefs;
+                var meta = new TextBlock
+                {
+                    Text = $"{defs.Count} fields: {LinkActions.Short(string.Join(", ", defs.Select(d => d.Label)), 70)} · {g.CatalogCount} catalogs chose it",
+                    FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                meta.SetResourceReference(TextBlock.ForegroundProperty, "B.TextMute");
+                text.Children.Add(n);
+                text.Children.Add(meta);
+                var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                actions.Children.Add(IconBtn(g.IsDefault ? Glyph.StarFill : Glyph.Star, g.IsDefault ? "The default (click to have no default)" : "Make it the default", () =>
+                {
+                    Lib.FieldSets.SetDefault(profileId, g.IsDefault ? null : g.Id); Refresh(); changed = true;
+                }));
+                actions.Children.Add(IconBtn(Glyph.Up, "Move up", () =>
+                {
+                    var ids = sets.Select(x => x.Id).ToList();
+                    var i = ids.IndexOf(g.Id);
+                    if (i <= 0) return;
+                    (ids[i], ids[i - 1]) = (ids[i - 1], ids[i]);
+                    Lib.FieldSets.Reorder(ids); Refresh(); changed = true;
+                }));
+                actions.Children.Add(IconBtn(Glyph.Edit, "Edit", async () => { if (await EditAsync(profileId, g)) { Refresh(); changed = true; } }));
+                actions.Children.Add(IconBtn(Glyph.Copy, "Duplicate", () =>
+                {
+                    Lib.FieldSets.Create(profileId, g.Name + " copy", g.FieldDefs); Refresh(); changed = true;
+                }));
+                actions.Children.Add(IconBtn(Glyph.Delete, "Delete", async () =>
+                {
+                    if (!await Dialogs.Confirm($"Delete the field set “{g.Name}”?", "Catalogs that use it fall back to their category's fields or the default set. Values already typed are kept.")) return;
+                    Lib.FieldSets.Delete(g.Id); Refresh(); changed = true;
+                }));
+                Grid.SetColumn(actions, 1);
+                row.Children.Add(text);
+                row.Children.Add(actions);
+                list.Children.Add(row);
+            }
+            var add = new Button { Content = "New field set", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            Ui.SetIcon(add, Glyph.Add);
+            add.Click += async (_, _) => { if (await EditAsync(profileId, null)) { Refresh(); changed = true; } };
+            list.Children.Add(add);
+        }
+        Refresh();
+        await Dialogs.Show("Field sets", list, "Done", null, width: 640);
+        return changed;
+    }
+
+    private sealed class FieldRowEdit
+    {
+        public string? Key;
+        public required TextBox Label;
+        public required ComboBox Type;
+        public required TextBox Options;
+        public required CheckBox Wide;
+        public required Grid Row;
+    }
+
+    /// <summary>Create (<paramref name="set"/> null) or edit a field set: its name and any number of fields.</summary>
+    public static async Task<bool> EditAsync(long profileId, FieldSet? set)
+    {
+        var name = new TextBox { Text = set?.Name ?? "", Margin = new Thickness(0, 0, 0, 14) };
+        Ui.SetPlaceholder(name, "e.g. Person, Film, Course");
+        var rows = new List<FieldRowEdit>();
+        var host = new StackPanel();
+        var makeDefault = new CheckBox { Content = "Make it the default for catalogs that choose no set", IsChecked = set?.IsDefault ?? false, Margin = new Thickness(0, 10, 0, 0) };
+
+        void Layout()
+        {
+            host.Children.Clear();
+            foreach (var r in rows) host.Children.Add(r.Row);
+        }
+        void Add(FieldDef? d)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            foreach (var w in new[] { 1.4, 0, 1.2, 0, 0, 0, 0 })
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = w > 0 ? new GridLength(w, GridUnitType.Star) : GridLength.Auto });
+            var label = new TextBox { Text = d?.Label ?? "", Margin = new Thickness(0, 0, 6, 0) };
+            Ui.SetPlaceholder(label, "Field name");
+            var type = new ComboBox { Width = 112, Margin = new Thickness(0, 0, 6, 0) };
+            foreach (var (id, l) in FieldDef.Types)
+            {
+                var item = new ComboBoxItem { Content = l, Tag = id };
+                type.Items.Add(item);
+                if (id == (d?.Type ?? "text")) type.SelectedItem = item;
+            }
+            if (type.SelectedIndex < 0) type.SelectedIndex = 0;
+            var options = new TextBox { Text = string.Join(", ", d?.Options ?? []), Margin = new Thickness(0, 0, 6, 0) };
+            Ui.SetPlaceholder(options, "Choices: a, b, c");
+            void Sync() => options.Visibility = (type.SelectedItem as ComboBoxItem)?.Tag as string == "choice" ? Visibility.Visible : Visibility.Hidden;
+            type.SelectionChanged += (_, _) => Sync();
+            Sync();
+            var wide = new CheckBox { Content = "Wide", IsChecked = d?.Wide ?? d?.Type == "longtext", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
+                ToolTip = "Show the value under its name across the whole card (good for long text)" };
+            var e = new FieldRowEdit { Key = d?.Key, Label = label, Type = type, Options = options, Wide = wide, Row = row };
+            var up = IconBtn(Glyph.Up, "Move up", () => { var i = rows.IndexOf(e); if (i > 0) { (rows[i], rows[i - 1]) = (rows[i - 1], rows[i]); Layout(); } });
+            var down = IconBtn(Glyph.Down, "Move down", () => { var i = rows.IndexOf(e); if (i < rows.Count - 1) { (rows[i], rows[i + 1]) = (rows[i + 1], rows[i]); Layout(); } });
+            var del = IconBtn(Glyph.Delete, "Remove the field (values typed in catalogs are kept)", () => { rows.Remove(e); Layout(); });
+            var items = new UIElement[] { label, type, options, wide, up, down, del };
+            for (var i = 0; i < items.Length; i++) { Grid.SetColumn(items[i], i); row.Children.Add(items[i]); }
+            rows.Add(e);
+        }
+        foreach (var d in set?.FieldDefs ?? []) Add(d);
+        if (rows.Count == 0) { Add(null); Add(null); Add(null); }
+        Layout();
+
+        var panel = new StackPanel();
+        panel.Children.Add(Caption("Name"));
+        panel.Children.Add(name);
+        panel.Children.Add(Caption("Fields"));
+        panel.Children.Add(new ScrollViewer { Content = host, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var addBtn = new Button { Content = "Add field", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        Ui.SetIcon(addBtn, Glyph.Add);
+        addBtn.Click += (_, _) => { Add(null); Layout(); rows[^1].Label.Focus(); };
+        panel.Children.Add(addBtn);
+        panel.Children.Add(makeDefault);
+
+        if (!await Dialogs.Show(set is null ? "New field set" : "Edit field set", panel, "Save", width: 720,
+                validate: () => name.Text.Trim().Length > 0)) return false;
+        var defs = new List<FieldDef>();
+        foreach (var r in rows)
+        {
+            var label = r.Label.Text.Trim();
+            if (label.Length == 0) continue;
+            var key = r.Key ?? Slug(label);
+            for (var n = 2; defs.Any(x => x.Key == key); n++) key = $"{Slug(label)}_{n}";
+            var type = (r.Type.SelectedItem as ComboBoxItem)?.Tag as string ?? "text";
+            defs.Add(new FieldDef
+            {
+                Key = key, Label = label, Type = type, Wide = r.Wide.IsChecked == true,
+                Options = type == "choice" ? r.Options.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList() : null,
+            });
+        }
+        long id;
+        if (set is null) id = Lib.FieldSets.Create(profileId, name.Text, defs, makeDefault.IsChecked == true);
+        else { Lib.FieldSets.Update(set.Id, name.Text, defs); id = set.Id; }
+        if (makeDefault.IsChecked == true) Lib.FieldSets.SetDefault(profileId, id);
+        else if (set?.IsDefault == true) Lib.FieldSets.SetDefault(profileId, null);
+        return true;
+    }
+
+    public static string Slug(string s)
+    {
+        var slug = Regex.Replace(s.Trim().ToLowerInvariant(), @"[^\p{L}\p{N}]+", "_").Trim('_');
+        return slug.Length == 0 ? "field" : slug;
+    }
+
+    private static TextBlock Caption(string text)
+    {
+        var t = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "B.TextDim");
+        return t;
+    }
+
+    private static Button IconBtn(string glyph, string tip, Action click)
+    {
+        var b = new Button { ToolTip = tip };
+        b.SetResourceReference(FrameworkElement.StyleProperty, "BtnIcon");
+        Ui.SetIcon(b, glyph);
+        b.Click += (_, _) => click();
+        return b;
     }
 }

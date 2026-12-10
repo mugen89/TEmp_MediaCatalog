@@ -98,6 +98,8 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Content="Edit profile…" c:Ui.Icon="&#xE70F;" Command="{Binding EditProfileCommand}" />
                         <Button Content="Categories…" c:Ui.Icon="&#xE8EC;" Command="{Binding ManageCategoriesCommand}" Margin="8,0,0,0" />
+                        <Button Content="Field sets…" c:Ui.Icon="&#xE8FD;" Command="{Binding ManageFieldSetsCommand}" Margin="8,0,0,0"
+                                ToolTip="Named lists of catalog details (Name, Born, Country, Biography…); pick the default" />
                     </StackPanel>
                 </Grid>
             </Border>

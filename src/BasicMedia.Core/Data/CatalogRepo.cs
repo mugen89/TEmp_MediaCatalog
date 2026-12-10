@@ -104,7 +104,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     private static readonly HashSet<string> Settable =
     [
         "name", "description", "category_id", "cover_path", "backdrop_path", "backdrop_opts", "fields", "rating",
-        "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id",
+        "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id", "field_set_id",
     ];
 
     /// <summary>Set one column (whitelisted) and bump updated_at (except for pure view prefs).</summary>
@@ -356,6 +356,36 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
         }
         c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() });
         return added;
+    }
+
+    /// <summary>
+    /// Saves an edited copy of an app picture (crop, rotate, mirror) as a new sealed asset next to it, points every row
+    /// that used the old file at the new one (gallery, covers, backdrops), then deletes the old file if nothing else
+    /// uses it. Returns the new asset path. A new name means no cached thumbnail of the old picture is shown again.
+    /// </summary>
+    public string ReplaceAssetWithEdit(string rel, byte[] plain, string ext, int width, int height)
+    {
+        if (Path.IsPathRooted(rel)) throw new InvalidOperationException("Only the app's own pictures can be edited in place.");
+        var abs = paths.AssetAbs(rel) ?? throw new InvalidOperationException("Unknown picture.");
+        var dir = Path.GetDirectoryName(abs)!;
+        Directory.CreateDirectory(dir);
+        var stem = System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(abs), @"-edit\d*$", "");
+        var name = AppPaths.UniqueFileName(dir, stem + "-edit" + ext);
+        vault.WriteAllBytes(Path.Combine(dir, name), plain);
+        var slash = rel.Replace('\\', '/').LastIndexOf('/');
+        var newRel = (slash >= 0 ? rel[..(slash + 1)] : "") + name;
+        db.Tx((c, t) =>
+        {
+            c.Execute("UPDATE gallery_images SET path=@newRel, width=@width, height=@height WHERE path=@rel", new { rel, newRel, width, height }, t);
+            c.Execute("UPDATE catalogs SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
+            c.Execute("UPDATE catalogs SET backdrop_path=@newRel WHERE backdrop_path=@rel", new { rel, newRel }, t);
+            c.Execute("UPDATE sections SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
+            c.Execute("UPDATE items SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
+            c.Execute("UPDATE profiles SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
+            c.Execute("UPDATE screenshots SET path=@newRel WHERE path=@rel", new { rel, newRel }, t);
+        });
+        DeleteAssetIfUnused(rel);
+        return newRel;
     }
 
     /// <summary>Remove an image; clears it as cover / backdrop / section cover, then deletes the file if unused.</summary>

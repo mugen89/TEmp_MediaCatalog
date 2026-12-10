@@ -529,6 +529,12 @@ public sealed partial class GalleryVM : PageVM, IAssignHost
             }, Show: Assigned),
             new("Use as cover", Glyph.Photo, i => Task.FromResult(UseAs(Of(i), "cover_path", "cover")), Show: Assigned),
             new("Use as backdrop", Glyph.Palette, i => Task.FromResult(UseAs(Of(i), "backdrop_path", "backdrop")), Show: Assigned),
+            new("Edit…", Glyph.Edit, async i =>
+            {
+                ImageViewer.CloseCurrent();
+                if (await ImageEditor.EditAsync(i.Src) is not null) await ReloadAsync();
+                return ViewerAfter.Close;
+            }),
             new("Save a copy…", Glyph.Save, async i =>
             {
                 await PictureExport.SaveCopyAsync(i.Src);

@@ -208,6 +208,12 @@ public partial class CatalogView : UserControl
         [
             new("Use as cover", Glyph.Photo, i => { vm.SetCover(Of(i).Path); ShellVM.Instance.Toast("Cover set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
             new("Use as backdrop", Glyph.Palette, i => { vm.SetBackdrop(Of(i).Path); ShellVM.Instance.Toast("Backdrop set", "ok"); return Task.FromResult(ViewerAfter.Stay); }),
+            new("Edit…", Glyph.Edit, async i =>
+            {
+                ImageViewer.CloseCurrent();
+                if (await ImageEditor.EditAsync(Of(i).Path) is not null) await vm.ActivateAsync();
+                return ViewerAfter.Close;
+            }),
             new("Save a copy…", Glyph.Save, async i => { await PictureExport.SaveCopyAsync(Of(i).Path); return ViewerAfter.Stay; }),
             new("Delete", Glyph.Delete, async i =>
             {

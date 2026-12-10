@@ -351,21 +351,32 @@
             <StackPanel DataContext="{Binding Page}" Margin="0,22,0,6">
                 <!-- hero backdrop -->
                 <Grid Height="{Binding HeroHeight}" Margin="0,0,0,18" Visibility="{Binding HasHero, Converter={StaticResource Vis}}">
-                    <c:CoverView Source="{Binding HeroImage}" FocusY="{Binding HeroFocusY}" Radius="14" Fallback="{Binding Fallback}">
+                    <!-- fit mode: a color, or a blurred copy of the image, around the whole image -->
+                    <Border CornerRadius="14" Background="{Binding HeroBack}" Visibility="{Binding HeroFit, Converter={StaticResource Vis}}" />
+                    <Border CornerRadius="14" ClipToBounds="True" Visibility="{Binding HeroFitBlur, Converter={StaticResource Vis}}">
+                        <c:CoverView Source="{Binding HeroImage}" Radius="14" Opacity="0.7" Mirror="{Binding HeroMirror}">
+                            <c:CoverView.Effect>
+                                <BlurEffect Radius="40" />
+                            </c:CoverView.Effect>
+                        </c:CoverView>
+                    </Border>
+                    <c:CoverView Source="{Binding HeroImage}" FocusY="{Binding HeroFocusY}" FocusX="{Binding HeroFocusX}" Zoom="{Binding HeroZoom}"
+                                 Fit="{Binding HeroFit}" Mirror="{Binding HeroMirror}" Radius="14" Fallback="{Binding Fallback}">
                         <c:CoverView.Effect>
                             <BlurEffect Radius="{Binding HeroBlur}" />
                         </c:CoverView.Effect>
                     </c:CoverView>
                     <Border CornerRadius="14" Background="Black" Opacity="{Binding HeroOverlay}" />
-                    <Border CornerRadius="14">
+                    <Border CornerRadius="14" Opacity="{Binding HeroGradient}">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#00000000" Offset="0.4" />
-                                <GradientStop Color="#A6000000" Offset="1" />
+                                <GradientStop Color="#00000000" Offset="0.35" />
+                                <GradientStop Color="#FF000000" Offset="1" />
                             </LinearGradientBrush>
                         </Border.Background>
                     </Border>
-                    <StackPanel VerticalAlignment="Bottom" Margin="26,0,90,20" Visibility="{Binding ShowHeroTitle, Converter={StaticResource Vis}}">
+                    <StackPanel VerticalAlignment="{Binding HeroTitleV}" HorizontalAlignment="{Binding HeroTitleH}" Margin="26,20,90,20"
+                                Visibility="{Binding ShowHeroTitle, Converter={StaticResource Vis}}">
                         <TextBox Style="{StaticResource SelectableText}" Text="{Binding Name, Mode=OneWay}" FontSize="32" FontWeight="Bold" Foreground="White"
                                  HorizontalAlignment="Left" ToolTip="Select to copy · double-click to rename" MouseDoubleClick="Name_DoubleClick">
                             <TextBox.Effect>
@@ -562,20 +573,54 @@
                             <TextBox c:Ui.Placeholder="Add a tag, press Enter" Text="{Binding NewTag, UpdateSourceTrigger=PropertyChanged}" v:Behave.EnterCommand="{Binding AddTagCommand}" />
                             <Grid Margin="0,14,0,6">
                                 <TextBlock Text="DETAILS" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center" />
-                                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" HorizontalAlignment="Right" Margin="0,-7,-8,-7" ToolTip="Edit details"
-                                        Command="{Binding EditFieldsCommand}" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,-7,-8,-7">
+                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8FD;" ToolTip="Field sets: make, edit and choose the default"
+                                            Command="{Binding ManageFieldSetsCommand}" />
+                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" ToolTip="Edit details" Command="{Binding EditFieldsCommand}" />
+                                </StackPanel>
                             </Grid>
+                            <ComboBox ItemsSource="{Binding FieldSetChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding FieldSetChoice}"
+                                      Margin="0,0,0,10" ToolTip="Which field set this catalog shows" />
                             <ItemsControl ItemsSource="{Binding Fields}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type vm:FieldRow}">
-                                        <Grid Margin="0,0,0,6">
+                                        <Grid Margin="0,0,0,6" Background="Transparent">
+                                            <Grid.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Copy value" Command="{Binding PlacementTarget.Tag.CopyFieldCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              CommandParameter="{Binding}" />
+                                                </ContextMenu>
+                                            </Grid.ContextMenu>
+                                            <Grid.Tag>
+                                                <Binding Path="DataContext" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
+                                            </Grid.Tag>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="96" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Label}" Style="{StaticResource Mute}" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" Foreground="{DynamicResource B.Text}" />
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock x:Name="lbl" Text="{Binding Label}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,0,6,0" />
+                                            <TextBox x:Name="val" Grid.Column="1" Style="{StaticResource SelectableText}" Text="{Binding Value, Mode=OneWay}" TextWrapping="Wrap" />
+                                            <Button x:Name="go" Grid.Column="1" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                    MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="Open the link" Visibility="Collapsed"
+                                                    Command="{Binding DataContext.OpenFieldLinkCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
                                         </Grid>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Wide}" Value="True">
+                                                <Setter TargetName="lbl" Property="Grid.ColumnSpan" Value="2" />
+                                                <Setter TargetName="val" Property="Grid.Row" Value="1" />
+                                                <Setter TargetName="val" Property="Grid.Column" Value="0" />
+                                                <Setter TargetName="val" Property="Grid.ColumnSpan" Value="2" />
+                                                <Setter TargetName="val" Property="Margin" Value="0,2,0,4" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsUrl}" Value="True">
+                                                <Setter TargetName="go" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>

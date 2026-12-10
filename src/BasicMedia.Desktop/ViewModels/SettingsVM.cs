@@ -246,6 +246,7 @@ public sealed partial class SettingsVM : PageVM
     }
 
     [RelayCommand] private async Task ManageCategories() => await CategoryManager.ShowAsync(ProfileId);
+    [RelayCommand] private async Task ManageFieldSets() => await FieldSetManager.ShowAsync(ProfileId);
 
     [RelayCommand] private void OpenDataFolder() => OpenFolder(App.Paths.DataDir);
 

@@ -77,6 +77,15 @@ public sealed partial class CatalogVM : PageVM
     [ObservableProperty] private double _heroOverlay = 0.4;
     [ObservableProperty] private double _heroBlur;
     [ObservableProperty] private double _heroFocusY = 0.5;
+    [ObservableProperty] private double _heroFocusX = 0.5;
+    [ObservableProperty] private double _heroZoom = 1;
+    [ObservableProperty] private bool _heroFit;
+    [ObservableProperty] private bool _heroFitBlur;
+    [ObservableProperty] private bool _heroMirror;
+    [ObservableProperty] private double _heroGradient = 0.65;
+    [ObservableProperty] private Brush _heroBack = Brushes.Black;
+    [ObservableProperty] private System.Windows.HorizontalAlignment _heroTitleH = System.Windows.HorizontalAlignment.Left;
+    [ObservableProperty] private System.Windows.VerticalAlignment _heroTitleV = System.Windows.VerticalAlignment.Bottom;
     [ObservableProperty] private bool _showHeroTitle = true;
     public string? Cover => Catalog?.CoverPath ?? Gallery.FirstOrDefault()?.Path;
     public Brush Fallback => ThemeManager.FallbackGradient(Id);
@@ -183,12 +192,7 @@ public sealed partial class CatalogVM : PageVM
         foreach (var j in data.Item6) Journal.Add(j);
         BuildFields();
 
-        var b = data.cat.Backdrop;
-        HeroHeight = b.HeightPx;
-        HeroOverlay = b.Overlay / 100.0;
-        HeroBlur = b.Blur;
-        HeroFocusY = b.PosY / 100.0;
-        ShowHeroTitle = b.ShowTitle;
+        SaveBackdropPreview(data.cat.Backdrop);
 
         var view = Json.Read<Dictionary<string, System.Text.Json.JsonElement>>(data.cat.ViewPrefs) ?? [];
         string? V(string k) => view.TryGetValue(k, out var e) ? e.ValueKind == System.Text.Json.JsonValueKind.String ? e.GetString() : e.GetRawText() : null;
@@ -233,13 +237,68 @@ public sealed partial class CatalogVM : PageVM
     private void BuildFields()
     {
         Fields.Clear();
-        var values = Catalog?.FieldValues ?? new Dictionary<string, string>();
-        var defs = Category?.FieldDefs ?? [];
+        if (Catalog is null) return;
+        var values = Catalog.FieldValues;
+        var eff = Lib.FieldSets.Effective(Catalog);
+        var defs = eff.Defs;
         foreach (var d in defs)
-            Fields.Add(new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, values.GetValueOrDefault(d.Key) ?? "", d.Type));
+        {
+            var v = values.GetValueOrDefault(d.Key) ?? "";
+            if (v.Length == 0 && d.HideEmpty) continue;
+            Fields.Add(new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, v, d.Type, d.Wide || d.Type == "longtext"));
+        }
         foreach (var (k, v) in values)
             if (defs.All(d => !d.Key.Equals(k, StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(v))
-                Fields.Add(new FieldRow(k, k, v, "text"));
+                Fields.Add(new FieldRow(k, k, v, "text", v.Length > 80));
+
+        _fieldSetLoading = true;
+        FieldSetChoices.Clear();
+        var auto = eff.Source switch
+        {
+            "set" => Lib.FieldSets.Effective(new Catalog { ProfileId = Catalog.ProfileId, CategoryId = Catalog.CategoryId }),
+            _ => eff,
+        };
+        var autoLabel = auto.Source switch { "category" => "the category's fields", "default" => $"default: {auto.Set!.Name}", _ => "none" };
+        FieldSetChoices.Add(new KeyValuePair<string, string>("", $"Automatic ({autoLabel})"));
+        foreach (var fs in Lib.FieldSets.ForProfile(Catalog.ProfileId))
+            FieldSetChoices.Add(new KeyValuePair<string, string>(fs.Id.ToString(), fs.IsDefault ? $"{fs.Name} (default)" : fs.Name));
+        FieldSetChoice = Catalog.FieldSetId?.ToString() ?? "";
+        FieldSetName = eff.Set?.Name ?? (eff.Source == "category" ? "Category fields" : "");
+        _fieldSetLoading = false;
+    }
+
+    public ObservableCollection<KeyValuePair<string, string>> FieldSetChoices { get; } = [];
+    [ObservableProperty] private string _fieldSetChoice = "";
+    [ObservableProperty] private string _fieldSetName = "";
+    private bool _fieldSetLoading;
+
+    partial void OnFieldSetChoiceChanged(string value)
+    {
+        if (_fieldSetLoading || Catalog is null) return;
+        long? id = long.TryParse(value, out var x) ? x : null;
+        if (id == Catalog.FieldSetId) return;
+        Lib.Catalogs.Set(Id, "field_set_id", id);
+        Catalog.FieldSetId = id;
+        BuildFields();
+    }
+
+    [RelayCommand]
+    private async Task ManageFieldSets()
+    {
+        if (Catalog is null) return;
+        if (await FieldSetManager.ShowAsync(Catalog.ProfileId)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private static void OpenFieldLink(FieldRow? r)
+    {
+        if (r?.IsUrl == true) LinkActions.OpenExternal(r.Value);
+    }
+
+    [RelayCommand]
+    private static void CopyField(FieldRow? r)
+    {
+        if (r is not null) LinkActions.Copy(r.Value, $"{r.Label} copied");
     }
 
     // ---- clip list building -------------------------------------------------------------------
@@ -522,6 +581,18 @@ public sealed partial class CatalogVM : PageVM
         HeroOverlay = o.Overlay / 100.0;
         HeroBlur = o.Blur;
         HeroFocusY = o.PosY / 100.0;
+        HeroFocusX = o.PosX / 100.0;
+        HeroZoom = Math.Max(0.1, o.Zoom / 100.0);
+        HeroFit = o.Fit == "fit";
+        HeroFitBlur = HeroFit && o.FitBack != "color";
+        HeroMirror = o.Mirror;
+        HeroGradient = Math.Clamp(o.Gradient, 0, 100) / 100.0;
+        HeroTitleH = o.TitleAlign switch { "center" => System.Windows.HorizontalAlignment.Center, "right" => System.Windows.HorizontalAlignment.Right, _ => System.Windows.HorizontalAlignment.Left };
+        HeroTitleV = o.TitleV switch { "center" => System.Windows.VerticalAlignment.Center, "top" => System.Windows.VerticalAlignment.Top, _ => System.Windows.VerticalAlignment.Bottom };
+        Brush back = Brushes.Black;
+        if (HeroFit && o.FitBack == "color")
+            try { back = (Brush)new BrushConverter().ConvertFromString(o.BackColor)!; back.Freeze(); } catch { back = Brushes.Black; }
+        HeroBack = back;
         ShowHeroTitle = o.ShowTitle;
     }
 
@@ -547,6 +618,22 @@ public sealed partial class CatalogVM : PageVM
         if (Catalog is null) return;
         Catalog.CoverPath = rel;
         Lib.Catalogs.Set(Id, "cover_path", rel);
+        NotifyHero();
+    }
+
+    /// <summary>Crop, rotate or mirror the picture the backdrop shows (the backdrop, else the cover, else the first gallery picture).</summary>
+    public async Task EditHeroImageAsync()
+    {
+        if (HeroImage is not { } rel) { Shell.Toast("Choose a backdrop image first"); return; }
+        var newRel = await Controls.ImageEditor.EditAsync(rel);
+        if (newRel is null) return;
+        if (Catalog is { } c)
+        {
+            if (c.BackdropPath == rel) c.BackdropPath = newRel;
+            if (c.CoverPath == rel) c.CoverPath = newRel;
+        }
+        var g = Gallery.FirstOrDefault(x => x.Path == rel);
+        if (g is not null) g.Path = newRel;
         NotifyHero();
     }
 

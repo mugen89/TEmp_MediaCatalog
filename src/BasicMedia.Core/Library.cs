@@ -9,6 +9,7 @@ public sealed class Library
     public Db Db { get; }
     public ProfileRepo Profiles { get; }
     public CategoryRepo Categories { get; }
+    public FieldSetRepo FieldSets { get; }
     public CatalogRepo Catalogs { get; }
     public ClipRepo Clips { get; }
     public WebRepo Web { get; }
@@ -28,6 +29,7 @@ public sealed class Library
         Db.Migrate();
         Profiles = new ProfileRepo(Db);
         Categories = new CategoryRepo(Db);
+        FieldSets = new FieldSetRepo(Db);
         Vault = new AssetVault(Db, paths);
         try { Vault.LoadKeys(); } catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException) { } // made on first use instead
         Catalogs = new CatalogRepo(Db, paths, Vault);

@@ -21,6 +21,16 @@ public sealed class CoverView : FrameworkElement
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty FocusYProperty = DependencyProperty.Register(nameof(FocusY), typeof(double), typeof(CoverView),
         new FrameworkPropertyMetadata(0.5, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty FocusXProperty = DependencyProperty.Register(nameof(FocusX), typeof(double), typeof(CoverView),
+        new FrameworkPropertyMetadata(0.5, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>1 = the image just fills (or, with <see cref="Fit"/>, just fits); above 1 zooms in.</summary>
+    public static readonly DependencyProperty ZoomProperty = DependencyProperty.Register(nameof(Zoom), typeof(double), typeof(CoverView),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>Show the whole image (letterboxed) instead of filling and cropping.</summary>
+    public static readonly DependencyProperty FitProperty = DependencyProperty.Register(nameof(Fit), typeof(bool), typeof(CoverView),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty MirrorProperty = DependencyProperty.Register(nameof(Mirror), typeof(bool), typeof(CoverView),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty InitialsProperty = DependencyProperty.Register(nameof(Initials), typeof(string), typeof(CoverView),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty InitialsBrushProperty = DependencyProperty.Register(nameof(InitialsBrush), typeof(Brush), typeof(CoverView),
@@ -35,6 +45,10 @@ public sealed class CoverView : FrameworkElement
     public Brush? Fallback { get => (Brush?)GetValue(FallbackProperty); set => SetValue(FallbackProperty, value); }
     public double Radius { get => (double)GetValue(RadiusProperty); set => SetValue(RadiusProperty, value); }
     public double FocusY { get => (double)GetValue(FocusYProperty); set => SetValue(FocusYProperty, value); }
+    public double FocusX { get => (double)GetValue(FocusXProperty); set => SetValue(FocusXProperty, value); }
+    public double Zoom { get => (double)GetValue(ZoomProperty); set => SetValue(ZoomProperty, value); }
+    public bool Fit { get => (bool)GetValue(FitProperty); set => SetValue(FitProperty, value); }
+    public bool Mirror { get => (bool)GetValue(MirrorProperty); set => SetValue(MirrorProperty, value); }
     public string? Initials { get => (string?)GetValue(InitialsProperty); set => SetValue(InitialsProperty, value); }
     public Brush InitialsBrush { get => (Brush)GetValue(InitialsBrushProperty); set => SetValue(InitialsBrushProperty, value); }
     public bool IsIcon { get => (bool)GetValue(IsIconProperty); set => SetValue(IsIconProperty, value); }
@@ -93,9 +107,26 @@ public sealed class CoverView : FrameworkElement
         var geo = Rounded(rect);
         if (_img is not null)
         {
-            var brush = new ImageBrush(_img) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Viewbox = CropBox(_img, rect) };
-            brush.Freeze();
-            dc.DrawGeometry(brush, null, geo);
+            if (!Fit && !Mirror && Math.Abs(Zoom - 1) < 0.001 && Math.Abs(FocusX - 0.5) < 0.001)
+            {
+                var brush = new ImageBrush(_img) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Viewbox = CropBox(_img, rect) };
+                brush.Freeze();
+                dc.DrawGeometry(brush, null, geo);
+                return;
+            }
+            // Fit / zoom / horizontal focus / mirror: place the image, then clip it to the rounded shape.
+            double ia = (double)_img.PixelWidth / Math.Max(1, _img.PixelHeight), ca = rect.Width / rect.Height;
+            double dw, dh;
+            if ((ia > ca) != Fit) { dh = rect.Height; dw = dh * ia; }
+            else { dw = rect.Width; dh = dw / ia; }
+            var z = Math.Clamp(Zoom, 0.1, 10);
+            dw *= z; dh *= z;
+            var dest = new Rect((rect.Width - dw) * Math.Clamp(FocusX, 0, 1), (rect.Height - dh) * Math.Clamp(FocusY, 0, 1), dw, dh);
+            dc.PushClip(geo);
+            if (Mirror) dc.PushTransform(new ScaleTransform(-1, 1, rect.Width / 2, 0));
+            dc.DrawImage(_img, dest);
+            if (Mirror) dc.Pop();
+            dc.Pop();
             return;
         }
         dc.DrawGeometry(Fallback ?? Brushes.DimGray, null, geo);
