@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## New since 0.6.0 (not released yet)
+## New in 0.7.0
 
 - Folders: shelves as in the web app (Inbox, Video, Video 2, Dump, All), tiles with Windows thumbnails, a Location
   column, sub-folders, and the File into… strip.
@@ -19,6 +19,7 @@ Tags:
 - Paste a list of links into a catalog.
 - Animated GIFs play; a clip's screenshots play as a preview on hover.
 - The player's queue panel: jump to a clip, find one by title.
+- Clear Dump works like a recycle bin: links no catalog uses are deleted, links a catalog uses stay (on no shelf).
 
 ## New in 0.6.0
 

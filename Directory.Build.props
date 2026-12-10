@@ -1,7 +1,7 @@
 <Project>
   <!-- Shared by every project. Releases override Version from the git tag (publish.ps1 -Version / the release workflow). -->
   <PropertyGroup>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Product>BasicMedia Desktop</Product>
     <Company>BasicMedia</Company>
     <Copyright>BasicMedia contributors</Copyright>
