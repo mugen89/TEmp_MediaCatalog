@@ -454,4 +454,10 @@ public partial class CatalogView : UserControl
             e.Handled = true;
         }
     }
+
+    private async void Name_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (DataContext is CatalogVM vm) await vm.Rename();
+    }
 }

@@ -366,11 +366,12 @@
                         </Border.Background>
                     </Border>
                     <StackPanel VerticalAlignment="Bottom" Margin="26,0,90,20" Visibility="{Binding ShowHeroTitle, Converter={StaticResource Vis}}">
-                        <TextBlock Text="{Binding Name}" FontSize="32" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis">
-                            <TextBlock.Effect>
+                        <TextBox Style="{StaticResource SelectableText}" Text="{Binding Name, Mode=OneWay}" FontSize="32" FontWeight="Bold" Foreground="White"
+                                 HorizontalAlignment="Left" ToolTip="Select to copy · double-click to rename" MouseDoubleClick="Name_DoubleClick">
+                            <TextBox.Effect>
                                 <DropShadowEffect BlurRadius="14" ShadowDepth="0" Opacity="0.75" />
-                            </TextBlock.Effect>
-                        </TextBlock>
+                            </TextBox.Effect>
+                        </TextBox>
                         <TextBlock Text="{Binding Category.Name}" Foreground="#D9FFFFFF" FontSize="13" Margin="2,2,0,0" Visibility="{Binding Category, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <Button Style="{StaticResource BtnGlass}" c:Ui.Icon="&#xE790;" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" ToolTip="Backdrop settings"
@@ -384,9 +385,10 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}" FontSize="28">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource H1}">
+                        <TextBox Text="{Binding Name, Mode=OneWay}" FontSize="28" FontWeight="SemiBold" HorizontalAlignment="Left"
+                                 ToolTip="Select to copy · double-click to rename" MouseDoubleClick="Name_DoubleClick">
+                            <TextBox.Style>
+                                <Style TargetType="TextBox" BasedOn="{StaticResource SelectableText}">
                                     <Style.Triggers>
                                         <MultiDataTrigger>
                                             <MultiDataTrigger.Conditions>
@@ -397,8 +399,8 @@
                                         </MultiDataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                            </TextBox.Style>
+                        </TextBox>
                         <StackPanel Orientation="Horizontal" Margin="1,6,0,0">
                             <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0">
                                 <TextBlock FontSize="11" Foreground="{DynamicResource B.TextDim}"><Run Text="{Binding PageStyleLabel, Mode=OneWay}" /><Run Text=" page" /></TextBlock>
@@ -410,6 +412,8 @@
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8C8;" ToolTip="Copy the name (Ctrl+Shift+C)" Command="{Binding CopyNameCommand}" />
+                        <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8AC;" ToolTip="Rename (F2)" Command="{Binding RenameCommand}" Margin="0,0,10,0" />
                         <c:StarRating Value="{Binding Rating}" StarSize="16" Rated="Rating_Rated" VerticalAlignment="Center" Margin="0,0,10,0" />
                         <Button Style="{StaticResource BtnIcon}" Command="{Binding ToggleFavoriteCommand}" ToolTip="Favorite">
                             <TextBlock x:Name="heart" Text="&#xEB51;" FontFamily="{StaticResource IconFont}" FontSize="17" />

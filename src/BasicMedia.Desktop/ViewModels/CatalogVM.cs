@@ -207,6 +207,20 @@ public sealed partial class CatalogVM : PageVM
         _ = Shots.ReloadAsync();
     }
 
+    [RelayCommand]
+    private void CopyName() => LinkActions.Copy(Name, "Name copied");
+
+    [RelayCommand]
+    public async Task Rename()
+    {
+        var n = (await Dialogs.Prompt(IsPlaylist ? "Rename playlist" : "Rename catalog", "Name", Name, "Rename") ?? "").Trim();
+        if (n.Length == 0 || n == Name) return;
+        try { Lib.Catalogs.Rename(Id, n); }
+        catch (DuplicateNameException e) { Shell.Toast(e.Message, "error"); return; }
+        await ActivateAsync();
+        Shell.Toast("Renamed", "ok");
+    }
+
     private void NotifyHero()
     {
         OnPropertyChanged(nameof(HeroImage));
