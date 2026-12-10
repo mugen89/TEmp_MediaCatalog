@@ -11,6 +11,14 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New in 0.9.1
+
+- Chapters from a web page work on many more sites: they load the pictures a page names in its HTML or scripts (lazy
+  pages, readers that show one page at a time), scroll reading boxes as well as pages, keep the pictures a reader
+  drops as you scroll, take pictures sent as plain data or held as blob:, don't wait on pictures that never finish,
+  wait for you when a notice covers the page, and say per chapter what they got or why not (with a log). A Block ads
+  switch in the window.
+
 ## New in 0.9.0
 
 - Read: comics whose chapters are folders of pictures or .cbz/.zip files, imported from a folder (one series or a

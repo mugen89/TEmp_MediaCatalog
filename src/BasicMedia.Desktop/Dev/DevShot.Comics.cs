@@ -234,6 +234,8 @@ public static partial class DevShot
         var outRoot = Path.Combine(App.Paths.DataDir, "pulled");
         Directory.CreateDirectory(outRoot);
         Prefs.Set("pull.root", outRoot);
+        // BM_PULL_COPYONLY=1: every picture from the browser's own copy (the fallback when a picture's bytes weren't seen arriving)
+        PullWindow.DevBrowserCopyOnly = Environment.GetEnvironmentVariable("BM_PULL_COPYONLY") == "1";
         PullWindow.Open(null);
         await Task.Delay(1500);
         if (PullWindow.Instance is not { } pw) return "fail pull: no window";
@@ -246,6 +248,7 @@ public static partial class DevShot
         await pw.DevRunAsync();
         await Task.Delay(800);
         var note = await pw.DevCaptureAsync(file);
+        var rows = string.Join(" || ", pw.DevRows);
         var comic = pw.DevComic is { } id ? App.Lib.Catalogs.Get(id) : null;
         var chapters = comic is null ? [] : App.Lib.Chapters.ForCatalog(comic.Id);
         var files = comic?.ComicFolder is { } dir && Directory.Exists(dir) ? Directory.GetFiles(dir, "*.cbz").Length : 0;
@@ -258,6 +261,6 @@ public static partial class DevShot
         }
         pw.Close();
         return $"ok   {file} | found {found} | {note} | comic: {comic?.Name}, source set {comic?.SourceUrl is not null}, cover {comic?.CoverPath is not null}, " +
-               $"{chapters.Count} chapters ({string.Join(",", chapters.Select(c => c.NumberText))}), pages {pages}, {files} .cbz | first's info: {info}";
+               $"{chapters.Count} chapters ({string.Join(",", chapters.Select(c => c.NumberText))}), pages {pages}, {files} .cbz | first's info: {info} | rows: {rows}";
     }
 }

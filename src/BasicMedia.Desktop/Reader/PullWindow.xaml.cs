@@ -30,15 +30,18 @@ public sealed partial class PullItem : ObservableObject
     public bool IsNew { get; init; } = true;
     [ObservableProperty] private bool _picked;
     [ObservableProperty] private string _state = "";
+    /// <summary>What happened to it: how many pictures, or why it wasn't saved.</summary>
+    [ObservableProperty] private string _why = "";
 }
 
 /// <summary>
 /// Gets chapters from a series' web page, on any site, in a visible private browser. The chapter links on the page
-/// (on the same site, named like a chapter) are listed to tick. Each ticked chapter's page is then opened in turn and
-/// scrolled to its end so its pictures load, and the pictures it shows in its reading column, as the browser received
-/// them, are saved as a .cbz file (with a ComicInfo.xml) in the comic's folder. Nothing is worked around: what the
-/// page shows is what is saved, one chapter at a time with a pause between, and the user can stop at any moment.
-/// A site that asks for something (a sign-in, a check) gets it from the user, in the page.
+/// (on the same site, named like a chapter) are listed to tick. Each ticked chapter's page is then opened in turn, its
+/// pictures loaded (scrolling through it, and from the addresses its HTML names), and the pictures of its reading
+/// column, as the browser received them, are saved as a .cbz file (with a ComicInfo.xml) in the comic's folder
+/// (see PullWindow.Capture.cs). Nothing is worked around: what the page shows or names is what is saved, one chapter at
+/// a time with a pause between, and the user can stop at any moment. A site that asks for something (a sign-in, a
+/// check, a notice) gets it from the user, in the page.
 /// </summary>
 public partial class PullWindow : Window
 {
@@ -60,7 +63,6 @@ public partial class PullWindow : Window
     private CancellationTokenSource? _run;
     private string? _runSite;
     private readonly ImageCache _images = new(256L << 20);
-    private int _reading; // picture bodies still being read
     private bool _closed;
     private int _lastClicked = -1;
 
@@ -103,6 +105,7 @@ public partial class PullWindow : Window
             Root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(b.Left + 1, b.Top + 1, b.Right + 1, b.Bottom + 1) : new Thickness(1);
             MaxBtn.Content = WindowState == WindowState.Maximized ? Glyph.Restore : Glyph.Maximize;
         };
+        AdsBtn.IsChecked = BlockAds;
         Closing += (_, _) => _run?.Cancel();
         Closed += (_, _) =>
         {
@@ -189,10 +192,18 @@ public partial class PullWindow : Window
         {
             if (!e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; return; }
-            // while getting chapters the page stays on the chapter's site
-            if (_run is not null && _runSite is not null && Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) && AdBlockList.SiteOf(u.Host) != _runSite) e.Cancel = true;
+            if (_run is not null)
+            {
+                var ours = e.IsRedirected && _navIds.Contains(e.NavigationId);
+                var u = Uri.TryCreate(e.Uri, UriKind.Absolute, out var x) ? x : null;
+                // where the chapter's own address leads (a site that moved, say) is fine; once its page is open, it stays
+                // (no moving on to ads, or to the next chapter by itself); before that, the page stays on the chapter's site
+                if (ours) { if (u is not null) _runSite = AdBlockList.SiteOf(u.Host); }
+                else if (_holdPage || (_runSite is not null && u is not null && AdBlockList.SiteOf(u.Host) != _runSite)) e.Cancel = true;
+                if (!e.Cancel) _navIds.Add(e.NavigationId);
+            }
             // while browsing, only the page shown's pictures are kept (its cover)
-            else if (_run is null) _images.Clear();
+            else _images.Clear();
         };
         core.SourceChanged += (_, _) => { if (!Address.IsKeyboardFocusWithin) Address.Text = core.Source == "about:blank" ? "" : core.Source; UpdateNav(); };
         core.HistoryChanged += (_, _) => UpdateNav();
@@ -203,12 +214,16 @@ public partial class PullWindow : Window
             await Task.Delay(700); // lists that fill in after the page loads
             if (_run is null) await FindChaptersAsync(quiet: true);
         };
+        core.NavigationCompleted += OnNavCompleted;
+        core.DOMContentLoaded += OnDomLoaded;
         core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
         core.WebResourceResponseReceived += OnResponse;
         // pictures come from the site every time (and so can be read as they arrive)
         await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
         await core.CallDevToolsProtocolMethodAsync("Network.setCacheDisabled", "{\"cacheDisabled\":true}");
+        // the browser's own copy of what a page loaded can be read (Page.getResourceContent) once this is on
+        await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
         _webReady = true;
     }
 
@@ -315,15 +330,16 @@ public partial class PullWindow : Window
         _coverUrl = scan.OgImage;
         _coverCandidates = scan.Covers ?? [];
         var known = _comicId is { } id ? Lib.Chapters.Known(id) : (Urls: new HashSet<string>(), Numbers: new HashSet<double>());
-        // a chapter ticked (or unticked) by hand stays so when the list is found again
-        var was = _items.GroupBy(i => ChapterLinks.Key(new Uri(i.Url))).ToDictionary(g => g.Key, g => g.First().Picked);
+        // a chapter ticked (or unticked) by hand stays so when the list is found again, and one just got (or not) still says how it went
+        var was = _items.GroupBy(i => ChapterLinks.Key(new Uri(i.Url))).ToDictionary(g => g.Key, g => g.First());
         _items.Clear();
         foreach (var c in found)
         {
             var key = ChapterLinks.Key(new Uri(c.Url));
             var isNew = !known.Urls.Contains(key) && (c.Number is not { } n || !known.Numbers.Contains(n));
-            var picked = was.TryGetValue(key, out var p) ? p : _comicId is not null && isNew;
-            _items.Add(new PullItem { Chapter = c, IsNew = isNew, Picked = picked, State = _comicId is null ? "" : isNew ? "new" : "have" });
+            var old = was.GetValueOrDefault(key);
+            var state = old is { State: "saved" or "failed" } ? old.State : _comicId is null ? "" : isNew ? "new" : "have";
+            _items.Add(new PullItem { Chapter = c, IsNew = isNew, Picked = old?.Picked ?? (_comicId is not null && isNew), State = state, Why = old?.Why ?? "" });
         }
         if (!_nameTouched && _comicId is null && found.Count >= 2) SetName(SeriesName(scan));
         FoundText.Text = found.Count == 0
@@ -482,8 +498,11 @@ public partial class PullWindow : Window
         Bar.Value = 0;
         Bar.Visibility = Visibility.Visible;
         OpenBtn.Visibility = Visibility.Collapsed;
+        foreach (var i in picked) i.Why = "";
+        Log($"run: {picked.Count} chapters; ads {(BlockAds ? "blocked" : "not blocked")}; browser {_env?.BrowserVersionString}");
         int saved = 0, failed = 0, streak = 0;
         var stopped = false;
+        string? final = null; // what the status line ends with, when not the summary
         try
         {
             for (var k = 0; k < picked.Count; k++)
@@ -492,10 +511,15 @@ public partial class PullWindow : Window
                 var item = picked[k];
                 item.State = "…";
                 List.ScrollIntoView(item);
-                StatusText.Text = $"{item.Label} · {k + 1} of {picked.Count}";
+                var head = $"{item.Label} · {k + 1} of {picked.Count}";
+                StatusText.Text = head;
                 _runSite = Uri.TryCreate(item.Url, UriKind.Absolute, out var u) ? AdBlockList.SiteOf(u.Host) : null;
-                var error = await CaptureAsync(item, comicId, series, ct);
-                if (error is null)
+                Outcome outcome;
+                try { outcome = await CaptureAsync(item, comicId, series, say => StatusText.Text = $"{head}: {say}", ct); }
+                finally { _holdPage = false; }
+                Log($"chapter {k + 1} of {picked.Count} (number {ChapterNames.Format(item.Chapter.Number)}): {(outcome.Saved ? "saved" : "not saved")}, {outcome.Note} | {outcome.Log}");
+                item.Why = outcome.Note;
+                if (outcome.Saved)
                 {
                     saved++;
                     streak = 0;
@@ -508,11 +532,17 @@ public partial class PullWindow : Window
                 {
                     failed++;
                     item.State = "failed";
-                    StatusText.Text = $"{item.Label}: {error}";
+                    StatusText.Text = $"{item.Label}: {outcome.Note}";
+                    if (outcome.Halt is { } halt)
+                    {
+                        final = halt;
+                        stopped = true;
+                        break;
+                    }
                     if (++streak >= 3)
                     {
-                        StatusText.Text = "Three chapters in a row showed no pictures that could be saved. If the site asks you to do something " +
-                                          "(sign in, confirm), do it in the page, then try again. Pictures the site draws in other ways can't be saved.";
+                        final = $"Three chapters in a row couldn't be saved (the last: {outcome.Note}). If the site asks you to do something " +
+                                "(sign in, confirm, pass a check), do it in the page, then try again. If its pictures don't show with ads blocked, untick Block ads.";
                         stopped = true;
                         break;
                     }
@@ -526,7 +556,7 @@ public partial class PullWindow : Window
         catch (Exception ex)
         {
             App.Log(ex);
-            StatusText.Text = $"That stopped: {ex.Message}";
+            final = $"That stopped: {ex.Message}";
             stopped = true;
         }
         finally
@@ -534,17 +564,19 @@ public partial class PullWindow : Window
             _run.Dispose();
             _run = null;
             _runSite = null;
+            _holdPage = false;
             _images.Clear();
             UpdateButtons();
         }
+        foreach (var i in picked.Where(i => i.State == "…")) i.State = "";
         var summary = $"Saved {saved} {(saved == 1 ? "chapter" : "chapters")}{(failed > 0 ? $", {failed} failed" : "")}";
+        Log($"run end: {summary.ToLowerInvariant()}{(stopped ? ", stopped" : "")}");
         if (_closed)
         {
             if (saved > 0) ShellVM.Instance.Toast($"{summary} to “{series}”", "ok");
             return;
         }
-        if (stopped && !StatusText.Text.StartsWith("Three", StringComparison.Ordinal)) summary += " · stopped";
-        if (!StatusText.Text.StartsWith("Three", StringComparison.Ordinal)) StatusText.Text = summary + ".";
+        StatusText.Text = final ?? summary + (stopped ? " · stopped." : ".");
         OpenBtn.Visibility = saved > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (saved > 0) ShellVM.Instance.Toast($"{summary} to “{series}”", "ok");
         if (_seriesUrl is not null && Web.CoreWebView2.Source != _seriesUrl) Web.CoreWebView2.Navigate(_seriesUrl);
@@ -561,208 +593,6 @@ public partial class PullWindow : Window
             return true;
         }
         return false;
-    }
-
-    /// <summary>Opens a chapter's page, scrolls it to the end, and saves the pictures of its reading column. Returns why not, or null.</summary>
-    private async Task<string?> CaptureAsync(PullItem item, long comicId, string series, CancellationToken ct)
-    {
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            _images.Clear();
-            if (!await NavigateAsync(item.Url, ct)) return "the page didn't open";
-            await Task.Delay(1200, ct);
-            await ScrollToEndAsync(ct);
-            var pics = await PicturesAsync();
-            var column = Column(pics);
-            if (column.Count == 0) { if (attempt == 0) continue; return "no pictures found on the page"; }
-            var (pages, missing) = (new List<(byte[], string)>(), 0);
-            for (var look = 0; look < 4; look++)
-            {
-                for (var i = 0; i < 50 && _reading > 0; i++) await Task.Delay(200, ct);
-                (pages, missing) = Collect(column);
-                if (missing == 0) break;
-                await Task.Delay(1000, ct);
-            }
-            if (missing > 0)
-            {
-                if (attempt == 0) continue; // once more, from the start
-                return $"{missing} of {column.Count} pictures couldn't be read";
-            }
-            var number = item.Chapter.Number;
-            var path = Path.Combine(_folder, CbzWriter.FileName(series, number, item.Chapter.Title));
-            var existed = File.Exists(path);
-            await Task.Run(() => CbzWriter.Write(path, pages, new ComicInfo(series, ChapterNames.Format(number), item.Chapter.Title, Web: item.Url)), ct);
-            if (ComicScan.One(path, series) is not { } found) return "the saved file couldn't be read back";
-            if (Lib.Chapters.Add(comicId, [found], item.Url).Count == 0 && existed) Lib.Chapters.Rewritten(comicId, found.Path, found.Pages);
-            item.State = $"{pages.Count} pictures";
-            return null;
-        }
-        return "no pictures found on the page";
-    }
-
-    /// <summary>The column's pictures as received (or from data: addresses), and how many weren't received.</summary>
-    private (List<(byte[], string)> Pages, int Missing) Collect(List<Pic> column)
-    {
-        var pages = new List<(byte[], string)>();
-        var missing = 0;
-        foreach (var p in column)
-        {
-            var data = p.Src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? DataUrl(p.Src) : _images.Get(p.Src);
-            if (data is null || data.Length == 0) { missing++; continue; }
-            pages.Add((data, ImageSize.Extension(data) ?? ExtensionOf(p.Src)));
-        }
-        return (pages, missing);
-    }
-
-    private async Task<bool> NavigateAsync(string url, CancellationToken ct)
-    {
-        var core = Web.CoreWebView2;
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Completed(object? s, CoreWebView2NavigationCompletedEventArgs e) { if (e.IsSuccess) done.TrySetResult(true); }
-        core.NavigationCompleted += Completed;
-        try
-        {
-            core.Navigate(url);
-            var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(60), ct));
-            ct.ThrowIfCancellationRequested();
-            return first == done.Task;
-        }
-        finally { core.NavigationCompleted -= Completed; }
-    }
-
-    private sealed record Step([property: JsonPropertyName("y")] double Y, [property: JsonPropertyName("h")] double H, [property: JsonPropertyName("pending")] int Pending);
-
-    /// <summary>Scrolls down a screen at a time (pictures that load as they come into view load) until the end stays the end and nothing is loading.</summary>
-    private async Task ScrollToEndAsync(CancellationToken ct)
-    {
-        const string js = "(() => { const h = document.documentElement.scrollHeight; window.scrollBy(0, Math.round(window.innerHeight * 0.9)); " +
-                          "const pending = [...document.images].filter(i => !i.complete).length; " +
-                          "return JSON.stringify({ y: window.scrollY + window.innerHeight, h: h, pending: pending }); })()";
-        var until = DateTime.UtcNow + TimeSpan.FromMinutes(4);
-        double lastH = -1;
-        var still = 0;
-        while (DateTime.UtcNow < until)
-        {
-            ct.ThrowIfCancellationRequested();
-            Step? s = null;
-            try { s = await Script(js) is { } json ? JsonSerializer.Deserialize<Step>(json) : null; }
-            catch (Exception e) when (e is JsonException or COMException or InvalidOperationException) { }
-            if (s is not null)
-            {
-                if (s.Y >= s.H - 8 && Math.Abs(s.H - lastH) < 1 && s.Pending == 0) { if (++still >= 5) return; }
-                else still = 0;
-                lastH = s.H;
-            }
-            await Task.Delay(300, ct);
-        }
-    }
-
-    private sealed record Pic(
-        [property: JsonPropertyName("src")] string Src,
-        [property: JsonPropertyName("nw")] int Nw,
-        [property: JsonPropertyName("nh")] int Nh,
-        [property: JsonPropertyName("w")] double W,
-        [property: JsonPropertyName("h")] double H,
-        [property: JsonPropertyName("x")] double X,
-        [property: JsonPropertyName("y")] double Y);
-
-    private async Task<List<Pic>> PicturesAsync()
-    {
-        const string js = """
-            (() => {
-              const out = [];
-              for (const i of document.images) {
-                if (!i.complete || !i.naturalWidth) continue;
-                const src = i.currentSrc || i.src;
-                if (!src || !(src.startsWith('http') || src.startsWith('data:image/'))) continue;
-                const r = i.getBoundingClientRect();
-                const st = getComputedStyle(i);
-                if (r.width < 1 || r.height < 1 || st.visibility === 'hidden' || st.display === 'none') continue;
-                out.push({ src: src, nw: i.naturalWidth, nh: i.naturalHeight, w: r.width, h: r.height, x: r.left + window.scrollX, y: r.top + window.scrollY });
-              }
-              return JSON.stringify(out);
-            })()
-            """;
-        try { return await Script(js) is { } json ? JsonSerializer.Deserialize<List<Pic>>(json) ?? [] : []; }
-        catch (Exception e) when (e is JsonException or COMException or InvalidOperationException) { return []; }
-    }
-
-    /// <summary>
-    /// The chapter's pictures: the reading column, the width (within a tenth) that the most picture height on the page
-    /// shares, near its middle; top to bottom, each picture once. Icons, avatars and side pictures fall away.
-    /// </summary>
-    private static List<Pic> Column(List<Pic> pics)
-    {
-        var big = pics.Where(p => p.Nw >= 200 && p.Nh >= 100 && p.W >= 120).ToList();
-        if (big.Count == 0) return [];
-        var width = big.Select(p => p.W).Distinct()
-            .MaxBy(c => big.Where(p => Math.Abs(p.W - c) <= c * 0.1).Sum(p => p.H));
-        var inColumn = big.Where(p => Math.Abs(p.W - width) <= width * 0.12).ToList();
-        var centers = inColumn.Select(p => p.X + p.W / 2).Order().ToList();
-        var mid = centers[centers.Count / 2];
-        return inColumn.Where(p => Math.Abs(p.X + p.W / 2 - mid) <= width * 0.3)
-            .OrderBy(p => Math.Round(p.Y)).ThenBy(p => p.X)
-            .DistinctBy(p => Strip(p.Src)).ToList();
-    }
-
-    private static byte[]? DataUrl(string src)
-    {
-        var comma = src.IndexOf(',');
-        if (comma < 0 || !src[..comma].EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return null;
-        try { return Convert.FromBase64String(src[(comma + 1)..]); }
-        catch (FormatException) { return null; }
-    }
-
-    private static string ExtensionOf(string src)
-    {
-        var ext = Uri.TryCreate(src, UriKind.Absolute, out var u) ? Path.GetExtension(u.AbsolutePath).ToLowerInvariant() : "";
-        return ComicBook.PageExtensions.Contains(ext) ? ext : ".jpg";
-    }
-
-    private static string Strip(string url)
-    {
-        var i = url.IndexOf('#');
-        return i < 0 ? url : url[..i];
-    }
-
-    // ---- what the browser received --------------------------------------------------------------------------
-
-    /// <summary>Keeps the pictures the page receives (and where redirects led), so they can be saved as they were sent.</summary>
-    private async void OnResponse(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs e)
-    {
-        try
-        {
-            var url = Strip(e.Request.Uri);
-            if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-            var status = e.Response.StatusCode;
-            if (status is >= 300 and < 400)
-            {
-                if (Header(e.Response.Headers, "Location") is { } loc && Uri.TryCreate(new Uri(url), loc, out var to)) _images.Redirect(url, Strip(to.AbsoluteUri));
-                return;
-            }
-            if (status != 200) return;
-            var type = Header(e.Response.Headers, "Content-Type") ?? "";
-            if (!type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                && !(type.Length == 0 || type.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase))) return;
-            _reading++;
-            try
-            {
-                using var body = await e.Response.GetContentAsync();
-                if (body is null) return;
-                using var ms = new MemoryStream();
-                await body.CopyToAsync(ms);
-                if (ms.Length < 512 || (type.Length == 0 || type.StartsWith("application/", StringComparison.OrdinalIgnoreCase)) && ImageSize.Extension(ms.GetBuffer().AsSpan(0, (int)Math.Min(ms.Length, 64))) is null) return;
-                _images.Put(url, ms.ToArray());
-            }
-            finally { _reading--; }
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException or ArgumentException) { }
-    }
-
-    private static string? Header(CoreWebView2HttpResponseHeaders headers, string name)
-    {
-        try { return headers.Contains(name) ? headers.GetHeader(name) : null; }
-        catch (ArgumentException) { return null; }
     }
 
     /// <summary>Received pictures by address, the oldest let go past a size limit.</summary>
@@ -808,9 +638,13 @@ public partial class PullWindow : Window
 
     // ---- blocking (as in the player) -----------------------------------------------------------------------
 
+    /// <summary>The window's own "Block ads" switch (at first as ad blocking is in Settings).</summary>
+    private static bool BlockAds => Prefs.Flag("pull.adblock", AdBlocker.Enabled);
+
     private void OnResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
-        if (!AdBlocker.Enabled || !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var u)) return;
+        // pictures are what's saved: never blocked (a list naming a picture host would leave chapters empty)
+        if (!BlockAds || e.ResourceContext is CoreWebView2WebResourceContext.Image || !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var u)) return;
         if (AdBlocker.List.Match(u.Host) is null) return;
         // a list may name a whole site: never the site being read itself
         if (Uri.TryCreate(Web.CoreWebView2.Source, UriKind.Absolute, out var page) && AdBlockList.SiteOf(page.Host) == AdBlockList.SiteOf(u.Host)) return;
@@ -826,7 +660,7 @@ public partial class PullWindow : Window
         foreach (var f in _adFilters)
             core.RemoveWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         _adFilters.Clear();
-        if (!AdBlocker.Enabled) return;
+        if (!BlockAds) return;
         var list = AdBlocker.List;
         if (list.Count > MaxDomainFilters) _adFilters.Add("*");
         else
@@ -841,6 +675,14 @@ public partial class PullWindow : Window
 
     private void OnBlockListChanged() => Dispatcher.BeginInvoke(ApplyAdFilters);
 
+    /// <summary>Ads blocked or not, here; the page is loaded again to show the difference.</summary>
+    private void Ads_Click(object sender, RoutedEventArgs e)
+    {
+        Prefs.Set("pull.adblock", AdsBtn.IsChecked == true);
+        ApplyAdFilters();
+        if (_webReady && _run is null && Web.Visibility == Visibility.Visible && Web.CoreWebView2.Source is { } src && src != "about:blank") Web.CoreWebView2.Reload();
+    }
+
     // ---- dev screenshots -------------------------------------------------------------------------------------
 
     internal void DevGo(string url) => Go(url);
@@ -848,6 +690,7 @@ public partial class PullWindow : Window
     internal void DevPickAll() { foreach (var i in _items) i.Picked = true; UpdateButtons(); }
     internal Task DevRunAsync() => RunAsync();
     internal string DevStatus => $"{FoundText.Text} | {StatusText.Text} | folder set: {!string.IsNullOrEmpty(_folder)}";
+    internal IEnumerable<string> DevRows => _items.Select(i => $"{i.Label}: {i.State} ({i.Why})");
     internal long? DevComic => _comicId;
 
     internal async Task<string> DevCaptureAsync(string file)

@@ -32,7 +32,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   Reading (`Dev/DevShot.Comics.cs`): `read-home`, `read-comic`, `reader`, `reader-panel` and `reader-seams` draw
   synthetic comics under `--data` (`demo-comics/`); `reader-seams` checks every page boundary at page zoom 1–1.75 and
   two widths (dark rows in the capture, `__bmProbe` gaps and edges off whole device pixels: all must be 0). `pull` with
-  `--play http://127.0.0.1:<port>/<series page>` gets every chapter of a synthetic site and logs what was saved.
+  `--play http://127.0.0.1:<port>/<series page>` gets every chapter of a synthetic site and logs what was saved and
+  each chapter's row (`DevRows`); the run's details are in `<data>\logs\pull.log`. With `BM_PULL_COPYONLY=1` in the
+  environment every picture comes from the browser's own copy (the fallback). The synthetic site should have a chapter
+  per awkward layout: lazy `data-src` pictures with no loader, a reader box with its own scroll, pictures sent as
+  `binary/octet-stream`, blob: pictures, one page at a time with the list in a script, a reader that drops pictures
+  as you scroll, a 503 page that reloads itself, a notice over the page, a page that never finishes loading, and a
+  canvas reader, background pictures and a 429 (which must fail or stop).
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
 - There is no test suite. Verify by building, running bmcli `check`, and dev-shots of the demo library.
@@ -291,14 +297,33 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     chapter switch, the end of a chapter, leaving the window and closing it.
   - Keys: the `Reader` group in `KeyMap` (`rd.*`). Character keys never reach WPF from WebView2, so the page posts
     the bound ones (`KeyMap.PageCode`, browser `KeyboardEvent.code`) back to the host.
-  - `PullWindow` ("From a web page"): a visible **InPrivate** WebView2 (shared `WebEnv`, ad blocking as in the
-    player, cache disabled over CDP so every picture arrives in `WebResourceResponseReceived`, where the bytes are
-    kept, redirects followed). It finds chapter links with `ChapterLinks.Find`, then for each ticked chapter:
-    navigate, scroll to the end until the height is stable and no picture is loading, pick the reading column (the
-    rendered width that covers the most height, near its middle) and write a .cbz. One chapter at a time with a
-    2.5 s pause; it stops after 3 chapters in a row with no pictures. **Keep it generic:** no site-specific adapters,
-    no bot-check or Cloudflare workarounds, no attaching to the user's browser, no canvas/blob descrambling. The user
-    handles anything a site asks for in the visible page. Test it only against synthetic pages on 127.0.0.1.
+  - `PullWindow` ("From a web page"; the chapter capture is `PullWindow.Capture.cs`): a visible **InPrivate**
+    WebView2 (shared `WebEnv`; cache disabled and the Page domain enabled over CDP). Ads are blocked per the window's
+    own **Block ads** switch (pref `pull.adblock`, by default as Settings' ad blocking); `Image` requests are never
+    blocked. It finds chapter links with `ChapterLinks.Find`, then for each ticked chapter:
+    - Open: `NavigateAsync` is done on load, or 8 s after DOMContentLoaded when something never finishes; a
+      401/403/503 gets 20 s to reload itself (checks that pass on their own); 401/403/503/429 then stop the run with a
+      message, 404/410 fail the chapter. Redirects of the chapter's own navigation may change site (`_navIds`); once
+      the page is open, `_holdPage` cancels every other navigation (ads, readers that move on by themselves).
+    - The page helper `window.__bmPull` (`Helper`): `wake()` gives lazy pictures their real address from the usual
+      `data-` attributes; `step()` scrolls the box holding the most picture height (or the page) and records every
+      loaded picture (`seen`: readers that drop pictures as you scroll); `pics()` + `ColumnOf` find the reading
+      column by rendered width; pictures in its line that didn't load are brought into view; `named()` lists picture
+      addresses in the HTML per block (pictures, `<noscript>`, inline scripts with `\/` unescaped; never og:image or
+      JSON-LD). `PlanFor` adds pictures a block names in the column's folders (between its pages, or anywhere when the
+      column has 1–2 pictures) and, without a column, takes folders the page names 3+ pictures in; `load()` loads
+      them in the page (`new Image`) so they arrive like the page's own; `Choose` keeps the column's size (85–230% of
+      its natural width). SVG placeholders never count as pictures.
+    - Bytes: as received in `WebResourceResponseReceived` (any type but a deny-list, kept when `ImageSize` sniffs a
+      picture), else `Page.getResourceContent`, blob: through `Runtime.evaluate` (fetch, or a canvas when the page let
+      the address go), data: decoded. Up to 10% missing on the second try is saved with a note.
+    - A fixed element over the middle of the page without big pictures (an age question) makes it wait up to 2 min
+      for the user, then try the chapter again.
+    - Rows show `State` and `Why`; `Data\logs\pull.log` gets a line per chapter (counts and causes, no addresses).
+      One chapter at a time with a 2.5 s pause; it stops after 3 failures in a row.
+    - **Keep it generic:** no site-specific adapters, no bot-check or Cloudflare workarounds, no attaching to the
+      user's browser, no canvas/blob descrambling, no clicking through a site's notices. The user handles anything a
+      site asks for in the visible page. Test it only against synthetic pages on 127.0.0.1.
   - `ViewModels/ComicTools` (imports, covers from the first page, folder pickers), `CatalogVM.Comic.cs` (the
     chapter list, `ChapterVM`, Read next), `HomeVM("comic")` (the Read page, `ContinueChapters`).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).

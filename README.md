@@ -153,12 +153,21 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - **Continue reading** on the Read page: each comic's next chapter, or the one you are partway through.
   - **Chapters from a web page.** **Add comic › From a web page…** on the Read page (or a comic's **Chapters** menu)
     opens a private browser window. Open a series' page there and its chapter links are listed, the new ones ticked
-    for a comic you already have. **Get chapters** opens each ticked chapter in turn, scrolls it to the end so its
-    pictures load, and saves the pictures the page shows as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
-    (`Documents\BasicMedia Comics\<name>` unless you choose another). It goes one chapter at a time with a pause
-    between chapters, blocks ads, and stops when you say so. Nothing on the site is worked around: if a site asks you
-    to sign in or confirm something, do it in the page; pictures a site draws in other ways (on a canvas, for
-    example) can't be saved. Once a comic has a web page, **Check for new** on its page opens it again.
+    for a comic you already have. **Get chapters** opens each ticked chapter in turn and loads its pictures: it
+    scrolls through the page (or the box the pages scroll in), and loads the pictures the page names in its HTML or
+    its scripts without showing them yet (lazy pages, readers that show one page at a time). The pictures of the
+    page's reading column are saved as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
+    (`Documents\BasicMedia Comics\<name>` unless you choose another).
+    - Each chapter's row says how many pictures it got, or why it couldn't be saved; `Data\logs\pull.log` keeps the
+      details (counts only, no addresses).
+    - It goes one chapter at a time with a pause between chapters and stops when you say so. It blocks ads; the
+      **Block ads** switch at the top turns that off for sites that hide their pages when ads are blocked (pictures
+      are never blocked).
+    - Nothing on the site is worked around. If a notice covers the page (an age question, say), it waits for you to
+      answer it. If the site answers with a check (403, 503) or asks to slow down (429), it stops and says so: do
+      what the page asks, then press Get chapters again. Pictures a site draws on a canvas or shows as backgrounds
+      can't be saved.
+    - Once a comic has a web page, **Check for new** on its page opens it again.
 - **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
 - **Eleven themes:**
   - Dark: Matrix, Emerald, Forest, Toxic, Midnight, Graphite, Ember and OLED.

@@ -32,6 +32,9 @@
                          c:Ui.Placeholder="Paste the address of a series' page (the one that lists its chapters), then Enter"
                          KeyDown="Address_KeyDown" WindowChrome.IsHitTestVisibleInChrome="True" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ToggleButton x:Name="AdsBtn" Style="{StaticResource Chip}" Content="Block ads" Padding="10,3" Margin="8,0,0,0" VerticalAlignment="Center"
+                                  WindowChrome.IsHitTestVisibleInChrome="True" Click="Ads_Click"
+                                  ToolTip="Block ads and trackers in this window (as listed in Settings › Ad blocking). Pictures are never blocked. If a site hides its pages when ads are blocked, untick this." />
                     <Border Style="{StaticResource SoftPill}" Margin="8,0" VerticalAlignment="Center"
                             ToolTip="This browser keeps nothing: no history, cookies or cached pictures stay after the window closes">
                         <TextBlock Text="Private" FontSize="11" Foreground="{DynamicResource B.TextDim}" />
@@ -70,7 +73,7 @@
                         <StackPanel>
                             <TextBlock Text="Chapters from a web page" FontWeight="SemiBold" FontSize="15" />
                             <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource B.TextMute}" FontSize="12" Margin="0,4,0,0"
-                                       Text="Open a series' page on the left. The chapters it links to show up here; tick the ones to get. Each chapter page is opened in turn, scrolled to the end, and the pictures it shows are saved as a .cbz file." />
+                                       Text="Open a series' page on the left. The chapters it links to show up here; tick the ones to get. Each chapter page is opened in turn, its pictures are loaded (also the ones its HTML names), and they're saved as a .cbz file." />
                         </StackPanel>
 
                         <StackPanel Grid.Row="1" Margin="0,14,0,0">
@@ -132,8 +135,21 @@
                                             <StackPanel Grid.Column="1" Margin="6,0,0,0">
                                                 <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="12.5" />
                                                 <TextBlock Text="{Binding Url}" TextTrimming="CharacterEllipsis" FontSize="10.5" Foreground="{DynamicResource B.TextMute}" />
+                                                <TextBlock Text="{Binding Why}" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource B.TextDim}"
+                                                           Visibility="{Binding Why, Converter={StaticResource Vis}}" />
                                             </StackPanel>
-                                            <TextBlock Grid.Column="2" Text="{Binding State}" FontSize="11" Foreground="{DynamicResource B.Accent}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                            <TextBlock Grid.Column="2" Text="{Binding State}" FontSize="11" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource B.Accent}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding State}" Value="failed">
+                                                                <Setter Property="Foreground" Value="{DynamicResource B.Warn}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
