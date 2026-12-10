@@ -98,11 +98,13 @@ public partial class PlayerWindow : Window
         PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         Closing += (_, _) => SaveProgress(force: true);
         SignInWindow.Finished += OnSignInFinished;
+        KeyMap.Changed += OnKeysChanged;
         Closed += (_, _) =>
         {
             Cropper.Cancel();
             AdBlocker.Changed -= OnBlockListChanged;
             SignInWindow.Finished -= OnSignInFinished;
+            KeyMap.Changed -= OnKeysChanged;
             _server.Dispose();
         };
     }
@@ -317,6 +319,10 @@ public partial class PlayerWindow : Window
 
     private async Task ShowPage(object load)
     {
+        // The user's player keys travel with every load (Settings › Keyboard).
+        var node = JsonSerializer.SerializeToNode(load)!.AsObject();
+        node["keys"] = JsonSerializer.SerializeToNode(KeyMap.PlayerPageMap());
+        load = node;
         ShowWeb();
         var core = Web.CoreWebView2;
         if (_ready && core.Source.StartsWith(MediaServer.Origin))
@@ -662,17 +668,21 @@ public partial class PlayerWindow : Window
     private bool HandleKey(Key key, ModifierKeys mods)
     {
         if (Cropper.IsOpen) return Cropper.HandleKey(key) || key is not (Key.Tab or Key.Space); // the crop step has the keys
-        var ctrl = mods.HasFlag(ModifierKeys.Control);
-        switch (key)
-        {
-            case Key.F11: SetFullscreen(!_fullscreen); return true;
-            case Key.Escape when _fullscreen: SetFullscreen(false); return true;
-            case Key.Right when ctrl: Step(1); return true;
-            case Key.Left when ctrl: Step(-1); return true;
-            case Key.S when ctrl: Shot_Click(this, new RoutedEventArgs()); return true;
-            case Key.D when ctrl: ToggleWatched(); return true;
-        }
+        if (key == Key.Escape && _fullscreen) { SetFullscreen(false); return true; }
+        var g = KeyMap.Gesture(key, mods);
+        if (g is null) return false;
+        if (g == KeyMap.Get("pw.fullscreen")) { SetFullscreen(!_fullscreen); return true; }
+        if (g == KeyMap.Get("pw.next")) { Step(1); return true; }
+        if (g == KeyMap.Get("pw.prev")) { Step(-1); return true; }
+        if (g == KeyMap.Get("pw.shot")) { Shot_Click(this, new RoutedEventArgs()); return true; }
+        if (g == KeyMap.Get("pw.watched")) { ToggleWatched(); return true; }
         return false;
+    }
+
+    private void OnKeysChanged(object? sender, EventArgs e)
+    {
+        if (_webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin))
+            Web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "keys", map = KeyMap.PlayerPageMap() }));
     }
 
     private void SetFullscreen(bool on)

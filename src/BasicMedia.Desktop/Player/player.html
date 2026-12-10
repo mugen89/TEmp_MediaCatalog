@@ -335,48 +335,63 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
   };
 
+  // Shortcut keys: action -> key (e.key lowercased, ' ' for Space). The app sends the user's keys with each load
+  // (Settings > Keyboard); these are the defaults.
+  const defaultKeys = {
+    toggle: ' ', toggle2: 'k', back10: 'j', fwd10: 'l', back5: 'arrowleft', fwd5: 'arrowright', volUp: 'arrowup', volDown: 'arrowdown',
+    mute: 'm', frameBack: ',', frameFwd: '.', slower: '[', faster: ']', next: 'n', prev: 'p', shot: 's', watched: 'w', fullscreen: 'f'
+  };
+  let actionOf = {};
+  function setKeys(map) {
+    const keys = Object.assign({}, defaultKeys, map || {});
+    actionOf = {};
+    for (const a in keys) if (keys[a]) actionOf[keys[a]] = a;
+  }
+  setKeys();
+
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'n') { post({ type: 'next' }); e.preventDefault(); return; }
-    if (k === 'p') { post({ type: 'prev' }); e.preventDefault(); return; }
-    if (k === 's') { screenshot(); e.preventDefault(); return; }
-    if (k === 'w') { post({ type: 'watched' }); e.preventDefault(); return; }
-    if (k === 'f') { post({ type: 'fullscreen' }); e.preventDefault(); return; }
     if (k === 'escape') { post({ type: 'escape' }); return; }
-    if (!video && yt && yt.ready) { if (ytKey(k)) e.preventDefault(); return; }
+    const a = actionOf[k];
+    if (a === 'next') { post({ type: 'next' }); e.preventDefault(); return; }
+    if (a === 'prev') { post({ type: 'prev' }); e.preventDefault(); return; }
+    if (a === 'shot') { screenshot(); e.preventDefault(); return; }
+    if (a === 'watched') { post({ type: 'watched' }); e.preventDefault(); return; }
+    if (a === 'fullscreen') { post({ type: 'fullscreen' }); e.preventDefault(); return; }
+    if (!video && yt && yt.ready) { if (ytKey(a, k)) e.preventDefault(); return; }
     if (!video) return;
-    switch (k) {
-      case ' ': case 'k': video.paused ? video.play() : video.pause(); break;
-      case 'j': video.currentTime = Math.max(0, video.currentTime - 10); toast('−10 s'); break;
-      case 'l': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 10); toast('+10 s'); break;
-      case 'arrowleft': video.currentTime = Math.max(0, video.currentTime - 5); break;
-      case 'arrowright': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 5); break;
-      case 'arrowup': video.volume = Math.min(1, video.volume + 0.05); toast(Math.round(video.volume * 100) + '%'); break;
-      case 'arrowdown': video.volume = Math.max(0, video.volume - 0.05); toast(Math.round(video.volume * 100) + '%'); break;
-      case 'm': video.muted = !video.muted; toast(video.muted ? 'Muted' : 'Sound on'); break;
-      case ',': video.pause(); video.currentTime = Math.max(0, video.currentTime - 1 / 30); break;
-      case '.': video.pause(); video.currentTime += 1 / 30; break;
-      case '[': video.playbackRate = Math.max(0.25, video.playbackRate - 0.25); toast(video.playbackRate + '×'); break;
-      case ']': video.playbackRate = Math.min(4, video.playbackRate + 0.25); toast(video.playbackRate + '×'); break;
+    switch (a) {
+      case 'toggle': case 'toggle2': video.paused ? video.play() : video.pause(); break;
+      case 'back10': video.currentTime = Math.max(0, video.currentTime - 10); toast('−10 s'); break;
+      case 'fwd10': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 10); toast('+10 s'); break;
+      case 'back5': video.currentTime = Math.max(0, video.currentTime - 5); break;
+      case 'fwd5': video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 5); break;
+      case 'volUp': video.volume = Math.min(1, video.volume + 0.05); toast(Math.round(video.volume * 100) + '%'); break;
+      case 'volDown': video.volume = Math.max(0, video.volume - 0.05); toast(Math.round(video.volume * 100) + '%'); break;
+      case 'mute': video.muted = !video.muted; toast(video.muted ? 'Muted' : 'Sound on'); break;
+      case 'frameBack': video.pause(); video.currentTime = Math.max(0, video.currentTime - 1 / 30); break;
+      case 'frameFwd': video.pause(); video.currentTime += 1 / 30; break;
+      case 'slower': video.playbackRate = Math.max(0.25, video.playbackRate - 0.25); toast(video.playbackRate + '×'); break;
+      case 'faster': video.playbackRate = Math.min(4, video.playbackRate + 0.25); toast(video.playbackRate + '×'); break;
       default:
-        if (k >= '0' && k <= '9' && isFinite(video.duration)) video.currentTime = video.duration * (+k / 10);
+        if (k >= '0' && k <= '9' && k.length === 1 && isFinite(video.duration)) video.currentTime = video.duration * (+k / 10);
         else return;
     }
     e.preventDefault();
   });
 
   // Keys for a YouTube embed while the focus is on this page (inside the embed, YouTube's own keys work).
-  function ytKey(k) {
+  function ytKey(a, k) {
     const seek = (to) => { yt.t = Math.max(0, Math.min(yt.d || 1e9, to)); ytCommand('seekTo', [yt.t, true]); };
-    switch (k) {
-      case ' ': case 'k': ytCommand(yt.state === 1 ? 'pauseVideo' : 'playVideo'); return true;
-      case 'j': seek(yt.t - 10); toast('−10 s'); return true;
-      case 'l': seek(yt.t + 10); toast('+10 s'); return true;
-      case 'arrowleft': seek(yt.t - 5); return true;
-      case 'arrowright': seek(yt.t + 5); return true;
+    switch (a) {
+      case 'toggle': case 'toggle2': ytCommand(yt.state === 1 ? 'pauseVideo' : 'playVideo'); return true;
+      case 'back10': seek(yt.t - 10); toast('−10 s'); return true;
+      case 'fwd10': seek(yt.t + 10); toast('+10 s'); return true;
+      case 'back5': seek(yt.t - 5); return true;
+      case 'fwd5': seek(yt.t + 5); return true;
       default:
-        if (k >= '0' && k <= '9' && yt.d > 0) { seek(yt.d * (+k / 10)); return true; }
+        if (k >= '0' && k <= '9' && k.length === 1 && yt.d > 0) { seek(yt.d * (+k / 10)); return true; }
         return false;
     }
   }
@@ -384,7 +399,9 @@
   window.chrome?.webview?.addEventListener('message', (e) => {
     const m = e.data;
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'keys') { setKeys(m.map); return; }
     if (m.type === 'load') {
+      if (m.keys) setKeys(m.keys);
       ytStop();
       hideBar();
       cfg = m;

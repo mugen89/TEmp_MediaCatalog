@@ -22,11 +22,38 @@ public partial class ShellWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (Dialogs.OpenCount > 0) return;
-        if (e.Key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt || e.SystemKey == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt)
+        if (Dialogs.OpenCount > 0 || ImageViewer.IsOpen) return;
+        // A key without Ctrl/Alt typed into an editable box is text, not a shortcut (F-keys still work).
+        var typing = Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false }
+                     && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0 && e.Key is not (>= Key.F1 and <= Key.F24);
+        if (typing) return;
+        if (KeyMap.Match(KeyMap.Global, e) is { } g)
         {
-            VM.BackCommand.Execute(null);
             e.Handled = true;
+            switch (g)
+            {
+                case "help": _ = KeySheet.ShowAsync(); break;
+                case "back": VM.BackCommand.Execute(null); break;
+                case var n when n.StartsWith("nav."): VM.NavToCommand.Execute(n[4..]); break;
+                default: e.Handled = false; break;
+            }
+            return;
+        }
+        if (VM.Page is CatalogVM cat && KeyMap.Match(KeyMap.Catalog, e) is { } c)
+        {
+            e.Handled = true;
+            switch (c)
+            {
+                case "cat.play": cat.PrimaryPlayCommand.Execute(null); break;
+                case "cat.shuffle": cat.ShuffleCommand.Execute(null); break;
+                case "cat.together": cat.PlayTogetherCommand.Execute(null); break;
+                case "cat.copyName": cat.CopyNameCommand.Execute(null); break;
+                case "cat.rename": cat.RenameCommand.Execute(null); break;
+                case "cat.details": cat.EditFieldsCommand.Execute(null); break;
+                case "cat.backdrop": cat.EditBackdropCommand.Execute(null); break;
+                case "cat.addFiles": cat.AddFilesCommand.Execute(null); break;
+                default: e.Handled = false; break;
+            }
         }
     }
 

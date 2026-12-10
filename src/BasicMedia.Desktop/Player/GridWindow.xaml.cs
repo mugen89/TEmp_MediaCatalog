@@ -653,9 +653,9 @@ public partial class GridWindow : Window
 
     private bool HandleKey(Key key, ModifierKeys mods)
     {
+        if (KeyMap.Gesture(key, mods) is { } g && g == KeyMap.Get("pw.fullscreen")) { SetFullscreen(!_fullscreen); return true; }
         switch (key)
         {
-            case Key.F11: SetFullscreen(!_fullscreen); return true;
             case Key.Escape when _fullscreen: SetFullscreen(false); return true;
             case Key.Escape when Panel.Visibility == Visibility.Visible: ClosePanel(); return true;
         }

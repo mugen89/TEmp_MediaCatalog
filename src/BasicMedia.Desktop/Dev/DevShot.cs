@@ -27,7 +27,8 @@ public static class DevShot
                                      "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
-                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted";
+                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
+                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -217,6 +218,11 @@ public static class DevShot
     private static (string Page, string? Extra) Extra(string shot) => shot switch
     {
         "gallery-viewer" => ("gallery", "viewer"),
+        "keys" => ("home", "keys"),
+        "key-editor" => ("home", "key-editor"),
+        "catalog-backdrop" => ("catalog-general", "backdrop"),
+        "catalog-fit" => ("catalog-general", "fit"),
+        "fieldset-edit" => ("catalog-general", "fieldset"),
         "gallery-selected" => ("gallery", "select-images"),
         "gallery-filed" => ("gallery", "file-image"),
         "dump-selected" => ("dump", "select-dump"),
@@ -330,6 +336,32 @@ public static class DevShot
             case "clip-shots" when page is CatalogVM c && c.All.FirstOrDefault(x => x.ShotCount > 1) is { } clip:
                 _ = ClipShots.ShowAsync(clip, c);
                 return $"{clip.ShotCount} screenshots";
+            case "keys":
+                _ = Infrastructure.KeySheet.ShowAsync();
+                return "";
+            case "key-editor":
+                _ = Infrastructure.KeyEditor.ShowAsync();
+                return "";
+            case "backdrop" when page is CatalogVM c:
+                c.EditBackdropCommand.Execute(null);
+                return "";
+            case "fit" when page is CatalogVM c:
+                App.Lib.Catalogs.Set(c.Id, "backdrop_opts", Core.Models.Json.Write(new Core.Models.BackdropOptions
+                    { Fit = "fit", Height = "xl", Zoom = 100, PosX = 50, TitleAlign = "center", TitleV = "center", Mirror = true }));
+                await c.ActivateAsync();
+                return "fit, xl, centered title, mirrored";
+            case "fieldset" when page is CatalogVM c && c.Catalog is { } k:
+            {
+                var id = App.Lib.FieldSets.Create(k.ProfileId, "Person", [
+                    new() { Key = "name", Label = "Name" }, new() { Key = "born", Label = "Born", Type = "date" },
+                    new() { Key = "country", Label = "Country", Type = "choice", Options = ["Norway", "Japan", "Chile"] },
+                    new() { Key = "site", Label = "Website", Type = "url" }, new() { Key = "bio", Label = "Biography", Type = "longtext", Wide = true }], isDefault: true);
+                App.Lib.Catalogs.Set(c.Id, "field_set_id", id);
+                App.Lib.Catalogs.Set(c.Id, "fields", Core.Models.Json.Write(new Dictionary<string, string>
+                    { ["name"] = "Example Person", ["born"] = "1970", ["country"] = "Norway", ["site"] = "https://example.com", ["bio"] = "A made-up biography for the demo library. It runs over a few lines so the wide layout shows how long text sits under its label." }));
+                await c.ActivateAsync();
+                return $"set {id}; {c.Fields.Count} fields shown";
+            }
             case "viewer" when page is GalleryVM g && g.View.Count > 0:
                 g.Open(g.View.FirstOrDefault(v => v.Image.Width > v.Image.Height) ?? g.View[0]);
                 return "";

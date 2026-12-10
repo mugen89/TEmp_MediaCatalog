@@ -105,6 +105,25 @@
             </Border>
 
             <!-- ============ playback ============ -->
+            <TextBlock Text="Keyboard" Style="{StaticResource Section}" />
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Shortcuts" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                        <TextBlock Text="Change the keys for going to pages, the catalog page and the player (play, seek, volume, next, screenshot…). Press F1 anywhere to see them all."
+                                   Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Show all (F1)" Command="{Binding ShowKeysCommand}" />
+                        <Button Content="Change shortcuts…" c:Ui.Icon="&#xE765;" Command="{Binding EditKeysCommand}" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
             <TextBlock Text="Playback" Style="{StaticResource Section}" />
             <Border Style="{StaticResource Card}">
                 <StackPanel>
