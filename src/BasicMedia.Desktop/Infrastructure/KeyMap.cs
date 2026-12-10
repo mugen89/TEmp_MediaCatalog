@@ -28,7 +28,7 @@ public static class KeyMap
 {
     public const string SettingKey = "keys.map";
     public const string Global = "Anywhere", Catalog = "Catalog page", PlayerWin = "Player window", PlayerPage = "Player (playing a video)",
-        Shelves = "Folders, Web links and the Dump";
+        Shelves = "Folders, Web links and the Dump", Reader = "Reader";
 
     public static readonly KeyAction[] Actions =
     [
@@ -43,6 +43,7 @@ public static class KeyMap
         new("nav.web", Global, "Go to Web links", "Ctrl+D7"),
         new("nav.dump", Global, "Go to the Dump", "Ctrl+D8"),
         new("nav.folders", Global, "Go to Folders", "Ctrl+D9"),
+        new("nav.read", Global, "Go to Read", ""),
         new("nav.settings", Global, "Go to Settings", "Ctrl+OemComma"),
 
         new("cat.play", Catalog, "Play (or continue)", "Ctrl+P"),
@@ -57,6 +58,15 @@ public static class KeyMap
         new("shelf.dump", Shelves, "Move the selection to the Dump", "Ctrl+D"),
         new("shelf.other", Shelves, "Move to the other shelf: Web 1 (Inbox) ↔ Web 2, Video ↔ Video 2", "Ctrl+M"),
         new("shelf.restore", Shelves, "Restore from the Dump (back to the Inbox)", "Ctrl+Shift+D"),
+
+        new("rd.next", Reader, "Next chapter", "Right"),
+        new("rd.prev", Reader, "Previous chapter", "Left"),
+        new("rd.fullscreen", Reader, "Fullscreen", "F11"),
+        new("rd.wider", Reader, "Wider pages", "Ctrl+OemPlus"),
+        new("rd.narrower", Reader, "Narrower pages", "Ctrl+OemMinus"),
+        new("rd.fit", Reader, "Fit the pages to the window (and back)", "Ctrl+D0"),
+        new("rd.chapters", Reader, "Show or hide the chapters", "Ctrl+L"),
+        new("rd.auto", Reader, "Scroll by itself (on / off)", "A"),
 
         new("pw.fullscreen", PlayerWin, "Fullscreen", "F11"),
         new("pw.next", PlayerWin, "Next clip", "Ctrl+Right"),
@@ -106,6 +116,12 @@ public static class KeyMap
         new("Picture viewer", "← / →, wheel", "Previous / next picture"),
         new("Picture viewer", "Space", "Slideshow"),
         new("Picture editor", "Drag", "Select an area to crop"),
+        new(Reader, "Space, Page Down, ↓", "Scroll down; at the end of a chapter, the next one"),
+        new(Reader, "Home / End", "The top / the end of the chapter"),
+        new(Reader, "Ctrl + wheel", "Page width"),
+        new(Reader, "↑ / ↓ while it scrolls by itself", "Slower / faster"),
+        new(Reader, "Double-click", "Fullscreen"),
+        new(Reader, "Esc", "Leave fullscreen, close the chapters, or close the reader"),
     ];
 
     private static Dictionary<string, string>? _user;
@@ -196,6 +212,34 @@ public static class KeyMap
         Key.Home => "home", Key.End => "end", Key.PageUp => "pageup", Key.PageDown => "pagedown",
         _ => null,
     };
+
+    // ---- reader page keys ---------------------------------------------------------------------------
+
+    /// <summary>The browser's <c>KeyboardEvent.code</c> for a WPF key, or null.</summary>
+    public static string? CodeOf(Key key) => key switch
+    {
+        >= Key.A and <= Key.Z => "Key" + key,
+        >= Key.D0 and <= Key.D9 => "Digit" + (key - Key.D0),
+        >= Key.NumPad0 and <= Key.NumPad9 => "Numpad" + (key - Key.NumPad0),
+        >= Key.F1 and <= Key.F24 => key.ToString(),
+        Key.Left => "ArrowLeft", Key.Right => "ArrowRight", Key.Up => "ArrowUp", Key.Down => "ArrowDown",
+        Key.Space => "Space", Key.Home => "Home", Key.End => "End", Key.PageUp => "PageUp", Key.PageDown => "PageDown",
+        Key.Enter => "Enter", Key.Tab => "Tab", Key.Back => "Backspace", Key.Delete => "Delete", Key.Insert => "Insert", Key.Escape => "Escape",
+        Key.OemPlus => "Equal", Key.OemMinus => "Minus", Key.OemComma => "Comma", Key.OemPeriod => "Period",
+        Key.OemOpenBrackets => "BracketLeft", Key.Oem6 => "BracketRight", Key.Oem1 => "Semicolon", Key.Oem7 => "Quote",
+        Key.OemQuestion => "Slash", Key.Oem5 => "Backslash", Key.Oem3 => "Backquote",
+        Key.Add => "NumpadAdd", Key.Subtract => "NumpadSubtract", Key.Multiply => "NumpadMultiply", Key.Divide => "NumpadDivide", Key.Decimal => "NumpadDecimal",
+        _ => null,
+    };
+
+    /// <summary>A key setting ("Ctrl+OemPlus") as a web page sees it: the modifiers and the key's code, or null.</summary>
+    public static (bool Ctrl, bool Shift, bool Alt, string Code)? PageCode(string gesture)
+    {
+        if (gesture.Length == 0) return null;
+        var parts = gesture.Split('+');
+        if (!Enum.TryParse<Key>(parts[^1], out var key) || int.TryParse(parts[^1], out _) || CodeOf(key) is not { } code) return null;
+        return (parts.Contains("Ctrl"), parts.Contains("Shift"), parts.Contains("Alt"), code);
+    }
 
     // ---- display ----------------------------------------------------------------------------------
 

@@ -33,6 +33,9 @@
     <!-- Injected into site pages ("page" mode) to fill the window with the page's video -->
     <EmbeddedResource Include="Player\focus.js" LogicalName="BasicMedia.Desktop.Player.focus.js" />
     <None Remove="Player\focus.js" />
+    <!-- Served to the reader's WebView2 as https://bm.local/reader.html -->
+    <EmbeddedResource Include="Reader\reader.html" LogicalName="BasicMedia.Desktop.Reader.reader.html" />
+    <None Remove="Reader\reader.html" />
   </ItemGroup>
 
   <ItemGroup>

@@ -120,6 +120,10 @@
                             <RadioButton Style="{StaticResource NavItem}" Content="Playlists" c:Ui.Icon="&#xE8FD;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=playlists}"
                                          Command="{Binding NavToCommand}" CommandParameter="playlists" />
+                            <RadioButton Style="{StaticResource NavItem}" Content="Read" c:Ui.Icon="&#xE736;" GroupName="nav"
+                                         ToolTip="Comics: chapters from folders, .cbz files or a web page, read top to bottom"
+                                         IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=read}"
+                                         Command="{Binding NavToCommand}" CommandParameter="read" />
                             <RadioButton Style="{StaticResource NavItem}" Content="Gallery" c:Ui.Icon="&#xEB9F;" GroupName="nav"
                                          IsChecked="{Binding Nav, Mode=OneWay, Converter={StaticResource Eq}, ConverterParameter=gallery}"
                                          Command="{Binding NavToCommand}" CommandParameter="gallery" />

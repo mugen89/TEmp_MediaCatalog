@@ -51,6 +51,18 @@ public sealed partial class ShellVM : ObservableObject
 
     [ObservableProperty] private string _nav = "home";
 
+    // a page that learns what it is once loaded (a catalog opened by id: a playlist, a comic) moves the sidebar's mark
+    partial void OnPageChanged(PageVM? oldValue, PageVM? newValue)
+    {
+        if (oldValue is not null) oldValue.PropertyChanged -= OnPagePropertyChanged;
+        if (newValue is not null) newValue.PropertyChanged += OnPagePropertyChanged;
+    }
+
+    private void OnPagePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PageVM.NavKey) && ReferenceEquals(sender, Page) && Page is not null) Nav = Page.NavKey;
+    }
+
     /// <summary>Links and files on the Dump that no catalog uses yet (the sidebar badge).</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DumpBadge))] private int _dumpUnfiled;
     public string? DumpBadge => DumpUnfiled > 0 ? DumpUnfiled.ToString("N0") : null;
@@ -184,6 +196,7 @@ public sealed partial class ShellVM : ObservableObject
         PageVM page = key switch
         {
             "playlists" => new HomeVM("playlist"),
+            "read" => new HomeVM("comic"),
             "web" => new WebLinksVM(),
             "dump" => new DumpVM(),
             "gallery" => new GalleryVM(),

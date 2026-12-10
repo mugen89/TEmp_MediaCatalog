@@ -165,6 +165,24 @@ int Check()
                           $"dumped files={lib.Dump.Files(p.Id).Count}; unfiled on the Dump={lib.Dump.UnfiledCount(p.Id)}");
         var first = cards.FirstOrDefault();
         if (first is not null) Console.WriteLine($"  effective page style of first catalog: {lib.Catalogs.EffectivePageStyle(first.Id)}");
+        // comics: chapters (files or folders on disk, which may have been moved: reported, not a problem)
+        var comics = lib.Catalogs.Cards(p.Id, "comic");
+        int chapters = 0, read = 0, started = 0, fromWeb = 0, missingChapter = 0;
+        foreach (var card in comics)
+        {
+            var list = lib.Chapters.ForCatalog(card.Id);
+            foreach (var ch in list)
+            {
+                chapters++;
+                if (ch.Finished) read++;
+                else if (ch.Started) started++;
+                if (ch.Url is not null) fromWeb++;
+                if (!File.Exists(ch.Path) && !Directory.Exists(ch.Path)) missingChapter++;
+            }
+            if (card.ItemCount != list.Count) { problems++; Console.WriteLine($"  ! comic #{card.Id} chapter count mismatch"); }
+        }
+        Console.WriteLine($"  comics={comics.Count} chapters={chapters} read={read} started={started} from web pages={fromWeb} (not found on disk {missingChapter}); " +
+                          $"continue reading={lib.Chapters.InProgress(p.Id, 16).Count}");
     }
     Console.WriteLine($"Checked in {sw.ElapsedMilliseconds} ms, problems: {problems}");
     return problems == 0 ? 0 : 3;

@@ -33,7 +33,9 @@ public sealed partial class CatalogTileVM : ObservableObject
     public int WatchedCount => Card.WatchedCount;
     public int ImageCount => Card.ImageCount;
     public bool HasImages => Card.ImageCount > 0;
-    public string CountTip => $"{Card.ItemCount:N0} {(Card.ItemCount == 1 ? "clip" : "clips")}, {Card.WatchedCount:N0} watched · {Card.ImageCount:N0} {(Card.ImageCount == 1 ? "image" : "images")} in the gallery";
+    public string CountTip => Card.Kind == CatalogKinds.Comic
+        ? $"{Card.ItemCount:N0} {(Card.ItemCount == 1 ? "chapter" : "chapters")}, {Card.WatchedCount:N0} read · {Card.ImageCount:N0} {(Card.ImageCount == 1 ? "image" : "images")} in the gallery"
+        : $"{Card.ItemCount:N0} {(Card.ItemCount == 1 ? "clip" : "clips")}, {Card.WatchedCount:N0} watched · {Card.ImageCount:N0} {(Card.ImageCount == 1 ? "image" : "images")} in the gallery";
     public double Completion => Card.ItemCount == 0 ? 0 : (double)Card.WatchedCount / Card.ItemCount;
     public bool ShowRing => Card.WatchedCount > 0;
     public string Subtitle
@@ -62,6 +64,28 @@ public sealed partial class ChipVM : ObservableObject
     [ObservableProperty] private bool _isChecked;
 }
 
+/// <summary>A comic on the Read page's Continue reading strip: the chapter to read next.</summary>
+public sealed class ContinueChapterVM
+{
+    public ContinueChapterVM(ChapterInProgress item)
+    {
+        Item = item;
+        Fallback = ThemeManager.FallbackGradient(item.Chapter.CatalogId);
+    }
+
+    public ChapterInProgress Item { get; }
+    public long ComicId => Item.Chapter.CatalogId;
+    public long ChapterId => Item.Chapter.Id;
+    public string ComicName => Item.ComicName;
+    public string Label => Item.Chapter.Label;
+    public string? Cover => Item.CoverPath;
+    public Brush Fallback { get; }
+    public string Initials => ShellVM.Initials(Item.ComicName);
+    public double Progress => Item.Chapter.Progress;
+    public bool Started => Item.Chapter.Started;
+    public string State => Item.Chapter.Started ? $"{Math.Round(Item.Chapter.Progress * 100)} % read" : "Next";
+}
+
 public sealed class TileGroup
 {
     public required string Name { get; init; }
@@ -69,15 +93,18 @@ public sealed class TileGroup
     public int Count => Tiles.Count;
 }
 
-/// <summary>The profile home: every catalog (or playlist) as a tile, with search, sort, category chips and filters.</summary>
+/// <summary>The profile home: every catalog (or playlist, or comic) as a tile, with search, sort, category chips and filters.</summary>
 public sealed partial class HomeVM : PageVM
 {
     public string Kind { get; }
     public HomeVM(string kind) { Kind = kind; LoadPrefs(); }
 
-    public override string NavKey => Kind == "playlist" ? "playlists" : "home";
-    public override string Title => Kind == "playlist" ? "Playlists" : "Catalogs";
+    public override string NavKey => Kind switch { "playlist" => "playlists", "comic" => "read", _ => "home" };
+    public override string Title => Kind switch { "playlist" => "Playlists", "comic" => "Read", _ => "Catalogs" };
     public bool IsCatalogs => Kind == "catalog";
+    public bool IsComics => Kind == CatalogKinds.Comic;
+    /// <summary>Comics being read: the chapter to read next of each.</summary>
+    public ObservableCollection<ContinueChapterVM> ContinueChapters { get; } = [];
 
     private List<CatalogTileVM> _all = [];
     public ObservableCollection<CatalogTileVM> Tiles { get; } = [];
@@ -97,7 +124,7 @@ public sealed partial class HomeVM : PageVM
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles))]
     private string _tileStyle = "poster";
     public bool IsTiles => TileStyle != "list";
-    public string NewLabel => Kind == "playlist" ? "New playlist" : "New catalog";
+    public string NewLabel => Kind switch { "playlist" => "New playlist", "comic" => "New comic", _ => "New catalog" };
     public bool ShowCategoryChips => IsCatalogs && CategoryChips.Count > 1;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize))]
     private string _tileSize = "md";
@@ -132,7 +159,7 @@ public sealed partial class HomeVM : PageVM
         "50+" => $"50 or more {many}",
         _ => $"{key.Replace("-", "–")} {many}",
     };
-    public IEnumerable<KeyValuePair<string, string>> ClipCountChoices => CountOptions.Select(o => new KeyValuePair<string, string>(o.Key, RangeLabel(o.Key, "clip", Kind == "playlist" ? "items" : "clips")));
+    public IEnumerable<KeyValuePair<string, string>> ClipCountChoices => CountOptions.Select(o => new KeyValuePair<string, string>(o.Key, RangeLabel(o.Key, "clip", Kind switch { "playlist" => "items", "comic" => "chapters", _ => "clips" })));
     public IEnumerable<KeyValuePair<string, string>> ImageCountChoices => CountOptions.Select(o => new KeyValuePair<string, string>(o.Key, RangeLabel(o.Key, "image", "images")));
     private static bool InRange(string key, int n) => CountOptions.FirstOrDefault(o => o.Key == key) is { Key: not null } o ? n >= o.Min && n <= o.Max : true;
 
@@ -143,7 +170,8 @@ public sealed partial class HomeVM : PageVM
         _loading = true;
         var pid = ProfileId;
         var kind = Kind;
-        var (cards, cats, cont) = await Task.Run(() => (Lib.Catalogs.Cards(pid, kind), Lib.Categories.ForProfile(pid), kind == "catalog" ? Lib.Clips.Smart(pid, "continue", 16) : []));
+        var (cards, cats, cont, reading) = await Task.Run(() => (Lib.Catalogs.Cards(pid, kind), Lib.Categories.ForProfile(pid),
+            kind == "catalog" ? Lib.Clips.Smart(pid, "continue", 16) : [], kind == CatalogKinds.Comic ? Lib.Chapters.InProgress(pid, 16) : []));
         _all = cards.Select(c => new CatalogTileVM(c)).ToList();
 
         CategoryChips.Clear();
@@ -159,6 +187,13 @@ public sealed partial class HomeVM : PageVM
 
         ContinueClips.Clear();
         foreach (var c in cont) ContinueClips.Add(new ClipVM(c));
+        ContinueChapters.Clear();
+        foreach (var r in reading) ContinueChapters.Add(new ContinueChapterVM(r));
+        if (IsComics)
+        {
+            Reader.ReaderWindow.Saved -= OnReaderSaved;
+            Reader.ReaderWindow.Saved += OnReaderSaved;
+        }
         _loading = false;
         OnPropertyChanged(nameof(ShowCategoryChips));
         Apply();
@@ -241,7 +276,7 @@ public sealed partial class HomeVM : PageVM
             foreach (var g in list.GroupBy(t => t.Category ?? "Uncategorized").OrderBy(g => g.Key == "Uncategorized" ? "￿" : g.Key, StringComparer.CurrentCultureIgnoreCase))
                 Groups.Add(new TileGroup { Name = g.Key, Tiles = g.ToList() });
 
-        var noun = Kind == "playlist" ? "playlist" : "catalog";
+        var noun = Kind switch { "playlist" => "playlist", "comic" => "comic", _ => "catalog" };
         Summary = list.Count == _all.Count ? $"{_all.Count} {noun}{(_all.Count == 1 ? "" : "s")}" : $"{list.Count} of {_all.Count} {noun}s";
         OnPropertyChanged(nameof(HasFilters));
         if (save) SavePrefs();
@@ -249,7 +284,7 @@ public sealed partial class HomeVM : PageVM
 
     // ---- prefs (per profile, kept in profiles.prefs) ---------------------------------------------
 
-    private string P(string key) => Kind == "playlist" ? "pl." + key : key;
+    private string P(string key) => Kind switch { "playlist" => "pl." + key, "comic" => "rd." + key, _ => key };
 
     private void LoadPrefs()
     {
@@ -315,11 +350,11 @@ public sealed partial class HomeVM : PageVM
     {
         var cats = Lib.Categories.ForProfile(ProfileId);
         var f = new Form();
-        var name = f.Text("Name", "", Kind == "playlist" ? "My playlist" : "e.g. Season one, Python basics…");
+        var name = f.Text("Name", "", Kind switch { "playlist" => "My playlist", "comic" => "The series' name", _ => "e.g. Season one, Python basics…" });
         Func<string?>? cat = null;
         if (Kind == "catalog" && cats.Count > 0)
             cat = f.Combo("Category", new[] { ("", "None") }.Concat(cats.Select(c => (c.Id.ToString(), c.Name))), CategoryId is > 0 ? CategoryId.ToString() : "");
-        if (!await Dialogs.Show(Kind == "playlist" ? "New playlist" : "New catalog", f.Panel, "Create")) return;
+        if (!await Dialogs.Show(NewLabel, f.Panel, "Create")) return;
         try
         {
             long? catId = long.TryParse(cat?.Invoke(), out var c) ? c : null;
@@ -336,8 +371,9 @@ public sealed partial class HomeVM : PageVM
 
     public async Task Delete(CatalogTileVM t)
     {
-        if (!await Dialogs.Confirm($"Delete “{t.Name}”?",
-                $"This removes the {Kind} with its {t.ItemCount} clip{(t.ItemCount == 1 ? "" : "s")}, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
+        if (!await Dialogs.Confirm($"Delete “{t.Name}”?", IsComics
+                ? $"This removes the comic from BasicMedia: its list of {t.ItemCount} chapter{(t.ItemCount == 1 ? "" : "s")}, where you were in each, its gallery and journal. The chapters' folders and files are not touched."
+                : $"This removes the {Kind} with its {t.ItemCount} clip{(t.ItemCount == 1 ? "" : "s")}, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
         Lib.Catalogs.Delete(t.Id);
         Shell.Toast($"Deleted “{t.Name}”");
         await ActivateAsync();
@@ -374,4 +410,49 @@ public sealed partial class HomeVM : PageVM
 
     [RelayCommand]
     private Task ClearContinue() => HideContinue();
+
+    // ---- comics ---------------------------------------------------------------------------------------
+
+    public override void Deactivate() => Reader.ReaderWindow.Saved -= OnReaderSaved;
+
+    private bool _reloadQueued;
+
+    /// <summary>A chapter's place changed in the reader: Continue reading and the counts follow (once the burst is over).</summary>
+    private async void OnReaderSaved(long comicId)
+    {
+        if (_reloadQueued) return;
+        _reloadQueued = true;
+        await Task.Delay(400);
+        _reloadQueued = false;
+        await ActivateAsync();
+    }
+
+    public void ReadContinue(ContinueChapterVM c) => Reader.ReaderWindow.Open(c.ComicId, c.ChapterId);
+
+    public void OpenComicOf(ContinueChapterVM c) => Shell.Go(new CatalogVM(c.ComicId));
+
+    /// <summary>Continue reading on a comic's tile: the chapter to read next.</summary>
+    public void ReadComic(CatalogTileVM t) => Reader.ReaderWindow.Open(t.Id);
+
+    /// <summary>Add from a folder: a folder of chapters becomes a comic; a folder of series folders, one comic each.</summary>
+    [RelayCommand]
+    private async Task AddComicFolder()
+    {
+        if (ComicTools.PickFolders("Add comics: a series' folder, or a folder of series", multi: false) is not [var dir]) return;
+        try
+        {
+            var id = await ComicTools.ImportFolderAsync(ProfileId, dir);
+            if (id is { } one) Shell.Go(new CatalogVM(one));
+            else await ActivateAsync();
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Shell.Toast($"That folder could not be read: {e.Message}", "error");
+        }
+    }
+
+    /// <summary>A new comic from a web page's chapter list.</summary>
+    [RelayCommand]
+    private void GetComicFromWeb() => Reader.PullWindow.Open(null);
 }

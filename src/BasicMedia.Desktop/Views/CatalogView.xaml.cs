@@ -22,7 +22,7 @@ public partial class CatalogView : UserControl
     private readonly Debouncer _rebuild;
     private readonly HashSet<long> _collapsed = [];
     private CatalogVM? _vm;
-    private PageRow? _header, _gallery, _shots, _toolbar, _seasons, _journal;
+    private PageRow? _header, _gallery, _shots, _toolbar, _seasons, _journal, _comicbar;
     private double _lastWidth;
 
     public CatalogView()
@@ -41,12 +41,14 @@ public partial class CatalogView : UserControl
         if (_vm is not null)
         {
             _vm.Groups.CollectionChanged -= OnCollection;
+            _vm.Chapters.CollectionChanged -= OnCollection;
             _vm.PropertyChanged -= OnVm;
             _vm.Shots.PropertyChanged -= OnShots;
         }
         _vm = vm;
         if (vm is null) return;
         vm.Groups.CollectionChanged += OnCollection;
+        vm.Chapters.CollectionChanged += OnCollection;
         vm.PropertyChanged += OnVm;
         vm.Shots.PropertyChanged += OnShots;
         _header = new PageRow(vm, "header");
@@ -55,6 +57,7 @@ public partial class CatalogView : UserControl
         _toolbar = new PageRow(vm, "toolbar");
         _seasons = new PageRow(vm, "seasons");
         _journal = new PageRow(vm, "journal");
+        _comicbar = new PageRow(vm, "comicbar");
         _collapsed.Clear();
         _rows.Clear();
         _rebuild.Run();
@@ -89,6 +92,21 @@ public partial class CatalogView : UserControl
 
         // General pages show the gallery right under the header; series and course pages get to their episodes first.
         var rows = new List<object> { _header };
+        if (vm.IsComic)
+        {
+            // a comic: its chapters, then its pictures and notes
+            rows.Add(_comicbar!);
+            foreach (var c in vm.Chapters) rows.Add(new ChapterRow(c));
+            if (vm.Chapters.Count == 0)
+                rows.Add(vm.ChapterTotal == 0
+                    ? new EmptyRow("No chapters yet", "Add a folder of chapters (folders of pictures or .cbz files), drop them here, or get them from a web page with Add.")
+                    : new EmptyRow("Nothing to show", "No chapter matches the search, or every chapter is read and hidden."));
+            rows.Add(_gallery!);
+            rows.Add(_journal!);
+            rows.Add(new SpacerRow(96));
+            Rows.Sync(_rows, rows);
+            return;
+        }
         var shots = vm.Shots.Count > 0; // the Screenshots strip, apart from the gallery's pictures
         if (vm.IsGeneral && !vm.IsPlaylist) { rows.Add(_gallery!); if (shots) rows.Add(_shots!); }
         rows.Add(_toolbar!);
@@ -141,6 +159,28 @@ public partial class CatalogView : UserControl
     private void CatalogMore_Click(object sender, RoutedEventArgs e)
     {
         if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        if (vm.IsComic)
+        {
+            Menus.Drop(fe,
+            [
+                Menus.Item("Edit details…", Glyph.Edit, () => vm.EditCommand.Execute(null)),
+                Menus.Item("Edit the About…", Glyph.List, () => vm.EditFieldsCommand.Execute(null), gesture: KeyText.Of("cat.details")),
+                Menus.Item("Backdrop…", Glyph.Palette, () => vm.EditBackdropCommand.Execute(null)),
+                Menus.Item("Change cover…", Glyph.Photo, () => _ = PickCover(vm)),
+                Menus.Item("Use the first page as the cover", Glyph.Photo, () => vm.CoverFromFirstPageCommand.Execute(null), enabled: vm.ChapterTotal > 0),
+                Menus.Item("Add images to the gallery…", Glyph.Photo, () => vm.AddImagesCommand.Execute(null)),
+                Menus.Sep(),
+                .. ComicAddItems(vm),
+                Menus.Sep(),
+                Menus.Item("Mark every chapter read", Glyph.Check, () => _ = vm.MarkRead(vm.AllChapters.ToList(), true), enabled: vm.ChapterTotal > 0),
+                Menus.Item("Mark every chapter unread", Glyph.Refresh, () => _ = vm.MarkRead(vm.AllChapters.ToList(), false), enabled: vm.ChapterTotal > 0),
+                Menus.Item("Open the comic's folder", Glyph.Folder, vm.OpenComicFolder, enabled: vm.Catalog?.ComicFolder is not null),
+                Menus.Item("Where downloaded chapters go…", Glyph.Folder, () => vm.SetComicFolderCommand.Execute(null)),
+                Menus.Sep(),
+                Menus.Item("Delete comic…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
+            ]);
+            return;
+        }
         Menus.Drop(fe,
         [
             Menus.Item("Edit details…", Glyph.Edit, () => vm.EditCommand.Execute(null)),
@@ -194,8 +234,32 @@ public partial class CatalogView : UserControl
             Menus.Sep(),
             Menus.Item("Save these pieces as a set…", Glyph.Save, () => vm.SaveAsSetCommand.Execute(null)),
             Menus.Item("About sets…", Glyph.List, () => vm.ManageFieldSetsCommand.Execute(null)),
+            Menus.Sep(),
+            Menus.Sub("View", "", AboutViewItems(vm)),
         ]);
     }
+
+    /// <summary>The About's view button: tiles, list or table, the tiles' size, and whether it stops at the cover.</summary>
+    private void AboutView_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is { } vm && sender is FrameworkElement fe) Menus.Drop(fe, AboutViewItems(vm));
+    }
+
+    /// <summary>How the About looks (one choice for every catalog).</summary>
+    private static List<object?> AboutViewItems(CatalogVM vm) =>
+    [
+        Menus.Check("Tiles: each piece in its own box, side by side", vm.IsAboutTiles, () => vm.AboutLayout = "tiles"),
+        Menus.Check("List: one piece under another", vm.IsAboutList, () => vm.AboutLayout = "list"),
+        Menus.Check("Table: names on the left, values on the right", vm.IsAboutTable, () => vm.AboutLayout = "table"),
+        vm.IsAboutTiles ? Menus.Sub("Tile size", null,
+        [
+            Menus.Check("Small", vm.AboutTileSize == "s", () => vm.AboutTileSize = "s"),
+            Menus.Check("Medium", vm.AboutTileSize == "m", () => vm.AboutTileSize = "m"),
+            Menus.Check("Large", vm.AboutTileSize == "l", () => vm.AboutTileSize = "l"),
+        ]) : null,
+        Menus.Sep(),
+        Menus.Check("Stop level with the cover (Show more for the rest)", vm.AboutCut, () => { vm.AboutCut = !vm.AboutCut; vm.AboutExpanded = false; }),
+    ];
 
     /// <summary>A piece's menu (right-click): copy it, open its link, edit, or take it away.</summary>
     private void Piece_Menu(object sender, MouseButtonEventArgs e)
@@ -244,6 +308,59 @@ public partial class CatalogView : UserControl
     }
 
     private void Spotlight_Click(object sender, MouseButtonEventArgs e) => _vm?.PlaySpotlightCommand.Execute(null);
+
+    // ---- comics ----------------------------------------------------------------------------------------
+
+    private static IEnumerable<object?> ComicAddItems(CatalogVM vm) =>
+    [
+        Menus.Item("Chapters from a folder…", Glyph.Folder, () => vm.AddChapterFoldersCommand.Execute(null), gesture: KeyText.Of("cat.addFiles")),
+        Menus.Item(".cbz or .zip files…", "\uE7B8", () => vm.AddChapterFilesCommand.Execute(null)),
+        Menus.Item(vm.HasSource ? "Check the web page for new chapters…" : "From a web page…", Glyph.Globe, () => vm.GetChaptersCommand.Execute(null)),
+    ];
+
+    private void ComicAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is { } vm && sender is FrameworkElement fe) Menus.Drop(fe, ComicAddItems(vm));
+    }
+
+    private void ReadNext_Click(object sender, MouseButtonEventArgs e) => _vm?.Read();
+
+    private void Chapter_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ChapterVM c }) _vm?.Read(c);
+    }
+
+    private void Chapter_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ChapterVM c } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe,
+        [
+            Menus.Item(c.Started ? "Continue reading" : "Read", "\uE736", () => vm.Read(c), enabled: !c.IsMissing),
+            c.Started || c.Finished ? Menus.Item("Read from the start", Glyph.Refresh, () => vm.Read(c, fromStart: true), enabled: !c.IsMissing) : null,
+            Menus.Sep(),
+            c.Finished
+                ? Menus.Item("Mark unread", Glyph.Remove, () => _ = vm.MarkRead([c], false))
+                : Menus.Item("Mark read", Glyph.Check, () => _ = vm.MarkRead([c], true)),
+            Menus.Item("Mark read up to here", Glyph.Check, () => _ = vm.MarkReadUpTo(c)),
+            Menus.Sep(),
+            Menus.Item("Number and title…", Glyph.Edit, () => _ = vm.RenameChapter(c)),
+            Menus.Item("Show in Explorer", Glyph.Folder, () => vm.ShowChapterInExplorer(c), enabled: !c.IsMissing),
+            c.FromWeb ? Menus.Item("Copy the web page's address", Glyph.Link, () => LinkActions.Copy(c.Chapter.Url!, "Address copied")) : null,
+            Menus.Sep(),
+            Menus.Item("Take off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveChapters([c])),
+        ]);
+    }
+
+    /// <summary>A drop on a comic: folders and .cbz/.zip files add chapters; pictures go to the gallery (or the cover).</summary>
+    private static string? ComicPlan(string[] dropped, string? zone)
+    {
+        var books = dropped.Where(p => Directory.Exists(p) || Core.Comics.ComicBook.IsArchivePath(p)).ToList();
+        var pictures = dropped.Count(f => File.Exists(f) && MediaKinds.KindOf(f) == "image");
+        if (zone is "cover" or "backdrop" && books.Count == 0 && pictures > 0) return $"Use the picture as the {zone}";
+        if (books.Count > 0) return books.Count == 1 ? $"Add the chapters in “{Path.GetFileName(books[0].TrimEnd('\\', '/'))}”" : $"Add the chapters in these {books.Count}";
+        return pictures > 0 ? $"{LinkActions.Count(pictures, "picture", "pictures")} to the gallery" : null;
+    }
     private void NextUp_Click(object sender, MouseButtonEventArgs e) => _vm?.PlayNextCommand.Execute(null);
     private void ClearCategory_Click(object sender, RoutedEventArgs e) { if (_vm is { } vm) vm.Category = null; }
 
@@ -612,6 +729,7 @@ public partial class CatalogView : UserControl
         if (e.Data.GetDataPresent(SectionFormat))
             return section?.Section is not null && e.Data.GetData(SectionFormat) != section ? $"Put the section before “{section.Title}”" : null;
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return null;
+        if (_vm is { IsComic: true }) return ComicPlan(e.Data.GetData(DataFormats.FileDrop) as string[] ?? [], zone);
         var (media, images) = Split(e.Data);
         if (media.Count == 0 && images.Count == 0) return null;
         if (zone is "cover" or "backdrop" && images.Count > 0) return $"Use the picture as the {zone}";
@@ -657,6 +775,16 @@ public partial class CatalogView : UserControl
             if (e.Data.GetDataPresent(SectionFormat))
             {
                 if (e.Data.GetData(SectionFormat) is SectionGroup s && section is not null) await vm.DropSection(s, section);
+                return;
+            }
+            if (vm.IsComic)
+            {
+                var dropped = e.Data.GetData(DataFormats.FileDrop) as string[] ?? [];
+                var books = dropped.Where(p => Directory.Exists(p) || Core.Comics.ComicBook.IsArchivePath(p)).ToList();
+                var pictures = dropped.Where(f => File.Exists(f) && MediaKinds.KindOf(f) == "image").ToList();
+                if (books.Count > 0) await vm.AddChaptersFromAsync(books);
+                else if (zone is "cover" or "backdrop" && pictures.Count > 0) vm.DropImages(pictures.Take(1).ToList(), zone);
+                else if (pictures.Count > 0) vm.DropImages(pictures);
                 return;
             }
             var (media, images) = Split(e.Data);

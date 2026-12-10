@@ -29,6 +29,10 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
     of the descriptions…**), which counts the names, can make a set of them, backs the library up first and can be
     undone.
   - A category's own piece list still works for catalogs that choose no set.
+  - **How it looks.** The view button on the card switches between **tiles** (each piece in its own box, side by side,
+    in three sizes), a **list** and a **table** (names on the left, values on the right). By default the card stops
+    level with the bottom of the cover and **Show more** opens the rest; the same menu turns that off. The choice is
+    the same for every catalog.
 - **Backdrop.** Small to XXL or a custom height in pixels; fill the banner (crop) or show the whole picture with a
   blurred copy or a solid color around it; zoom, horizontal and vertical position, mirror, darken, blur, the shade
   under the title, and where the title sits. Changes preview live.
@@ -136,6 +140,25 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   to Video) and **Ctrl+Shift+D** back from the Dump to the Inbox; on the Dump page Ctrl+Shift+D restores the selection.
   Every shortcut can be changed in Settings › Keyboard. File them into catalogs with the File into… strip (pictures are left out), or show only the files not in
   a catalog yet.
+- **Read: comics, chapter by chapter.** The **Read** page holds comics. A comic's chapters are folders of pictures or
+  `.cbz`/`.zip` files that stay where they are: **Add comic › From a folder…** on the Read page takes one series'
+  folder, or a folder of series (each one becomes a comic), and a comic's **Chapters** button adds more folders or
+  files (or drop them on its page). Chapter numbers and titles come from each file's ComicInfo.xml or from the names
+  (*Chapter 12.5*, *Ep 3*…), and the cover is made from the first page when the comic has none.
+  - **The reader** puts a chapter's pages one under another with no gap or line between them, at any display scale,
+    the way webtoons are read. It remembers where you stopped, marks a chapter read at its end, and goes on to the
+    next with Space (or the button at the end). **←/→** previous or next chapter, **Ctrl+wheel** or **Ctrl+=/−** the
+    width (**Ctrl+0** fits the window), **A** scrolls by itself (**↑/↓** set the speed), **Ctrl+L** the chapter list,
+    **F11** or a double-click full screen, **Esc** back. Settings › Keyboard changes the keys.
+  - **Continue reading** on the Read page: each comic's next chapter, or the one you are partway through.
+  - **Chapters from a web page.** **Add comic › From a web page…** on the Read page (or a comic's **Chapters** menu)
+    opens a private browser window. Open a series' page there and its chapter links are listed, the new ones ticked
+    for a comic you already have. **Get chapters** opens each ticked chapter in turn, scrolls it to the end so its
+    pictures load, and saves the pictures the page shows as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
+    (`Documents\BasicMedia Comics\<name>` unless you choose another). It goes one chapter at a time with a pause
+    between chapters, blocks ads, and stops when you say so. Nothing on the site is worked around: if a site asks you
+    to sign in or confirm something, do it in the page; pictures a site draws in other ways (on a canvas, for
+    example) can't be saved. Once a comic has a web page, **Check for new** on its page opens it again.
 - **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
 - **Eleven themes:**
   - Dark: Matrix, Emerald, Forest, Toxic, Midnight, Graphite, Ember and OLED.

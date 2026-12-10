@@ -36,8 +36,10 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
             SELECT k.id, k.profile_id, k.category_id, g.name AS category_name, k.kind, k.name, k.description,
                    k.cover_path, k.backdrop_path, k.rating, k.favorite, k.exclude_from_rankings, k.page_style,
                    k.open_count, k.last_opened_at, k.created_at, k.updated_at,
-                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id) AS item_count,
-                   (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) AS watched_count,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT COUNT(*) FROM chapters ch WHERE ch.catalog_id = k.id)
+                        ELSE (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id) END AS item_count,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT COUNT(*) FROM chapters ch WHERE ch.catalog_id = k.id AND ch.finished = 1)
+                        ELSE (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) END AS watched_count,
                    (SELECT COUNT(*) FROM gallery_images gi WHERE gi.catalog_id = k.id) AS image_count
             FROM catalogs k LEFT JOIN categories g ON g.id = k.category_id
             WHERE k.profile_id = @profileId AND k.kind = @kind
@@ -92,7 +94,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     public long Create(long profileId, string name, string kind = "catalog", long? categoryId = null)
     {
         name = name.Trim();
-        if (name.Length == 0) name = kind == "catalog" ? "Untitled catalog" : "Untitled playlist";
+        if (name.Length == 0) name = kind switch { "catalog" => "Untitled catalog", "comic" => "Untitled comic", _ => "Untitled playlist" };
         if (NameTaken(profileId, kind, name)) throw new DuplicateNameException($"A {kind} named “{name}” already exists in this profile.");
         using var c = db.Open();
         var now = Db.Now();
@@ -115,7 +117,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     [
         "name", "description", "category_id", "cover_path", "backdrop_path", "backdrop_opts", "fields", "rating",
         "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id", "field_set_id",
-        "own_fields",
+        "own_fields", "source_url", "comic_folder",
     ];
 
     /// <summary>The About of catalogs: description, piece values, own pieces and set (for splitting descriptions, and undo).</summary>
@@ -386,6 +388,22 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
         }
         c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now = Db.Now() });
         return added;
+    }
+
+    /// <summary>Stores a picture made in the app (a comic's cover from its first page) sealed in the gallery, at the end.</summary>
+    public GalleryImage AddImageBytes(long catalogId, byte[] plain, string fileName, int width = 0, int height = 0)
+    {
+        var dir = Path.Combine(paths.AssetsDir, $"cat{catalogId}");
+        Directory.CreateDirectory(dir);
+        var name = AppPaths.UniqueFileName(dir, fileName);
+        vault.WriteAllBytes(Path.Combine(dir, name), plain);
+        var rel = $"cat{catalogId}/{name}";
+        using var c = db.Open();
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM gallery_images WHERE catalog_id=@catalogId", new { catalogId }) + 1;
+        var id = c.ExecuteScalar<long>("""
+            INSERT INTO gallery_images(catalog_id, path, position, width, height, added_at) VALUES(@catalogId, @rel, @pos, @width, @height, @now) RETURNING id
+            """, new { catalogId, rel, pos, width, height, now = Db.Now() });
+        return new GalleryImage { Id = id, CatalogId = catalogId, Path = rel, Position = (int)pos, Width = width, Height = height };
     }
 
     /// <summary>

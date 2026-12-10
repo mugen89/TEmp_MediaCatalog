@@ -1,0 +1,160 @@
+<Window x:Class="BasicMedia.Desktop.Reader.PullWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Chapters from a web page — BasicMedia" Width="1360" Height="880" MinWidth="900" MinHeight="520"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource B.Bg}" Foreground="{DynamicResource B.Text}"
+        FontFamily="{StaticResource UiFont}" FontSize="13" UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Border x:Name="Root" BorderBrush="{DynamicResource B.Border}" BorderThickness="1" Background="{DynamicResource B.Bg}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="46" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- title bar: page navigation and the address -->
+            <Grid Background="{DynamicResource B.Surface}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Margin="8,0,6,0" VerticalAlignment="Center">
+                    <Button x:Name="BackBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72B;" ToolTip="Back" Click="Back_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="FwdBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72A;" ToolTip="Forward" Click="Forward_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72C;" ToolTip="Reload" Click="Reload_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                </StackPanel>
+                <TextBox x:Name="Address" Grid.Column="1" Margin="4,0" VerticalAlignment="Center" c:Ui.Icon="&#xE774;"
+                         c:Ui.Placeholder="Paste the address of a series' page (the one that lists its chapters), then Enter"
+                         KeyDown="Address_KeyDown" WindowChrome.IsHitTestVisibleInChrome="True" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Style="{StaticResource SoftPill}" Margin="8,0" VerticalAlignment="Center"
+                            ToolTip="This browser keeps nothing: no history, cookies or cached pictures stay after the window closes">
+                        <TextBlock Text="Private" FontSize="11" Foreground="{DynamicResource B.TextDim}" />
+                    </Border>
+                    <Border Width="1" Height="20" Margin="4,0,8,0" Background="{DynamicResource B.Border}" />
+                    <Button Style="{StaticResource CaptionBtn}" Content="&#xE921;" Click="Min_Click" />
+                    <Button x:Name="MaxBtn" Style="{StaticResource CaptionBtn}" Content="&#xE922;" Click="Max_Click" />
+                    <Button Style="{StaticResource CaptionClose}" Content="&#xE8BB;" Click="Close_Click" />
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="380" />
+                </Grid.ColumnDefinitions>
+                <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="White" />
+                <Border x:Name="Message" Background="{DynamicResource B.Bg}" Visibility="Collapsed">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                        <TextBlock x:Name="MessageTitle" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MessageText" Margin="0,8,0,0" Foreground="{DynamicResource B.TextMute}" TextAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- the chapters found, and where they go -->
+                <Border Grid.Column="1" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1,0,0,0">
+                    <Grid Margin="16,14,16,14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Chapters from a web page" FontWeight="SemiBold" FontSize="15" />
+                            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource B.TextMute}" FontSize="12" Margin="0,4,0,0"
+                                       Text="Open a series' page on the left. The chapters it links to show up here; tick the ones to get. Each chapter page is opened in turn, scrolled to the end, and the pictures it shows are saved as a .cbz file." />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Margin="0,14,0,0">
+                            <TextBlock Text="COMIC" Style="{StaticResource Caption}" />
+                            <TextBox x:Name="SeriesBox" c:Ui.Placeholder="The series' name" TextChanged="SeriesBox_TextChanged" />
+                            <TextBlock x:Name="SeriesNote" FontSize="11.5" Foreground="{DynamicResource B.TextMute}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Margin="0,12,0,0">
+                            <TextBlock Text="SAVE TO" Style="{StaticResource Caption}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="FolderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource B.TextDim}" FontSize="12" />
+                                <Button Grid.Column="1" Style="{StaticResource BtnGhost}" Content="Change…" Padding="8,3" Margin="8,0,0,0" Click="Folder_Click" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Grid Grid.Row="3" Margin="0,14,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="CHAPTERS ON THIS PAGE" Style="{StaticResource Caption}" Margin="0" />
+                                <TextBlock x:Name="FoundText" FontSize="11.5" Foreground="{DynamicResource B.TextMute}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xE721;" Content="Find again" Padding="8,3" VerticalAlignment="Top"
+                                    ToolTip="Look for chapter links on the page again (after opening a longer list on it, say)" Click="Find_Click" />
+                        </Grid>
+
+                        <Grid Grid.Row="4">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <WrapPanel Margin="0,0,0,6">
+                                <Button Style="{StaticResource BtnGhost}" Content="All" Padding="8,3" Click="All_Click" />
+                                <Button Style="{StaticResource BtnGhost}" Content="None" Padding="8,3" Click="None_Click" />
+                                <Button x:Name="NewBtn" Style="{StaticResource BtnGhost}" Content="New ones" Padding="8,3" Click="New_Click"
+                                        ToolTip="The chapters the comic doesn't have yet" />
+                                <TextBox x:Name="FromBox" Width="52" Margin="6,0,0,0" c:Ui.Placeholder="from" ToolTip="Pick a range of chapter numbers" />
+                                <TextBox x:Name="ToBox" Width="52" Margin="4,0,0,0" c:Ui.Placeholder="to" />
+                                <Button Style="{StaticResource BtnGhost}" Content="Pick" Padding="8,3" Click="Range_Click" />
+                            </WrapPanel>
+                            <ListBox x:Name="List" Grid.Row="1" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,1">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox IsChecked="{Binding Picked}" VerticalAlignment="Center" Click="Pick_Click" />
+                                            <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="12.5" />
+                                                <TextBlock Text="{Binding Url}" TextTrimming="CharacterEllipsis" FontSize="10.5" Foreground="{DynamicResource B.TextMute}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding State}" FontSize="11" Foreground="{DynamicResource B.Accent}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <StackPanel Grid.Row="5" Margin="0,10,0,0">
+                            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource B.TextDim}" Margin="0,0,0,6" />
+                            <ProgressBar x:Name="Bar" Height="4" Maximum="1" Margin="0,0,0,10" Visibility="Collapsed" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="OpenBtn" Style="{StaticResource BtnGhost}" Content="Open the comic" HorizontalAlignment="Left" Visibility="Collapsed" Click="OpenComic_Click" />
+                                <Button x:Name="GetBtn" Grid.Column="1" Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE896;" Content="Get chapters" Click="Get_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

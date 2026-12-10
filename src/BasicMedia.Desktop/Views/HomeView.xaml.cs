@@ -14,7 +14,7 @@ public partial class HomeView : UserControl
     private readonly System.Collections.ObjectModel.ObservableCollection<object> _rows = [];
     private readonly Debouncer _rebuild;
     private HomeVM? _vm;
-    private PageRow? _filters, _continue;
+    private PageRow? _filters, _continue, _continueRead;
     private double _lastWidth;
 
     public HomeView()
@@ -35,6 +35,7 @@ public partial class HomeView : UserControl
             _vm.Tiles.CollectionChanged -= OnCollection;
             _vm.Groups.CollectionChanged -= OnCollection;
             _vm.ContinueClips.CollectionChanged -= OnCollection;
+            _vm.ContinueChapters.CollectionChanged -= OnCollection;
             _vm.PropertyChanged -= OnVm;
         }
         _vm = vm;
@@ -42,9 +43,11 @@ public partial class HomeView : UserControl
         vm.Tiles.CollectionChanged += OnCollection;
         vm.Groups.CollectionChanged += OnCollection;
         vm.ContinueClips.CollectionChanged += OnCollection;
+        vm.ContinueChapters.CollectionChanged += OnCollection;
         vm.PropertyChanged += OnVm;
         _filters = new PageRow(vm, "filters");
         _continue = new PageRow(vm, "continue");
+        _continueRead = new PageRow(vm, "continueRead");
         _rows.Clear();
         _rebuild.Run();
     }
@@ -68,13 +71,16 @@ public partial class HomeView : UserControl
 
         var rows = new List<object> { _filters };
         if (vm.IsCatalogs && vm.ContinueClips.Count > 0 && !vm.HasFilters) rows.Add(_continue);
+        if (vm.IsComics && vm.ContinueChapters.Count > 0 && !vm.HasFilters) rows.Add(_continueRead!);
         if (vm.Tiles.Count == 0)
         {
             rows.Add(vm.HasFilters
                 ? new EmptyRow("Nothing matches", "Try another search, or clear the filters.")
                 : vm.IsCatalogs
                     ? new EmptyRow("No catalogs yet", "Create one with New catalog, or bring in your BasicMedia export from Import in the sidebar.")
-                    : new EmptyRow("No playlists yet", "Create one with New playlist."));
+                    : vm.IsComics
+                        ? new EmptyRow("No comics yet", "Add comic › From a folder takes a series' folder (its chapters as folders of pictures or .cbz files) or a folder of series; Add comic › From a web page picks chapters from a series' web page.")
+                        : new EmptyRow("No playlists yet", "Create one with New playlist."));
         }
         else
         {
@@ -125,12 +131,42 @@ public partial class HomeView : UserControl
         ]);
     }
 
+    /// <summary>The Read page's Add comic button: from a folder, from a web page, or an empty comic.</summary>
+    private void AddComic_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not HomeVM vm || sender is not FrameworkElement fe) return;
+        Views.Menus.Drop(fe,
+        [
+            Views.Menus.Item("From a folder…", Glyph.Folder, () => vm.AddComicFolderCommand.Execute(null)),
+            Views.Menus.Item("From a web page…", Glyph.Globe, () => vm.GetComicFromWebCommand.Execute(null)),
+            Views.Menus.Sep(),
+            Views.Menus.Item("Empty comic…", Glyph.Add, () => vm.NewCatalogCommand.Execute(null)),
+        ]);
+    }
+
+    private void ContinueRead_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContinueChapterVM c }) _vm?.ReadContinue(c);
+    }
+
+    private void ContinueRead_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ContinueChapterVM c } fe || _vm is not { } vm) return;
+        e.Handled = true;
+        Menus.Show(fe,
+        [
+            Menus.Item(c.Started ? "Continue reading" : "Read", "\uE736", () => vm.ReadContinue(c)),
+            Menus.Item("Open the comic", Glyph.Forward, () => vm.OpenComicOf(c)),
+        ]);
+    }
+
     private void Tile_Menu(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: CatalogTileVM t } fe || _vm is not { } vm) return;
         e.Handled = true;
         Menus.Show(fe,
         [
+            vm.IsComics && t.ItemCount > 0 ? Menus.Item("Continue reading", "\uE736", () => vm.ReadComic(t)) : null,
             Menus.Item("Open", Glyph.Forward, () => vm.Open(t)),
             Menus.Item(t.Favorite ? "Remove from favorites" : "Add to favorites", t.Favorite ? Glyph.HeartFill : Glyph.Heart, () => vm.ToggleFavorite(t)),
             Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), t.Rating == i, () => vm.Rate(t, i)))),

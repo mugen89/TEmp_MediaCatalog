@@ -19,9 +19,9 @@ namespace BasicMedia.Desktop.Dev;
 /// For checking layouts and themes without clicking through the app. Use with <c>--seed-demo</c> on an empty
 /// <c>--data</c> folder (invented data), or with <c>--placeholders</c> to skip loading pictures.
 /// </summary>
-public static class DevShot
+public static partial class DevShot
 {
-    public const string AllShots = "profiles,home,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,tournaments,web,dump,folders,import,settings";
+    public const string AllShots = "profiles,home,read,catalog-general,catalog-series,catalog-course,gallery,screenshots,rankings,tournaments,web,dump,folders,import,settings";
 
     /// <summary>Shots that open a page and then do something on it (not in <see cref="AllShots"/>).</summary>
     public const string ExtraShots = "gallery-viewer,gallery-selected,gallery-filed,dump-selected,dump-grid,dump-dups,dump-filed,dump-undo,web-strip," +
@@ -30,7 +30,8 @@ public static class DevShot
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
                                      "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
                                      "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear," +
-                                     "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif";
+                                     "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
+                                     "read-home,read-comic,reader,reader-panel,reader-seams";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -58,6 +59,8 @@ public static class DevShot
                     if (shot is "player" or "player-queue") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-queue")); continue; }
                     if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
                     if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
+                    if (shot is "reader" or "reader-panel" or "reader-seams") { log.Add(await ReaderShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
+                    if (shot == "pull") { log.Add(await PullShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -281,8 +284,11 @@ public static class DevShot
         "clip-hover" => ("catalog-general", "clip-hover"),
         "gallery-gif" => ("catalog-general", "gallery-gif"),
         "about-card" or "about-edit" or "about-add" or "about-split" or "about-split-done" or "about-split-undo" or "about-menus" or "about-sets"
-            or "about-new-set" or "about-split-all" or "about-split-all-done" or "about-split-all-undo" or "about-flow" => ("catalog-general", shot),
+            or "about-new-set" or "about-split-all" or "about-split-all-done" or "about-split-all-undo" or "about-flow"
+            or "about-tiles" or "about-open" or "about-list" or "about-table" or "about-uncut" or "about-small" or "about-large" or "about-view-menu"
+            => ("catalog-general", shot),
         "web-keys" => ("web", "web-keys"),
+        "read-home" or "read-comic" => ("read", shot),
         "folders-keys" => ("folders", "folders-keys"),
         "dump-keys" => ("dump", "dump-keys"),
         _ => (shot, null),
@@ -299,6 +305,8 @@ public static class DevShot
         static AssignTargetVM? FirstTarget(AssignPanelVM a) => a.Rows.OfType<AssignTargetVM>().FirstOrDefault(t => !t.AllIn);
         switch (extra)
         {
+            case "read-home" or "read-comic":
+                return await DevComics(extra);
             case "file-image" when page is GalleryVM g && g.View.FirstOrDefault(v => !v.IsAssigned) is { } img:
             {
                 g.SelectOnly(img);
@@ -418,6 +426,34 @@ public static class DevShot
                     { ["name"] = "Example Person", ["born"] = "1970", ["country"] = "Norway", ["site"] = "https://example.com", ["bio"] = "A made-up biography for the demo library. It runs over a few lines so the wide layout shows how long text sits under its label." }));
                 await c.ActivateAsync();
                 return $"set {id}; {c.Facts.Count} facts, {c.Blocks.Count} blocks shown";
+            }
+            case "about-tiles" or "about-open" or "about-list" or "about-table" or "about-uncut" or "about-small" or "about-large"
+                when page is CatalogVM c && c.Catalog is not null:
+            {
+                await SeedAbout(c, lengthy: true);
+                c.AboutLayout = extra switch { "about-list" => "list", "about-table" => "table", _ => "tiles" };
+                c.AboutTileSize = extra switch { "about-small" => "s", "about-large" => "l", _ => "m" };
+                c.AboutCut = extra != "about-uncut";
+                c.AboutExpanded = extra == "about-open";
+                await Task.Delay(400);
+                var clamp = FindAll<ClampBox>(Application.Current.MainWindow).FirstOrDefault(b => b.IsVisible);
+                var card = clamp is null ? null : FindAncestorNamed(clamp, "aboutCard");
+                var cover = clamp?.MatchBottom;
+                var gap = card is null || cover is null ? double.NaN
+                    : cover.TranslatePoint(new Point(0, cover.ActualHeight), card).Y - card.ActualHeight;
+                return $"layout {c.AboutLayout}, tiles {c.AboutTileSize}, cut {c.AboutCut}, open {c.AboutExpanded}; pieces {c.AllPieces.Count} "
+                       + $"(spans {string.Join(",", c.AllPieces.Select(r => r.Span))}); clamp limit {clamp?.Limit:0}, overflows {clamp?.Overflows}, "
+                       + $"box {clamp?.ActualHeight:0}; card {card?.ActualHeight:0}; cover bottom minus card bottom {gap:0.#}";
+            }
+            case "about-view-menu" when page is CatalogVM c && c.Catalog is not null:
+            {
+                await SeedAbout(c, lengthy: true);
+                var btn = FindAll<System.Windows.Controls.Button>(Application.Current.MainWindow).FirstOrDefault(b => b.Name == "aboutView" && b.IsVisible);
+                btn?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Task.Delay(300);
+                var text = MenuText(Menus.Last);
+                Menus.Last?.SetCurrentValue(System.Windows.Controls.ContextMenu.IsOpenProperty, false);
+                return text;
             }
             case "about-card" when page is CatalogVM c && c.Catalog is not null:
                 await SeedAbout(c);
@@ -900,7 +936,7 @@ public static class DevShot
     /// A synthetic About on the catalog: the Person set (made from its template if the profile has none) with values,
     /// two pieces of its own, and a description with prose, "Label: value" lines and a "Heading:" section.
     /// </summary>
-    private static async Task<long> SeedAbout(CatalogVM c)
+    private static async Task<long> SeedAbout(CatalogVM c, bool lengthy = false)
     {
         var lib = App.Lib;
         var k = c.Catalog!;
@@ -917,6 +953,16 @@ public static class DevShot
             ["nickname"] = "Demo", ["favourite_colour"] = "Green",
         };
         List<FieldDef> own = [new() { Key = "nickname", Label = "Nickname" }, new() { Key = "favourite_colour", Label = "Favourite colour" }];
+        if (lengthy)
+        {
+            // as long as a real About gets: a long list of names, a block of short lines, and paragraphs of biography
+            values["aka"] = "The Example · Exemplar · Demo Person · Sample Name · Placeholder · Test Subject · Specimen · Model A · Model B · Stand-in · Figure Eight";
+            values["details"] = "Hair: Brown\nEyes: Green\nShoe size: 41\nHobbies: Climbing, chess\nLanguages: Norwegian, English\nFavourite food: Pancakes\nPets: One cat\nInstrument: Piano";
+            values["biography"] = string.Join("\n\n", Enumerable.Range(1, 4).Select(i =>
+                $"Part {i} of an invented biography for the demo library. It runs on for a while so the About has more to show than the cover is tall, " +
+                "and nothing in it is about a real person: every value on this card is made up for screenshots."));
+            own.Add(new FieldDef { Key = "details", Label = "Details", Type = "longtext" });
+        }
         lib.Catalogs.SetAbout([new Core.Data.AboutState
         {
             Id = c.Id, FieldSetId = setId, Fields = Json.Write(values), OwnFields = Json.Write(own),
@@ -934,6 +980,13 @@ public static class DevShot
         }]);
         await c.ActivateAsync();
         return setId;
+    }
+
+    private static FrameworkElement? FindAncestorNamed(DependencyObject d, string name)
+    {
+        for (var p = System.Windows.Media.VisualTreeHelper.GetParent(d); p is not null; p = System.Windows.Media.VisualTreeHelper.GetParent(p))
+            if (p is FrameworkElement fe && fe.Name == name) return fe;
+        return null;
     }
 
     /// <summary>Synthetic descriptions with "Label: value" lines on the profile's first four catalogs (no set of their own).</summary>

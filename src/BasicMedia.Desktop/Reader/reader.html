@@ -1,0 +1,337 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Reader</title>
+<style>
+  :root { --accent: #3b82f6; --bg: #0b0b0d; }
+  html, body { margin: 0; background: var(--bg); color: #d4d4d8; font: 14px "Segoe UI", system-ui, sans-serif; overflow-x: hidden; }
+  body { min-height: 100vh; }
+  #strip { position: absolute; left: 0; top: 0; }
+  #strip .pg { position: absolute; left: 0; display: block; background: #141418; }
+  #strip img.pg { background: none; user-select: none; -webkit-user-drag: none; image-rendering: auto; }
+  .bar { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
+  .bar .t { font-size: 13px; color: #a1a1aa; }
+  .bar .h { font-size: 20px; font-weight: 600; color: #f4f4f5; }
+  .bar .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button { font: inherit; font-size: 13.5px; color: #f4f4f5; background: #27272a; border: 1px solid #3f3f46; border-radius: 9px; padding: 8px 16px; cursor: pointer; }
+  button:hover { background: #323238; }
+  button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  #hint { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: rgba(24, 24, 27, .92); color: #e4e4e7; border: 1px solid #3f3f46;
+          border-radius: 10px; padding: 8px 14px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #hint.on { opacity: 1; }
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #a1a1aa; }
+</style>
+</head>
+<body>
+<div id="top" class="bar"></div>
+<div id="strip"></div>
+<div id="end" class="bar"></div>
+<div id="hint"></div>
+<div id="empty">Nothing to show</div>
+<script>
+'use strict';
+// The pages of a chapter, stacked with no gaps. Every page is placed on whole device pixels: page i ends exactly where
+// page i+1 starts (both rounded from one running total), so no seam shows at any display scale. A page is stretched by
+// under half a device pixel to get there. Pictures load as they come near the view; the place is kept by page and offset.
+const host = window.chrome && window.chrome.webview;
+const post = m => { if (host) host.postMessage(m); };
+const strip = document.getElementById('strip');
+const topBar = document.getElementById('top');
+const endBar = document.getElementById('end');
+const hint = document.getElementById('hint');
+const TOP_H = 150, END_H = 260;
+
+let chapter = null;   // { id, title, pages: [{src, w, h}], hasPrev, hasNext, prevTitle, nextTitle }
+let els = [];
+let tops = [], heights = [];
+let stripTop = 0, stripH = 0, colW = 0;
+let widthPref = 800;  // CSS pixels; 0 = the window's width
+let bound = new Set(); // keys the app handles: "c|s|a|code"
+let ended = false, lastPost = 0, posTimer = 0, loadSeq = 0;
+let auto = false, autoSpeed = 1, autoLast = 0;
+let observer = null;
+
+function keyId(ctrl, shift, alt, code) { return (ctrl ? 'c' : '') + '|' + (shift ? 's' : '') + '|' + (alt ? 'a' : '') + '|' + code; }
+
+function showHint(text, ms) {
+  hint.textContent = text;
+  hint.classList.add('on');
+  clearTimeout(showHint.t);
+  showHint.t = setTimeout(() => hint.classList.remove('on'), ms || 1400);
+}
+
+function ratioOf(p) { return p.w > 0 && p.h > 0 ? p.h / p.w : 1.5; }
+
+function layout(anchor) {
+  if (!chapter) return;
+  const dpr = window.devicePixelRatio || 1;
+  const vw = document.documentElement.clientWidth;
+  const want = widthPref > 0 ? Math.min(widthPref, vw) : vw;
+  const wDev = Math.max(1, Math.round(want * dpr));
+  colW = wDev / dpr;
+  const leftDev = Math.round((vw * dpr - wDev) / 2);
+  const hasTop = chapter.hasPrev;
+  const topDev = Math.round((hasTop ? TOP_H : 0) * dpr);
+  stripTop = topDev / dpr;
+  let y = 0;
+  for (let i = 0; i < chapter.pages.length; i++) {
+    const h = Math.max(1, Math.round(wDev * ratioOf(chapter.pages[i])));
+    tops[i] = y / dpr;
+    heights[i] = h / dpr;
+    y += h;
+  }
+  stripH = y / dpr;
+  strip.style.left = (leftDev / dpr) + 'px';
+  strip.style.top = stripTop + 'px';
+  strip.style.width = colW + 'px';
+  strip.style.height = stripH + 'px';
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    el.style.top = tops[i] + 'px';
+    el.style.height = heights[i] + 'px';
+    el.style.width = colW + 'px';
+  }
+  topBar.style.display = hasTop ? 'flex' : 'none';
+  topBar.style.top = '0px';
+  topBar.style.height = stripTop + 'px';
+  endBar.style.top = (stripTop + stripH) + 'px';
+  endBar.style.height = END_H + 'px';
+  document.body.style.height = (stripTop + stripH + END_H) + 'px';
+  if (anchor) goTo(anchor);
+}
+
+function goTo(a) {
+  if (!chapter || chapter.pages.length === 0) return;
+  if (a.end) { window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }); return; }
+  const i = Math.max(0, Math.min(chapter.pages.length - 1, a.page | 0));
+  const y = stripTop + tops[i] + Math.max(0, Math.min(1, a.offset || 0)) * heights[i];
+  window.scrollTo({ top: Math.max(0, Math.round(y)), behavior: 'instant' });
+}
+
+// where the top of the view is: the page and how far down it
+function where() {
+  if (!chapter || chapter.pages.length === 0) return { page: 0, offset: 0 };
+  const y = window.scrollY - stripTop;
+  if (y <= 0) return { page: 0, offset: 0 };
+  let lo = 0, hi = tops.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tops[mid] <= y) lo = mid; else hi = mid - 1;
+  }
+  return { page: lo, offset: Math.max(0, Math.min(1, (y - tops[lo]) / heights[lo])) };
+}
+
+function atEnd() { return window.scrollY + window.innerHeight >= stripTop + stripH - 4; }
+
+function report(force) {
+  if (!chapter) return;
+  const now = Date.now();
+  if (!force && now - lastPost < 400) {
+    clearTimeout(posTimer);
+    posTimer = setTimeout(() => report(true), 420);
+    return;
+  }
+  lastPost = now;
+  const w = where();
+  const max = Math.max(1, stripH - window.innerHeight);
+  const pct = Math.max(0, Math.min(1, (window.scrollY - stripTop) / max));
+  post({ type: 'pos', id: chapter.id, page: w.page, offset: w.offset, pct: pct });
+  if (!ended && chapter.pages.length > 0 && atEnd()) {
+    ended = true;
+    post({ type: 'end', id: chapter.id });
+  }
+}
+
+function load(m) {
+  const seq = ++loadSeq;
+  chapter = m.chapter;
+  ended = false;
+  if (typeof m.width === 'number') widthPref = m.width;
+  if (m.accent) document.documentElement.style.setProperty('--accent', m.accent);
+  if (m.keys) setKeys(m.keys);
+  if (observer) observer.disconnect();
+  strip.textContent = '';
+  els = [];
+  tops = [];
+  heights = [];
+  document.getElementById('empty').style.display = chapter.pages.length === 0 ? 'flex' : 'none';
+  for (let i = 0; i < chapter.pages.length; i++) {
+    const ph = document.createElement('div');
+    ph.className = 'pg';
+    ph.dataset.i = i;
+    strip.appendChild(ph);
+    els.push(ph);
+  }
+  bars();
+  layout(m.start || { page: 0, offset: 0 });
+  observer = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting && seq === loadSeq) show(+e.target.dataset.i);
+  }, { rootMargin: '200% 0px 300% 0px' });
+  for (const el of els) observer.observe(el);
+  setTimeout(() => report(true), 50);
+}
+
+// a page comes near the view: the picture replaces its placeholder, in the same box
+function show(i) {
+  const ph = els[i];
+  if (!ph || ph.tagName === 'IMG') return;
+  observer.unobserve(ph);
+  const p = chapter.pages[i];
+  const img = new Image();
+  img.className = 'pg';
+  img.decoding = 'async';
+  img.alt = '';
+  img.draggable = false;
+  img.style.cssText = ph.style.cssText;
+  img.onload = () => {
+    if (els[i] !== ph) return; // another chapter meanwhile
+    ph.replaceWith(img);
+    els[i] = img;
+    // a page whose size the app couldn't read: lay out again with the real one, keeping the place
+    if (!(p.w > 0 && p.h > 0) || Math.abs(img.naturalHeight / img.naturalWidth - ratioOf(p)) > 0.002) {
+      const keep = where();
+      p.w = img.naturalWidth;
+      p.h = img.naturalHeight;
+      layout(keep);
+    }
+  };
+  img.onerror = () => { ph.textContent = ''; ph.style.background = '#2a1215'; };
+  img.src = p.src;
+}
+
+function bars() {
+  const c = chapter;
+  topBar.innerHTML = '';
+  endBar.innerHTML = '';
+  if (c.hasPrev) {
+    const b = el('button', '← ' + (c.prevTitle || 'Previous chapter'));
+    b.onclick = () => post({ type: 'prev' });
+    topBar.append(el('div', c.title, 'h'), b);
+  }
+  const done = el('div', 'End of ' + c.title, 't');
+  const row = el('div', '', 'row');
+  if (c.hasNext) {
+    const n = el('button', 'Next: ' + (c.nextTitle || 'the next chapter') + ' →', 'primary');
+    n.onclick = () => post({ type: 'next' });
+    row.append(n);
+  } else {
+    row.append(el('div', 'That was the last chapter here.', 't'));
+  }
+  const close = el('button', 'Back to the comic');
+  close.onclick = () => post({ type: 'close' });
+  row.append(close);
+  endBar.append(done, row);
+}
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function setKeys(list) {
+  bound = new Set(list.map(k => keyId(k.ctrl, k.shift, k.alt, k.code)));
+}
+
+// ---- scrolling by itself ----
+function setAuto(on, speed) {
+  auto = on;
+  if (typeof speed === 'number') autoSpeed = speed;
+  autoLast = 0;
+  if (auto) requestAnimationFrame(tick);
+  showHint(auto ? 'Scrolling by itself · ↑ ↓ for speed · ' + autoSpeed.toFixed(1) + '×' : 'Auto-scroll off');
+}
+
+function tick(t) {
+  if (!auto) return;
+  if (autoLast) {
+    const dt = Math.min(0.1, (t - autoLast) / 1000);
+    window.scrollBy(0, 90 * autoSpeed * dt);
+    if (atEnd()) { auto = false; post({ type: 'auto', on: false }); showHint('End of the chapter'); return; }
+  }
+  autoLast = t;
+  requestAnimationFrame(tick);
+}
+
+// ---- input ----
+window.addEventListener('scroll', () => report(false), { passive: true });
+window.addEventListener('resize', () => { const keep = where(); layout(keep); });
+matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)').addEventListener('change', () => { const keep = where(); layout(keep); });
+
+window.addEventListener('keydown', e => {
+  if (e.repeat && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { e.preventDefault(); return; }
+  if (auto && !e.ctrlKey && !e.altKey && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
+    e.preventDefault();
+    autoSpeed = Math.max(0.25, Math.min(8, autoSpeed * (e.code === 'ArrowUp' ? 1 / 1.25 : 1.25)));
+    showHint('Speed ' + autoSpeed.toFixed(1) + '×');
+    post({ type: 'speed', value: autoSpeed });
+    return;
+  }
+  if (bound.has(keyId(e.ctrlKey, e.shiftKey, e.altKey, e.code))) {
+    e.preventDefault();
+    post({ type: 'key', code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey });
+    return;
+  }
+  if (e.code === 'Escape') { post({ type: 'escape' }); return; }
+  // at the very end, going on goes to the next chapter
+  if (!e.ctrlKey && !e.altKey && chapter && chapter.hasNext && atEnd()
+      && ((e.code === 'Space' && !e.shiftKey) || e.code === 'PageDown' || e.code === 'ArrowDown')) {
+    e.preventDefault();
+    post({ type: 'next' });
+    return;
+  }
+  if (auto && (e.code === 'Space' || e.code === 'PageDown' || e.code === 'PageUp' || e.code === 'Home' || e.code === 'End')) setAuto(false);
+}, true);
+
+window.addEventListener('wheel', e => {
+  if (!e.ctrlKey) { if (auto && e.deltaY < 0) { auto = false; post({ type: 'auto', on: false }); showHint('Auto-scroll off'); } return; }
+  e.preventDefault();
+  const vw = document.documentElement.clientWidth;
+  const cur = widthPref > 0 ? Math.min(widthPref, vw) : vw;
+  const next = Math.round(Math.max(240, Math.min(4000, cur + (e.deltaY < 0 ? 60 : -60))));
+  widthPref = next >= vw ? 0 : next;
+  const keep = where();
+  layout(keep);
+  showHint(widthPref === 0 ? 'Fit to the window' : 'Width ' + widthPref + ' px');
+  post({ type: 'width', value: widthPref });
+}, { passive: false });
+
+window.addEventListener('dblclick', e => { if (e.target.tagName !== 'BUTTON') post({ type: 'fullscreen' }); });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+if (host) host.addEventListener('message', ev => {
+  const m = ev.data;
+  if (!m || !m.type) return;
+  if (m.type === 'load') load(m);
+  else if (m.type === 'width') { widthPref = m.value; const keep = where(); layout(keep); showHint(widthPref === 0 ? 'Fit to the window' : 'Width ' + widthPref + ' px'); }
+  else if (m.type === 'auto') setAuto(m.on, m.speed);
+  else if (m.type === 'keys') setKeys(m.keys);
+  else if (m.type === 'hint') showHint(m.text, m.ms);
+  else if (m.type === 'goto') goTo(m);
+  else if (m.type === 'where') post({ type: 'pos', id: chapter ? chapter.id : 0, page: where().page, offset: where().offset, final: true });
+});
+window.__bmTops = () => tops.slice();
+// for dev checks: gaps between pages, edges off whole device pixels, where reading is
+window.__bmProbe = () => {
+  const dpr = window.devicePixelRatio || 1;
+  let gaps = 0, frac = 0, loaded = 0, worst = 0;
+  const sy = window.scrollY;
+  const r = els.map(e => e.getBoundingClientRect());
+  for (let i = 0; i < r.length; i++) {
+    const t = (r[i].top + sy) * dpr, b = (r[i].bottom + sy) * dpr;
+    const off = Math.max(Math.abs(t - Math.round(t)), Math.abs(b - Math.round(b)));
+    worst = Math.max(worst, off);
+    if (off > 0.02) frac++;
+    if (i > 0 && Math.abs((r[i - 1].bottom + sy) * dpr - t) > 0.02) gaps++;
+    if (els[i].tagName === 'IMG') loaded++;
+  }
+  return { dpr: dpr, col: colW, pages: els.length, loaded: loaded, gaps: gaps, offPixel: frac, worst: Math.round(worst * 1000) / 1000,
+           where: where(), scroll: sy, height: document.body.scrollHeight, stripTop: stripTop, stripH: stripH, view: window.innerHeight };
+};
+post({ type: 'ready' });
+</script>
+</body>
+</html>

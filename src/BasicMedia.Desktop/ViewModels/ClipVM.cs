@@ -152,6 +152,23 @@ public sealed record FieldRow(string Key, string Label, string Value, string Typ
     /// <summary>A block long enough to fold ("Show more").</summary>
     public bool IsLong => Value.Length > 600 || Value.Count(ch => ch == '\n') > 7;
 
+    /// <summary>A short one-line value: shown big in a tile.</summary>
+    public bool IsHeadline => !Display.Contains('\n') && Display.Length <= 30;
+
+    /// <summary>The columns its tile takes in the About's tile view (0: the whole row), by how much it says.</summary>
+    public int Span
+    {
+        get
+        {
+            var d = Display.Replace("\r", "");
+            if (!d.Contains('\n'))
+                return d.Length <= 30 && Label.Length <= 32 ? 1 : d.Length <= 70 ? 2 : d.Length <= 140 ? 3 : d.Length <= 300 ? 4 : 0;
+            var lines = d.Split('\n');
+            var longest = lines.Max(l => l.TrimEnd().Length);
+            return longest <= 34 ? (lines.Length <= 16 ? 1 : 2) : longest <= 80 ? 2 : longest <= 160 ? 3 : 0;
+        }
+    }
+
     private static string ShortUrl(string url)
     {
         var s = System.Text.RegularExpressions.Regex.Replace(url, "^https?://(www\\.)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).TrimEnd('/');

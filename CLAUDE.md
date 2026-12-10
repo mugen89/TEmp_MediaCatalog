@@ -23,12 +23,16 @@ BasicMedia.exe --data <dir> --dev-shot <outDir> --themes matrix,daylight --shots
 tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview|import|sql  # console tool
 ```
 
-- Dev-shot pages: `profiles,home,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings`
+- Dev-shot pages: `profiles,home,read,catalog-general,catalog-series,catalog-course,gallery,web,dump,folders,import,settings`
   (`DevShot.AllShots`); scripted ones open a page and act on it (`DevShot.ExtraShots`: viewer, selections, grid,
   duplicates, filing through the strip, Undo; the note after `|` in `shots.txt` logs counts before and after). And
   `player` with `--play <link or file> [--wait 8]`: the real player window (off screen, muted) plays it, then the
   window is saved and `shots.txt` logs the plan, notes, blocked count, focus state and the page's `<video>` state. Test
   web playback against synthetic pages served from 127.0.0.1, never real sites.
+  Reading (`Dev/DevShot.Comics.cs`): `read-home`, `read-comic`, `reader`, `reader-panel` and `reader-seams` draw
+  synthetic comics under `--data` (`demo-comics/`); `reader-seams` checks every page boundary at page zoom 1–1.75 and
+  two widths (dark rows in the capture, `__bmProbe` gaps and edges off whole device pixels: all must be 0). `pull` with
+  `--play http://127.0.0.1:<port>/<series page>` gets every chapter of a synthetic site and logs what was saved.
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
 - There is no test suite. Verify by building, running bmcli `check`, and dev-shots of the demo library.
@@ -56,6 +60,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     after its set's. `FieldSetRepo.Pieces(catalog)` is set pieces then own pieces whose key the set lacks;
     `CatalogRepo.AboutOf`/`SetAbout` read and write description + fields + own_fields + field_set_id together (Undo
     of the About dialogs restores those states). The UI calls field sets "About sets" and fields "pieces".
+  - Schema v6 (comics): `catalogs.kind` 'comic' (`Models.CatalogKinds`; cards count chapters for them),
+    `catalogs.source_url` (the series' web page) and `comic_folder` (where got chapters are saved), and `chapters`
+    (`number` REAL, nullable; `path` is a .cbz/.zip or a folder of pictures, unique per comic; `sizes` caches each
+    page's "WxH"; `read_page`/`read_offset` the place; `finished` is sticky: a progress save never clears it).
+    `ChapterRepo` (`Library.Chapters`): `Add` (INSERT OR IGNORE), `Known` (URL keys and numbers, for "new"),
+    `SaveProgress`, `SetFinished` (unread starts over), `Remove`/`Restore` (Undo), `InProgress` (one card per comic:
+    `NextToRead`).
   - `Models/About.cs` (pure, no database): `FieldTemplates` (the set templates, `NewKey`, `Norm`, `GuessType`),
     `Countries` (names and aliases), `FieldDates` (lenient date parsing with precision, `WithAge` for the
     `birthdate` kind) and `AboutSplitter` (a description's `Label: value` lines and `Heading:` sections as pieces;
@@ -99,6 +110,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     `DumpRepo.Files` does. `LibraryRepo.Files(folderId, …, profileId)` returns each file's `shelf`;
     `LibraryRepo.CatalogsOfFolder` (catalogs per file) and `DumpRepo.MarksOf` (marks before a move, for its undo)
     serve the page.
+- `Comics/` (pure, no database): `ComicBook` (pages of a .cbz/.zip or a folder, natural order, `Sizes`),
+  `ComicInfo` (ComicInfo.xml), `CbzWriter` (pages stored uncompressed + ComicInfo.xml, written to `.part` then moved;
+  `FileName` "Series - Ch 0012.5.cbz"), `ImageSize` (dimensions and type from the header bytes: PNG, JPEG, GIF, WebP,
+  BMP, AVIF), `ChapterNames` (numbers and titles from names, URLs and link texts), `ComicScan` (a folder → chapters or
+  a shelf of series) and `ChapterLinks.Find` (a page's chapter links: same site, named or numbered like a chapter,
+  navigation links such as next/first/latest left out, deduplicated by URL and number).
 - `Import/`: `ExportBundle` reads the web-app export; `BasicMediaImporter` maps it into a profile, using path rules for
   file locations.
 - `Tournaments/Bracket`: the bracket engine, a port of the container's `bracket.js` with no database: `SeedOrder`,
@@ -115,6 +132,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     and proxied streams (`/proxy/<token>`, with the plan's headers). It streams progressively with Range, rewrites
     HLS playlists so every segment and key also goes through it, sends CORS for `https://bm.local` (canvas
     screenshots) and rejects other Host headers.
+  - `Models.MediaSniff.Container(path)`: a file's real container from its first bytes (mp4, webm, ogg, avi), for
+    extensions that say nothing such as `.vid` (in `MediaKinds.Video`); the play plan and `StreamServer`'s MIME use it.
 - `Web/`: `LinkParser` (every http(s) link in any text or file, xlsx included; the container's bulk-add rule plus
   redirect-safe splitting), `PageInspector` (a page's title, picture, length, media and embeds), `WebProbe` (fills a
   link's details; 404/410 → status `error`, no answer → stays `pending` for 6 h) and `AdBlockList` (domain lists,
@@ -201,6 +220,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     of one description or of every catalog's). `PieceRows` is the piece-list editor shared with `FieldSetManager`
     ("About sets", in `Editors.cs`). `CatalogVM.Facts`/`Blocks` are the card's grid and headed blocks (`FieldRow`;
     `Own` = the catalog's own piece, `Loose` = a value no current piece shows).
+    The card's look (`CatalogVM.AboutLayout` tiles/list/table, `AboutTileSize`, `AboutCut`, prefs `about.*`):
+    `Controls/TilePanel` (columns of at least `MinColumnWidth`, spare width shared, attached `Span` for wide pieces)
+    and `Controls/ClampBox` (stops its child level with the cover's bottom, `MatchBottom`, with a fade and a reserved
+    strip for **Show more**; `Overflows` says whether there is more).
   - `ScreenshotsVM`/`ScreenshotsView`: the Screenshots page (`ClipRepo.ProfileScreenshots`, with `IsCover` and the
     clip's `Rating`; the container's shuffle across catalogs). `Views/ClipShots`: one clip's screenshots panel.
     `ScreenshotsVM(catalogId)` is one catalog's screenshots (`ClipRepo.CatalogScreenshots`, all, newest first), the
@@ -257,6 +280,27 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     text (`LinkParser.Extract`) to `CatalogVM.AddLinks`: new links go to the Inbox (`WebRepo.AddMany`), are probed
     (`LinkProber`) and are filed into the catalog once each (`WebRepo.IdsOf` + `ClipRepo.AssignWebItems`, into the
     season shown on a series), with an undo that removes only the clips it made.
+- `Reader/` (comics):
+  - `ReaderWindow` + `reader.html` (embedded; served on `https://bm.local` by interception, pages at
+    `/pg/<token>/<i>` straight from the open `ComicBook`, `no-store`). **Seamless strip:** every page's top and height
+    are whole device pixels taken from one running total in device pixels (`round(width·dpr·h/w)`), divided by dpr
+    for CSS, and the column's width and left edge are whole device pixels too. Never size pages with CSS percentages
+    or `height:auto`: fractional edges show as hairlines at 125–175% scaling. Placeholders keep each page's height
+    until its picture loads (IntersectionObserver), and the place is kept as page + offset within it.
+  - Saving: the place is saved every ~2 s while scrolling; `ReaderWindow.Saved` (pages reload) is raised only on a
+    chapter switch, the end of a chapter, leaving the window and closing it.
+  - Keys: the `Reader` group in `KeyMap` (`rd.*`). Character keys never reach WPF from WebView2, so the page posts
+    the bound ones (`KeyMap.PageCode`, browser `KeyboardEvent.code`) back to the host.
+  - `PullWindow` ("From a web page"): a visible **InPrivate** WebView2 (shared `WebEnv`, ad blocking as in the
+    player, cache disabled over CDP so every picture arrives in `WebResourceResponseReceived`, where the bytes are
+    kept, redirects followed). It finds chapter links with `ChapterLinks.Find`, then for each ticked chapter:
+    navigate, scroll to the end until the height is stable and no picture is loading, pick the reading column (the
+    rendered width that covers the most height, near its middle) and write a .cbz. One chapter at a time with a
+    2.5 s pause; it stops after 3 chapters in a row with no pictures. **Keep it generic:** no site-specific adapters,
+    no bot-check or Cloudflare workarounds, no attaching to the user's browser, no canvas/blob descrambling. The user
+    handles anything a site asks for in the visible page. Test it only against synthetic pages on 127.0.0.1.
+  - `ViewModels/ComicTools` (imports, covers from the first page, folder pickers), `CatalogVM.Comic.cs` (the
+    chapter list, `ChapterVM`, Read next), `HomeVM("comic")` (the Read page, `ContinueChapters`).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
 
 ## Updater contract

@@ -388,5 +388,32 @@ internal static class Schema
         -- are in catalogs.fields with the set's, by key.
         ALTER TABLE catalogs ADD COLUMN own_fields TEXT NOT NULL DEFAULT '[]';
         """,
+
+        // ---- v6: reading: comics and their chapters ------------------------------------------------------
+        $$"""
+        -- A comic is a catalog of kind 'comic'. Its chapters are folders of pictures or .cbz/.zip files, read in place;
+        -- chapters taken from a web page are saved as .cbz files in the comic's folder. sizes: the pages' "WxH,WxH…".
+        CREATE TABLE chapters (
+          id           INTEGER PRIMARY KEY,
+          catalog_id   INTEGER NOT NULL REFERENCES catalogs(id) ON DELETE CASCADE,
+          number       REAL,
+          title        TEXT NOT NULL DEFAULT '',
+          path         TEXT NOT NULL,
+          url          TEXT,
+          pages        INTEGER NOT NULL DEFAULT 0,
+          sizes        TEXT,
+          read_page    INTEGER NOT NULL DEFAULT 0,
+          read_offset  REAL NOT NULL DEFAULT 0,
+          finished     INTEGER NOT NULL DEFAULT 0,
+          read_at      TEXT,
+          added_at     TEXT NOT NULL DEFAULT {{Now}}
+        );
+        CREATE INDEX ix_chapters_catalog ON chapters(catalog_id, number);
+        CREATE UNIQUE INDEX ux_chapters_path ON chapters(catalog_id, path COLLATE NOCASE);
+        CREATE INDEX ix_chapters_read ON chapters(read_at);
+        -- a comic's series page (where new chapters come from) and the folder its downloaded chapters go to
+        ALTER TABLE catalogs ADD COLUMN source_url TEXT;
+        ALTER TABLE catalogs ADD COLUMN comic_folder TEXT;
+        """,
     ];
 }

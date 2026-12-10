@@ -69,6 +69,13 @@ public sealed class ClipLineRow(ClipVM clip, string kind) : IRow
     public bool SameAs(object other) => other is ClipLineRow r && ReferenceEquals(r.Clip, Clip) && r.Kind == Kind;
 }
 
+/// <summary>One chapter of a comic on its own line.</summary>
+public sealed class ChapterRow(ChapterVM chapter) : IRow
+{
+    public ChapterVM Chapter { get; } = chapter;
+    public bool SameAs(object other) => other is ChapterRow r && ReferenceEquals(r.Chapter, Chapter);
+}
+
 public sealed class SectionRow(SectionGroup group, string kind) : IRow
 {
     public SectionGroup Group { get; } = group;

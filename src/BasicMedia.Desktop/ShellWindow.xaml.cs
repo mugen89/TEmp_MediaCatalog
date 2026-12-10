@@ -45,12 +45,15 @@ public partial class ShellWindow : Window
             switch (c)
             {
                 case "cat.play": cat.PrimaryPlayCommand.Execute(null); break;
+                case "cat.shuffle" when cat.IsComic: break;
+                case "cat.together" when cat.IsComic: break;
                 case "cat.shuffle": cat.ShuffleCommand.Execute(null); break;
                 case "cat.together": cat.PlayTogetherCommand.Execute(null); break;
                 case "cat.copyName": cat.CopyNameCommand.Execute(null); break;
                 case "cat.rename": cat.RenameCommand.Execute(null); break;
                 case "cat.details": cat.EditFieldsCommand.Execute(null); break;
                 case "cat.backdrop": cat.EditBackdropCommand.Execute(null); break;
+                case "cat.addFiles" when cat.IsComic: cat.AddChapterFoldersCommand.Execute(null); break;
                 case "cat.addFiles": cat.AddFilesCommand.Execute(null); break;
                 default: e.Handled = false; break;
             }

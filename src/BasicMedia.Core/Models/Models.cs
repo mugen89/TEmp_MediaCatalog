@@ -180,10 +180,65 @@ public sealed class Catalog
     public long? FieldSetId { get; set; }
     /// <summary>Pieces of this catalog alone (a <see cref="FieldDef"/> list, schema v5), shown after its set's.</summary>
     public string OwnFields { get; set; } = "[]";
+    /// <summary>A comic's series page, where new chapters come from (schema v6).</summary>
+    public string? SourceUrl { get; set; }
+    /// <summary>The folder a comic's downloaded chapters are saved to (schema v6).</summary>
+    public string? ComicFolder { get; set; }
+    public bool IsComic => Kind == CatalogKinds.Comic;
 
     public BackdropOptions Backdrop => Json.Read<BackdropOptions>(BackdropOpts) ?? new BackdropOptions();
     public Dictionary<string, string> FieldValues => Json.ReadStringMap(Fields);
     public List<FieldDef> OwnFieldDefs => Json.Read<List<FieldDef>>(OwnFields) ?? [];
+}
+
+/// <summary>The kinds of catalog.</summary>
+public static class CatalogKinds
+{
+    public const string Catalog = "catalog", Playlist = "playlist", Comic = "comic";
+}
+
+/// <summary>A chapter of a comic: a folder of pictures or a .cbz/.zip, read top to bottom.</summary>
+public sealed class Chapter
+{
+    public long Id { get; set; }
+    public long CatalogId { get; set; }
+    public double? Number { get; set; }
+    public string Title { get; set; } = "";
+    public string Path { get; set; } = "";
+    /// <summary>The web page it came from, when it was downloaded.</summary>
+    public string? Url { get; set; }
+    public int Pages { get; set; }
+    /// <summary>The pages' sizes, "WxH,WxH…" (null until the chapter was opened once).</summary>
+    public string? Sizes { get; set; }
+    /// <summary>Where reading stopped: the page, and how far down it (0–1).</summary>
+    public int ReadPage { get; set; }
+    public double ReadOffset { get; set; }
+    public bool Finished { get; set; }
+    public string? ReadAt { get; set; }
+    public string? AddedAt { get; set; }
+
+    public string NumberText => Comics.ChapterNames.Format(Number);
+    public string Label => Comics.ChapterNames.Label(Number, Title);
+    public bool Started => !Finished && (ReadPage > 0 || ReadOffset > 0.02);
+    /// <summary>How much is read, 0–1.</summary>
+    public double Progress => Finished ? 1 : Pages <= 0 ? 0 : Math.Clamp((ReadPage + ReadOffset) / Pages, 0, 1);
+
+    public List<(int W, int H)> SizeList() =>
+        (Sizes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(p =>
+        {
+            var xy = p.Split('x');
+            return xy.Length == 2 && int.TryParse(xy[0], out var w) && int.TryParse(xy[1], out var h) ? (w, h) : (0, 0);
+        }).ToList();
+
+    public static string SizeText(IEnumerable<(int W, int H)> sizes) => string.Join(",", sizes.Select(s => $"{s.W}x{s.H}"));
+}
+
+/// <summary>A chapter being read, with its comic (for Continue reading).</summary>
+public sealed class ChapterInProgress
+{
+    public required Chapter Chapter { get; init; }
+    public required string ComicName { get; init; }
+    public string? CoverPath { get; init; }
 }
 
 public sealed class Section
@@ -241,6 +296,29 @@ public static class FileShelves
     /// <summary>The shelf of a mark's bucket (no mark, or a bucket the page doesn't show: the Inbox).</summary>
     public static string Of(string? bucket) => bucket is Video or Video2 or Dump ? bucket : Inbox;
     public static string Label(string? shelf) => Of(shelf) switch { Video => "Video", Video2 => "Video 2", Dump => "Dump", _ => "Inbox" };
+}
+
+/// <summary>What a media file really is, from its first bytes: for names that don't say (such as <c>.vid</c>).</summary>
+public static class MediaSniff
+{
+    /// <summary>"mp4" (MP4 and QuickTime), "webm" (WebM and Matroska), "ogg", "avi", or null when unknown or unreadable.</summary>
+    public static string? Container(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+            var h = new byte[12];
+            if (fs.ReadAtLeast(h, h.Length, throwOnEndOfStream: false) < h.Length) return null;
+            var box = System.Text.Encoding.ASCII.GetString(h, 4, 4);
+            if (box is "ftyp" or "moov" or "mdat" or "free" or "wide" or "skip") return "mp4";
+            if (h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3) return "webm";
+            var head = System.Text.Encoding.ASCII.GetString(h, 0, 4);
+            if (head == "OggS") return "ogg";
+            if (head == "RIFF" && System.Text.Encoding.ASCII.GetString(h, 8, 4) == "AVI ") return "avi";
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
 }
 
 /// <summary>A local file put on the Dump (the Docker app's combined Dump of files and links).</summary>
@@ -402,12 +480,13 @@ public sealed class MediaFile
 public static class MediaKinds
 {
     public static readonly HashSet<string> Video = new(StringComparer.OrdinalIgnoreCase)
-        { "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv", "vob", "divx", "rm", "rmvb", "asf" };
+        { "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv", "vob", "divx", "rm", "rmvb", "asf", "vid" };
     public static readonly HashSet<string> Audio = new(StringComparer.OrdinalIgnoreCase)
         { "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "aiff", "alac" };
     public static readonly HashSet<string> Image = new(StringComparer.OrdinalIgnoreCase)
         { "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "jfif", "tif", "tiff" };
 
+    /// <summary>"video", "audio", "image" or null. A <c>.vid</c> file counts as video (often an MP4 under another name).</summary>
     public static string? KindOf(string pathOrExt)
     {
         var ext = pathOrExt.Contains('.') ? System.IO.Path.GetExtension(pathOrExt).TrimStart('.') : pathOrExt;

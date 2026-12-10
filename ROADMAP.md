@@ -11,6 +11,17 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## Since 0.8.0 (not released yet)
+
+- Read: comics whose chapters are folders of pictures or .cbz/.zip files, imported from a folder (one series or a
+  folder of series), or got from a series' web page in a private browser window that saves the pictures each chapter
+  page shows as a .cbz file. The reader joins the pages with no seam at any display scale, remembers the place, and
+  goes on to the next chapter. Continue reading on the Read page.
+- The About card shows its pieces as tiles (three sizes), a list or a table, and stops level with the cover with
+  Show more for the rest.
+- `.vid` video files are found by scans and play (the real format is read from the file).
+- The Hide watched and Hide read chips show their icon on Windows 10 too.
+
 ## New in 0.8.0
 
 - The About card is made of pieces: facts in a grid (Born with the age, Country, Website…), long text under its own
@@ -299,6 +310,14 @@ A possible order:
 - **Code signing** (M). So Windows SmartScreen stops warning on first start. Needs a certificate.
 - **Visual checks** (M). Compare `--dev-shot` pictures with the last release's.
 - **Smaller updates** (M). Download only what changed.
+
+## Comics and reading
+
+- **Page by page** (M). One or two pages at a time, right to left for manga, as a choice next to the long strip.
+- **Check every comic for new chapters** (M). Open each comic's web page in turn and list what is new, to tick and get.
+- **Clean up read chapters** (S). Move the files of chapters you have read to the Recycle Bin.
+- **Chapter thumbnails** (S). A chapter's first page in the chapter list.
+- **Reading stats** (S). Chapters read per week, time spent, comics finished.
 
 ## Bigger ideas
 

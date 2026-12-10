@@ -197,7 +197,8 @@ public sealed class PlaybackService
     internal static PlaybackPlan ForFile(string path, string resolver)
     {
         var ext = Path.GetExtension(path).TrimStart('.');
-        return BrowserPlayable.Contains(ext)
+        // a name that doesn't say (a .vid that is an MP4 inside): the file's first bytes decide
+        return BrowserPlayable.Contains(ext) || MediaSniff.Container(path) is "mp4" or "webm" or "ogg"
             ? new PlaybackPlan(PlayKind.LocalFile, path, resolver)
             : new PlaybackPlan(PlayKind.External, path, resolver) { Note = $".{ext} files open in the system player." };
     }

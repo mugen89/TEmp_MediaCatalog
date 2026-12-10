@@ -361,8 +361,14 @@ public sealed class StreamServer : IDisposable
         ".m3u8" or ".m3u" => "application/vnd.apple.mpegurl",
         ".ts" => "video/mp2t",
         ".m4s" => "video/iso.segment",
-        _ => fallback,
+        _ => Sniffed(path) ?? fallback,
     };
+
+    /// <summary>A local file whose name doesn't say (a .vid): its first bytes do. URL paths are never looked up.</summary>
+    private static string? Sniffed(string path) =>
+        Path.IsPathFullyQualified(path) && File.Exists(path)
+            ? Models.MediaSniff.Container(path) switch { "mp4" => "video/mp4", "webm" => "video/webm", "ogg" => "video/ogg", _ => null }
+            : null;
 
     // ---- request heads -----------------------------------------------------------------------
 

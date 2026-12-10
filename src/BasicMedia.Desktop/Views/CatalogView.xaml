@@ -439,8 +439,11 @@
                             </TextBox.Style>
                         </TextBox>
                         <StackPanel Orientation="Horizontal" Margin="1,6,0,0">
-                            <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0">
+                            <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0" Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}">
                                 <TextBlock FontSize="11" Foreground="{DynamicResource B.TextDim}"><Run Text="{Binding PageStyleLabel, Mode=OneWay}" /><Run Text=" page" /></TextBlock>
+                            </Border>
+                            <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0" Visibility="{Binding IsComic, Converter={StaticResource Vis}}">
+                                <TextBlock FontSize="11" Foreground="{DynamicResource B.TextDim}" Text="Comic" />
                             </Border>
                             <TextBlock Text="{Binding CountText}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
                             <TextBlock Text="  ·  " Style="{StaticResource Mute}" VerticalAlignment="Center" />
@@ -456,9 +459,14 @@
                             <TextBlock x:Name="heart" Text="&#xEB51;" FontFamily="{StaticResource IconFont}" FontSize="17" />
                         </Button>
                         <Button Style="{StaticResource BtnPrimary}" Content="{Binding PrimaryPlayText}" c:Ui.Icon="&#xE768;" Command="{Binding PrimaryPlayCommand}" Margin="10,0,0,0" />
-                        <Button Content="Shuffle" c:Ui.Icon="&#xE8B1;" Command="{Binding ShuffleCommand}" Margin="8,0,0,0" />
+                        <Button Content="Shuffle" c:Ui.Icon="&#xE8B1;" Command="{Binding ShuffleCommand}" Margin="8,0,0,0"
+                                Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
                         <Button Content="Together" c:Ui.Icon="&#xF0E2;" Command="{Binding PlayTogetherCommand}" Margin="8,0,0,0"
-                                ToolTip="Play together: 2 to 9 clips at once, side by side (select clips first to choose which)" />
+                                ToolTip="Play together: 2 to 9 clips at once, side by side (select clips first to choose which)"
+                                Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
+                        <Button Content="Chapters" c:Ui.Icon="&#xE710;" Click="ComicAdd_Click" Margin="8,0,0,0"
+                                ToolTip="Add chapters: folders of pictures, .cbz files, or from a web page"
+                                Visibility="{Binding IsComic, Converter={StaticResource Vis}}" />
                         <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="CatalogMore_Click" Margin="6,0,0,0" />
                     </StackPanel>
                 </Grid>
@@ -470,13 +478,14 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="300" />
                     </Grid.ColumnDefinitions>
-                    <Grid Width="180" Height="270" VerticalAlignment="Top" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Cover_Click" Tag="drop:cover"
+                    <Grid x:Name="coverBox" Width="180" Height="270" VerticalAlignment="Top" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Cover_Click" Tag="drop:cover"
                           ToolTip="Change the cover (or drop a picture here)">
                         <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" />
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="18,0">
-                        <!-- about: the set's and the catalog's own pieces (facts in a grid, blocks with a heading), and the description -->
-                        <Border Style="{StaticResource Card}">
+                        <!-- about: the set's and the catalog's own pieces as tiles, a list or a table, and the description; it stops level
+                             with the cover's bottom (faded, Show more for the rest) unless the user turned that off -->
+                        <Border x:Name="aboutCard" Style="{StaticResource Card}">
                             <StackPanel>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -494,6 +503,8 @@
                                         </StackPanel>
                                     </Button>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,-8,-8,-8">
+                                        <Button x:Name="aboutView" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xF0E2;" Click="AboutView_Click"
+                                                ToolTip="How the About looks: tiles, a list or a table; and where it stops" />
                                         <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE710;" ToolTip="Add a piece to this catalog (Born, Country, Height…)"
                                                 Command="{Binding AddPieceCommand}" />
                                         <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" ToolTip="Edit the About: description and pieces (Ctrl+E)"
@@ -501,61 +512,178 @@
                                         <Button x:Name="aboutMore" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="AboutMore_Click" />
                                     </StackPanel>
                                 </Grid>
-                                <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Visibility="{Binding Facts.Count, Converter={StaticResource Vis}}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate DataType="{x:Type vm:FieldRow}">
-                                            <StackPanel Width="{Binding CellWidth}" Margin="0,0,14,12" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
-                                                <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.TextMute}"
-                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
-                                                <Grid Margin="0,2,0,0">
-                                                    <TextBox x:Name="val" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap" />
-                                                    <Button x:Name="go" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                            MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="{Binding Value}" Visibility="Collapsed"
-                                                            Click="PieceLink_Click" />
-                                                </Grid>
+                                <Grid>
+                                    <c:ClampBox x:Name="aboutClamp" Active="{Binding AboutCut}" IsExpanded="{Binding AboutExpanded}" MatchBottom="{Binding ElementName=coverBox}"
+                                                BottomInset="15" Reserve="26" Fade="44">
+                                        <StackPanel>
+                                            <!-- list: short pieces in a grid of facts (the long ones come after the description) -->
+                                            <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Visibility="{Binding IsAboutList, Converter={StaticResource Vis}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                                        <StackPanel Width="{Binding CellWidth}" Margin="0,0,14,12" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
+                                                            <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.TextMute}"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                                            <Grid Margin="0,2,0,0">
+                                                                <TextBox x:Name="val" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap" />
+                                                                <Button x:Name="go" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                        MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="{Binding Value}" Visibility="Collapsed"
+                                                                        Click="PieceLink_Click" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <DataTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding IsUrl}" Value="True">
+                                                                <Setter TargetName="go" Property="Visibility" Value="Visible" />
+                                                                <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
+                                                            </DataTrigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <!-- tiles: every piece in its own box, side by side; a longer value takes more columns -->
+                                            <ItemsControl ItemsSource="{Binding AllPieces}" Focusable="False" Margin="0,0,0,4" Visibility="{Binding IsAboutTiles, Converter={StaticResource Vis}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <c:TilePanel Spacing="8" MinColumnWidth="{Binding DataContext.AboutTileWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemContainerStyle>
+                                                    <Style TargetType="ContentPresenter">
+                                                        <Setter Property="c:TilePanel.Span" Value="{Binding Span}" />
+                                                    </Style>
+                                                </ItemsControl.ItemContainerStyle>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                                        <Border CornerRadius="10" Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1"
+                                                                Padding="12,8,12,10" PreviewMouseRightButtonUp="Piece_Menu">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.TextMute}"
+                                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                                                <Grid Margin="0,3,0,0">
+                                                                    <TextBox x:Name="val" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap"
+                                                                             Foreground="{DynamicResource B.TextDim}" />
+                                                                    <Button x:Name="go" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                            MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="{Binding Value}" Visibility="Collapsed"
+                                                                            Click="PieceLink_Click" />
+                                                                </Grid>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <DataTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding IsHeadline}" Value="True">
+                                                                <Setter TargetName="val" Property="FontSize" Value="14" />
+                                                                <Setter TargetName="val" Property="FontWeight" Value="SemiBold" />
+                                                                <Setter TargetName="val" Property="Foreground" Value="{DynamicResource B.Text}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsUrl}" Value="True">
+                                                                <Setter TargetName="go" Property="Visibility" Value="Visible" />
+                                                                <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
+                                                            </DataTrigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <!-- table: names on the left, values on the right -->
+                                            <ItemsControl ItemsSource="{Binding AllPieces}" Focusable="False" Grid.IsSharedSizeScope="True" Margin="0,0,0,4"
+                                                          Visibility="{Binding IsAboutTable, Converter={StaticResource Vis}}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                                        <Grid Margin="0,0,0,8" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" SharedSizeGroup="AboutLabel" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Foreground="{DynamicResource B.TextMute}" Margin="0,1,18,0"
+                                                                       MaxWidth="220" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                                            <Grid Grid.Column="1">
+                                                                <TextBox x:Name="val" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap" />
+                                                                <Button x:Name="go" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                        MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="{Binding Value}" Visibility="Collapsed"
+                                                                        Click="PieceLink_Click" />
+                                                            </Grid>
+                                                        </Grid>
+                                                        <DataTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding IsUrl}" Value="True">
+                                                                <Setter TargetName="go" Property="Visibility" Value="Visible" />
+                                                                <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
+                                                            </DataTrigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <StackPanel Visibility="{Binding Description, Converter={StaticResource Vis}}">
+                                                <TextBlock x:Name="desc" Text="{Binding Description}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" LineHeight="20"
+                                                           TextTrimming="WordEllipsis" />
+                                                <ToggleButton x:Name="descMore" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0" Visibility="Collapsed" />
                                             </StackPanel>
-                                            <DataTemplate.Triggers>
-                                                <DataTrigger Binding="{Binding IsUrl}" Value="True">
-                                                    <Setter TargetName="go" Property="Visibility" Value="Visible" />
-                                                    <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
-                                                </DataTrigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <StackPanel Visibility="{Binding Description, Converter={StaticResource Vis}}">
-                                    <TextBlock x:Name="desc" Text="{Binding Description}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" LineHeight="20"
-                                               MaxHeight="180" TextTrimming="WordEllipsis" />
-                                    <ToggleButton x:Name="descMore" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0"
-                                                  Visibility="{Binding DescriptionLong, Converter={StaticResource Vis}}" />
-                                </StackPanel>
-                                <ItemsControl ItemsSource="{Binding Blocks}" Focusable="False">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate DataType="{x:Type vm:FieldRow}">
-                                            <StackPanel Margin="0,12,0,0" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
-                                                <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap" />
-                                                <TextBox x:Name="text" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap"
-                                                         Foreground="{DynamicResource B.TextDim}" Margin="0,3,0,0" MaxHeight="200" />
-                                                <ToggleButton x:Name="more" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0"
-                                                              Visibility="{Binding IsLong, Converter={StaticResource Vis}}" />
-                                            </StackPanel>
-                                            <DataTemplate.Triggers>
-                                                <Trigger SourceName="more" Property="IsChecked" Value="True">
-                                                    <Setter TargetName="text" Property="MaxHeight" Value="100000" />
-                                                    <Setter TargetName="more" Property="Content" Value="Show less" />
-                                                </Trigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Text="Nothing here yet: add a description, or pieces such as Born and Country (+)." Style="{StaticResource Mute}" TextWrapping="Wrap"
-                                           Visibility="{Binding HasAbout, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                                            <!-- list: the long pieces, each a heading with its text -->
+                                            <ItemsControl ItemsSource="{Binding Blocks}" Focusable="False"
+                                                          Visibility="{Binding IsAboutList, Converter={StaticResource Vis}}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                                        <StackPanel Margin="0,12,0,0" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
+                                                            <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap" />
+                                                            <TextBox x:Name="text" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap"
+                                                                     Foreground="{DynamicResource B.TextDim}" Margin="0,3,0,0" />
+                                                            <ToggleButton x:Name="more" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0" Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                        <DataTemplate.Triggers>
+                                                            <!-- a long block folds on its own only when the About as a whole isn't cut at the cover -->
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding IsLong}" Value="True" />
+                                                                    <Condition Binding="{Binding DataContext.ClampPieces, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter TargetName="text" Property="MaxHeight" Value="200" />
+                                                                <Setter TargetName="more" Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                            <Trigger SourceName="more" Property="IsChecked" Value="True">
+                                                                <Setter TargetName="text" Property="MaxHeight" Value="100000" />
+                                                                <Setter TargetName="more" Property="Content" Value="Show less" />
+                                                            </Trigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock Text="Nothing here yet: add a description, or pieces such as Born and Country (+)." Style="{StaticResource Mute}" TextWrapping="Wrap"
+                                                       Visibility="{Binding HasAbout, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                                        </StackPanel>
+                                    </c:ClampBox>
+                                    <!-- over the faded cut: Show more (and Show less under everything once open) -->
+                                    <ToggleButton x:Name="aboutAll" Style="{StaticResource MoreToggle}" Content="Show more" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                                                  IsChecked="{Binding AboutExpanded}"
+                                                  Visibility="{Binding Overflows, ElementName=aboutClamp, Converter={StaticResource Vis}}" />
+                                </Grid>
                             </StackPanel>
+                        </Border>
+                        <!-- comic: the chapter to read next (click anywhere to read) -->
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16,12" Cursor="Hand" MouseLeftButtonUp="ReadNext_Click"
+                                ToolTip="Open the reader here" Visibility="{Binding ShowReadNext, Converter={StaticResource Vis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.AccentSoft}" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="{DynamicResource B.Accent}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ReadNextCaption}" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" Margin="0"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding ReadNext.Label}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding ReadNext.Sub}" Style="{StaticResource Mute}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="64">
+                                    <TextBlock Text="{Binding ReadNext.StateText}" Style="{StaticResource Dim}" HorizontalAlignment="Right" />
+                                    <ProgressBar Height="4" Margin="0,6,0,0" Maximum="1" Value="{Binding ReadNext.Progress, Mode=OneWay}"
+                                                 Visibility="{Binding ReadNext.Started, Converter={StaticResource Vis}}" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
                         <!-- spotlight -->
                         <Border Margin="0,14,0,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource B.Warn}" Background="{DynamicResource B.WarnSoft}" Padding="12"
@@ -641,8 +769,9 @@
                                 <Button Grid.Column="1" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="No category" Click="ClearCategory_Click" Margin="4,0,0,0"
                                         Visibility="{Binding Category, Converter={StaticResource Vis}}" />
                             </Grid>
-                            <TextBlock Text="PAGE STYLE" Style="{StaticResource Caption}" Margin="0,14,0,6" />
-                            <ComboBox ItemsSource="{Binding StyleChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding StyleChoice}" />
+                            <TextBlock Text="PAGE STYLE" Style="{StaticResource Caption}" Margin="0,14,0,6" Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
+                            <ComboBox ItemsSource="{Binding StyleChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding StyleChoice}"
+                                      Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
                             <TextBlock Text="TAGS" Style="{StaticResource Caption}" Margin="0,14,0,6" />
                             <ItemsControl ItemsSource="{Binding Tags}" Focusable="False">
                                 <ItemsControl.ItemsPanel>
@@ -665,15 +794,27 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBox c:Ui.Placeholder="Add a tag, press Enter" Text="{Binding NewTag, UpdateSourceTrigger=PropertyChanged}" v:Behave.EnterCommand="{Binding AddTagCommand}" />
-                            <CheckBox Content="Exclude from rankings" IsChecked="{Binding ExcludeFromRankings}" Margin="0,14,0,0" />
+                            <CheckBox Content="Exclude from rankings" IsChecked="{Binding ExcludeFromRankings}" Margin="0,14,0,0"
+                                      Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
                         </StackPanel>
                     </Border>
                 </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Page.DescriptionLong}" Value="True" />
+                        <Condition Binding="{Binding Page.ClampPieces}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="desc" Property="MaxHeight" Value="180" />
+                    <Setter TargetName="descMore" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
                 <Trigger SourceName="descMore" Property="IsChecked" Value="True">
                     <Setter TargetName="desc" Property="MaxHeight" Value="100000" />
                     <Setter TargetName="descMore" Property="Content" Value="Show less" />
+                </Trigger>
+                <Trigger SourceName="aboutAll" Property="IsChecked" Value="True">
+                    <Setter TargetName="aboutAll" Property="Content" Value="Show less" />
                 </Trigger>
                 <DataTrigger Binding="{Binding Page.Favorite}" Value="True">
                     <Setter TargetName="heart" Property="Text" Value="&#xEB52;" />
@@ -843,7 +984,7 @@
                 <WrapPanel>
                     <TextBox Width="230" Margin="0,0,8,6" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Search clips, notes, tags"
                              Text="{Binding ClipSearch, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
-                    <ToggleButton Style="{StaticResource Chip}" Content="Hide watched" c:Ui.Icon="&#xED1A;" IsChecked="{Binding HideWatched}" Margin="0,0,8,6" />
+                    <ToggleButton Style="{StaticResource Chip}" Content="Hide watched" c:Ui.Icon="&#xE71C;" IsChecked="{Binding HideWatched}" Margin="0,0,8,6" />
                     <ComboBox Width="160" Margin="0,0,4,6" ItemsSource="{Binding ClipSortChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
                               SelectedValue="{Binding ClipSort}" ToolTip="Sort" />
                     <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8CB;" ToolTip="Reverse the order" IsChecked="{Binding SortReverse}" Margin="0,0,8,6" />
@@ -863,6 +1004,82 @@
                     <Button Content="Add" c:Ui.Icon="&#xE710;" Click="Add_Click" Margin="8,0,0,0" />
                 </StackPanel>
             </Grid>
+        </DataTemplate>
+
+        <!-- ===================== comic: the chapters' toolbar and one line per chapter ===================== -->
+        <DataTemplate x:Key="Row.comicbar">
+            <Grid DataContext="{Binding Page}" Margin="0,4,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <WrapPanel>
+                    <TextBlock Text="CHAPTERS" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="2,0,14,6" />
+                    <TextBox Width="210" Margin="0,0,8,6" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Find a chapter"
+                             Text="{Binding ChapterSearch, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
+                    <ToggleButton Style="{StaticResource Chip}" Content="Hide read" c:Ui.Icon="&#xE71C;" IsChecked="{Binding HideRead}" Margin="0,0,8,6" />
+                    <ToggleButton Style="{StaticResource Chip}" Content="Newest first" c:Ui.Icon="&#xE8CB;" IsChecked="{Binding NewestFirst}" Margin="0,0,8,6" />
+                </WrapPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                    <Button Content="Check for new" c:Ui.Icon="&#xE72C;" Command="{Binding GetChaptersCommand}" Margin="0,0,8,0"
+                            ToolTip="Open the series' page and get the chapters that aren't here yet"
+                            Visibility="{Binding HasSource, Converter={StaticResource Vis}}" />
+                    <Button Content="Add" c:Ui.Icon="&#xE710;" Click="ComicAdd_Click" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type v:ChapterRow}">
+            <Border x:Name="bd" DataContext="{Binding Chapter}" CornerRadius="8" Padding="12,9" Margin="0,0,0,2" Background="Transparent" Cursor="Hand"
+                    BorderThickness="3,0,0,0" BorderBrush="Transparent" MouseLeftButtonUp="Chapter_Click" MouseRightButtonUp="Chapter_Menu">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="56" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="30" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="num" Text="{Binding NumberText}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource B.TextDim}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <TextBlock x:Name="title" Text="{Binding DisplayTitle}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="sub" Text="{Binding Sub}" Style="{StaticResource Mute}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                    </StackPanel>
+                    <Border Grid.Column="2" Style="{StaticResource Pill}" Background="{DynamicResource B.AccentSoft}" Margin="10,0,0,0" VerticalAlignment="Center"
+                            Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
+                        <TextBlock Text="NEXT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource B.Accent}" />
+                    </Border>
+                    <ProgressBar Grid.Column="3" Width="70" Height="4" Margin="12,0,0,0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" VerticalAlignment="Center"
+                                 Visibility="{Binding Started, Converter={StaticResource Vis}}" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" MinWidth="54">
+                        <TextBlock x:Name="check" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.Accent}"
+                                   VerticalAlignment="Center" Margin="0,0,5,0" Visibility="{Binding Finished, Converter={StaticResource Vis}}" />
+                        <TextBlock Text="{Binding StateText}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="go" Grid.Column="5" Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="bd" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.Hover}" />
+                    <Setter TargetName="go" Property="Opacity" Value="1" />
+                </Trigger>
+                <DataTrigger Binding="{Binding Chapter.Finished}" Value="True">
+                    <Setter TargetName="title" Property="Foreground" Value="{DynamicResource B.TextMute}" />
+                    <Setter TargetName="num" Property="Opacity" Value="0.55" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Chapter.IsNext}" Value="True">
+                    <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource B.Accent}" />
+                    <Setter TargetName="num" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Chapter.IsMissing}" Value="True">
+                    <Setter TargetName="sub" Property="Foreground" Value="{DynamicResource B.Danger}" />
+                    <Setter TargetName="go" Property="Text" Value="&#xE7BA;" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- ===================== series: season chips + season header ===================== -->

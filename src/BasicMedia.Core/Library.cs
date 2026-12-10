@@ -21,6 +21,8 @@ public sealed class Library
     public PictureRepo Pictures { get; }
     public FileRefRepo FileRefs { get; }
     public TournamentRepo Tournaments { get; }
+    /// <summary>Comics' chapters and reading positions.</summary>
+    public ChapterRepo Chapters { get; }
 
     public Library(AppPaths paths)
     {
@@ -41,5 +43,6 @@ public sealed class Library
         FileRefs = new FileRefRepo(Db, paths, Clips);
         Pictures = new PictureRepo(Db, paths, Vault);
         Tournaments = new TournamentRepo(Db, Clips);
+        Chapters = new ChapterRepo(Db);
     }
 }

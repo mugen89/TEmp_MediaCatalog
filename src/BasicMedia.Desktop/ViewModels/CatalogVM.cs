@@ -53,10 +53,10 @@ public sealed partial class CatalogVM : PageVM
     [RelayCommand]
     private void ToggleShots() => ShotsOpen = !ShotsOpen;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(IsPlaylist), nameof(NavKey))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(IsPlaylist), nameof(NavKey), nameof(IsComic), nameof(IsNotComic), nameof(HasSource), nameof(SourceUrl))]
     private Catalog? _catalog;
 
-    public override string NavKey => Catalog?.Kind == "playlist" ? "playlists" : "home";
+    public override string NavKey => Catalog?.Kind switch { "playlist" => "playlists", "comic" => "read", _ => "home" };
     public override string Title => Catalog?.Name ?? "";
     public bool IsPlaylist => Catalog?.Kind == "playlist";
 
@@ -77,6 +77,36 @@ public sealed partial class CatalogVM : PageVM
     public ObservableCollection<FieldRow> Facts { get; } = [];
     /// <summary>The About's long pieces (Biography…), each a heading with its text.</summary>
     public ObservableCollection<FieldRow> Blocks { get; } = [];
+    /// <summary>Every piece in the set's order, for the tile and table views.</summary>
+    public ObservableCollection<FieldRow> AllPieces { get; } = [];
+
+    // ---- how the About looks (one choice for every catalog) ----
+    public static readonly string[] AboutLayouts = ["tiles", "list", "table"];
+
+    /// <summary>tiles: each piece in its own box, side by side · list: one under another · table: names left, values right.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsAboutTiles), nameof(IsAboutList), nameof(IsAboutTable), nameof(ClampPieces))]
+    private string _aboutLayout = Prefs.Pick("about.layout", "tiles", AboutLayouts);
+    public bool IsAboutTiles => AboutLayout == "tiles";
+    public bool IsAboutList => AboutLayout == "list";
+    public bool IsAboutTable => AboutLayout == "table";
+    partial void OnAboutLayoutChanged(string value) => Prefs.Set("about.layout", value);
+
+    /// <summary>The tiles' smallest width: s, m or l.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(AboutTileWidth))]
+    private string _aboutTileSize = Prefs.Pick("about.tile", "m", "s", "m", "l");
+    public double AboutTileWidth => AboutTileSize switch { "s" => 160, "l" => 290, _ => 215 };
+    partial void OnAboutTileSizeChanged(string value) => Prefs.Set("about.tile", value);
+
+    /// <summary>The About stops level with the cover's bottom (faded), with Show more for the rest.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ClampPieces))]
+    private bool _aboutCut = Prefs.Flag("about.cut", true);
+    partial void OnAboutCutChanged(bool value) => Prefs.Set("about.cut", value);
+
+    /// <summary>Show more was pressed: the whole About shows (this visit only).</summary>
+    [ObservableProperty] private bool _aboutExpanded;
+
+    /// <summary>Long blocks and the description fold on their own: in the list view when the About isn't cut at the cover.</summary>
+    public bool ClampPieces => IsAboutList && !AboutCut;
     /// <summary>The About set the catalog shows, as its button says it.</summary>
     [ObservableProperty] private string _aboutSetLabel = "";
     /// <summary>The About has something to show (a description or a piece).</summary>
@@ -142,11 +172,12 @@ public sealed partial class CatalogVM : PageVM
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(PrimaryPlayText))] private string _nextUpTag = "";
 
     /// <summary>The header's main button: series and courses continue where you are; general pages play from the top.</summary>
-    public string PrimaryPlayText => IsGeneral || NextUp is null ? "Play" : IsCourse ? "Continue" : $"Play {NextUpTag}";
+    public string PrimaryPlayText => IsComic ? ComicPlayText : IsGeneral || NextUp is null ? "Play" : IsCourse ? "Continue" : $"Play {NextUpTag}";
 
     [RelayCommand]
     private void PrimaryPlay()
     {
+        if (IsComic) { Read(); return; }
         if (!IsGeneral && NextUp is not null) PlayNext();
         else PlayAll();
     }
@@ -234,6 +265,12 @@ public sealed partial class CatalogVM : PageVM
         PickSpotlight(keep: true);
         NotifyHero();
         _ = Shots.ReloadAsync();
+        if (IsComic)
+        {
+            Reader.ReaderWindow.Saved -= OnReaderSaved;
+            Reader.ReaderWindow.Saved += OnReaderSaved;
+            await LoadChaptersAsync();
+        }
     }
 
     [RelayCommand]
@@ -267,6 +304,7 @@ public sealed partial class CatalogVM : PageVM
     {
         Facts.Clear();
         Blocks.Clear();
+        AllPieces.Clear();
         if (Catalog is null) return;
         var values = Catalog.FieldValues;
         _aboutSet = Lib.FieldSets.Effective(Catalog);
@@ -277,6 +315,7 @@ public sealed partial class CatalogVM : PageVM
             if (v.Trim().Length == 0 && d.HideEmpty) continue;
             var row = new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, v, d.Type, d.IsBlock, own);
             (row.Wide ? Blocks : Facts).Add(row);
+            AllPieces.Add(row);
         }
         // values without a piece: typed under another set, or before pieces had kinds
         var known = Lib.FieldSets.KnownLabels(Catalog.ProfileId);
@@ -285,6 +324,7 @@ public sealed partial class CatalogVM : PageVM
             if (string.IsNullOrWhiteSpace(v) || pieces.Any(p => p.Def.Key.Equals(k, StringComparison.OrdinalIgnoreCase))) continue;
             var row = new FieldRow(k, known.GetValueOrDefault(k) ?? k, v, "text", v.Length > 160, Loose: true);
             (row.Wide ? Blocks : Facts).Add(row);
+            AllPieces.Add(row);
         }
         AboutSetLabel = _aboutSet.Source switch
         {
@@ -443,6 +483,7 @@ public sealed partial class CatalogVM : PageVM
 
     private void Recount()
     {
+        if (IsComic) { RecountChapters(); return; }
         var total = _all.Count;
         WatchedCount = _all.Count(c => c.Watched);
         Progress = total == 0 ? 0 : (double)WatchedCount / total;
@@ -1000,7 +1041,7 @@ public sealed partial class CatalogVM : PageVM
         var dlg = new OpenFileDialog
         {
             Title = "Add media files", Multiselect = true,
-            Filter = "Media|*.mp4;*.m4v;*.mkv;*.webm;*.mov;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus|All files|*.*",
+            Filter = "Media|*.mp4;*.m4v;*.mkv;*.webm;*.mov;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.vid;*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus|All files|*.*",
         };
         if (dlg.ShowDialog() != true) return;
         var n = Lib.Clips.AddFiles(Id, dlg.FileNames, Season?.Id is long sid && IsSeries ? sid : null);
