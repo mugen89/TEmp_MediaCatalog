@@ -11,6 +11,16 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New in 0.6.0
+
+- Field sets: named lists of catalog details, a default set, and a set per catalog.
+- Customizable keyboard shortcuts, and F1 lists them all.
+- Drag and drop on a catalog page: files, pictures, relinking a clip, reordering clips and sections.
+- Picture editing: crop, rotate, mirror.
+- More backdrop options: whole-picture mode, zoom, position, mirror, custom height, title placement.
+- Catalog name can be selected, copied and renamed.
+- Clear Dump; Reset rankings (Developer tools); fullscreen covers the taskbar.
+
 ## New in 0.5.0
 
 - Web links as tiles.
