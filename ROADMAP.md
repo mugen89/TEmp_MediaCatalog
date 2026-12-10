@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## Since 0.8.0 (not released yet)
+## New in 0.9.0
 
 - Read: comics whose chapters are folders of pictures or .cbz/.zip files, imported from a folder (one series or a
   folder of series), or got from a series' web page in a private browser window that saves the pictures each chapter
