@@ -181,6 +181,7 @@ public partial class PlayerWindow : Window
         Cropper.Cancel();
         _queue = queue.ToList();
         _index = Math.Clamp(index, 0, _queue.Count - 1);
+        QueueSearch.Text = ""; // a new run: the last one's search would hide its clips
         _owner = owner;
         _startAt = at is > 0 ? at : null;
         await LoadCurrent();
@@ -208,6 +209,7 @@ public partial class PlayerWindow : Window
         FavBtn.IsChecked = clip.Favorite;
         PrevBtn.IsEnabled = _index > 0;
         NextBtn.IsEnabled = _index < _queue.Count - 1;
+        UpdateQueue(scroll: true);
         FocusBtn.Visibility = Visibility.Collapsed;
         SubText.Text = Sub(clip, "resolving…");
 
@@ -669,6 +671,7 @@ public partial class PlayerWindow : Window
     {
         if (Cropper.IsOpen) return Cropper.HandleKey(key) || key is not (Key.Tab or Key.Space); // the crop step has the keys
         if (key == Key.Escape && _fullscreen) { SetFullscreen(false); return true; }
+        if (QueuePanel.IsVisible && QueueSearch.IsKeyboardFocusWithin && IsTextKey(key, mods)) return false; // typing in the queue's search
         var g = KeyMap.Gesture(key, mods);
         if (g is null) return false;
         if (g == KeyMap.Get("pw.fullscreen")) { SetFullscreen(!_fullscreen); return true; }
@@ -676,8 +679,16 @@ public partial class PlayerWindow : Window
         if (g == KeyMap.Get("pw.prev")) { Step(-1); return true; }
         if (g == KeyMap.Get("pw.shot")) { Shot_Click(this, new RoutedEventArgs()); return true; }
         if (g == KeyMap.Get("pw.watched")) { ToggleWatched(); return true; }
+        if (g == KeyMap.Get("pw.queue") && _queue.Count > 1) { ToggleQueue(); return true; }
         return false;
     }
+
+    /// <summary>A key a text box uses itself: letters and the like, and Ctrl with arrows, editing or the clipboard.</summary>
+    private static bool IsTextKey(Key key, ModifierKeys mods) =>
+        (mods & ~ModifierKeys.Shift) == ModifierKeys.None
+            ? key is not (>= Key.F1 and <= Key.F24)
+            : mods.HasFlag(ModifierKeys.Control) && key is Key.Left or Key.Right or Key.Home or Key.End or Key.Back or Key.Delete
+                                                      or Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y;
 
     private void OnKeysChanged(object? sender, EventArgs e)
     {
@@ -693,6 +704,8 @@ public partial class PlayerWindow : Window
         {
             BarRow.Height = new GridLength(0);
             Bar.Visibility = Visibility.Collapsed;
+            if (QueuePanel.IsKeyboardFocusWithin) Web.Focus();
+            QueuePanel.Visibility = Visibility.Collapsed; // the video alone; the queue comes back after
             Root.BorderThickness = new Thickness(0);
             (_fs ??= new FullscreenHelper(this)).Enter();
         }
@@ -705,7 +718,96 @@ public partial class PlayerWindow : Window
             Root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(b.Left + 1, b.Top + 1, b.Right + 1, b.Bottom + 1) : new Thickness(1);
             if (_webReady && Web.CoreWebView2.ContainsFullScreenElement)
                 _ = Web.CoreWebView2.ExecuteScriptAsync("document.fullscreenElement && document.exitFullscreen()");
+            UpdateQueue(scroll: true);
         }
+    }
+
+    // ---- the queue: every clip of this run, like a media player's playlist; a click plays one ----------
+
+    /// <summary>A row of the queue panel.</summary>
+    public sealed record QueueItem(ClipVM Clip, int Index, string Sub, bool IsCurrent)
+    {
+        public string Number => (Index + 1).ToString(System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>The panel shows when there is more than one clip, unless it was hidden (remembered) or in fullscreen.</summary>
+    private void UpdateQueue(bool scroll = false)
+    {
+        var many = _queue.Count > 1;
+        QueueBtn.Visibility = many ? Visibility.Visible : Visibility.Collapsed;
+        var show = many && !_fullscreen && Prefs.Flag("player.queue", true);
+        QueuePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        QueueBtn.IsChecked = show;
+        if (show) FillQueue(scroll);
+    }
+
+    private void FillQueue(bool scroll)
+    {
+        var q = QueueSearch.Text.Trim();
+        var several = _queue.Select(x => x.CatalogName).Distinct().Skip(1).Any();
+        var items = _queue.Select((c, i) => new QueueItem(c, i, QueueSub(c, several), i == _index))
+            .Where(x => q.Length == 0 || x.Clip.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                        || (x.Clip.CatalogName?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false))
+            .ToList();
+        QueueList.ItemsSource = items;
+        QueueEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueHint.Text = $"{_index + 1:N0} of {_queue.Count:N0}";
+        if (scroll && items.FirstOrDefault(x => x.IsCurrent) is { } now)
+        {
+            QueueList.SelectedItem = now;
+            QueueList.ScrollIntoView(now);
+        }
+    }
+
+    /// <summary>A queue row's second line: how far it was watched, and its catalog when the run spans several.</summary>
+    private static string QueueSub(ClipVM c, bool several) =>
+        string.Join(" · ", new[] { c.StatusText, several ? c.CatalogName : null }.Where(s => !string.IsNullOrEmpty(s)));
+
+    private void ToggleQueue()
+    {
+        Prefs.Set("player.queue", QueuePanel.Visibility != Visibility.Visible);
+        UpdateQueue(scroll: true);
+        if (QueuePanel.Visibility == Visibility.Visible) QueueList.Focus();
+    }
+
+    /// <summary>Play the queue's clip at <paramref name="index"/> (the one playing now keeps its place).</summary>
+    private void PlayAt(int index)
+    {
+        if (index != _index) Step(index - _index);
+        Web.Focus(); // the video's keys (pause, seek) work again
+    }
+
+    private void Queue_Click(object sender, RoutedEventArgs e) => ToggleQueue();
+
+    private void QueueClose_Click(object sender, RoutedEventArgs e)
+    {
+        Prefs.Set("player.queue", false);
+        UpdateQueue();
+    }
+
+    private void QueueList_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as DependencyObject) is { } src && Views.Behave.FindAncestor<System.Windows.Controls.ListBoxItem>(src) is { DataContext: QueueItem item })
+            PlayAt(item.Index);
+    }
+
+    private void QueueList_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && QueueList.SelectedItem is QueueItem item) { PlayAt(item.Index); e.Handled = true; }
+    }
+
+    private void QueueSearch_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => FillQueue(scroll: false);
+
+    private void QueueSearch_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && QueueList.Items.Count > 0 && QueueList.Items[0] is QueueItem first) { PlayAt(first.Index); e.Handled = true; }
+        else if (e.Key == Key.Down && QueueList.Items.Count > 0)
+        {
+            QueueList.SelectedIndex = 0;
+            (QueueList.ItemContainerGenerator.ContainerFromIndex(0) as System.Windows.Controls.ListBoxItem)?.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && QueueSearch.Text.Length > 0) { QueueSearch.Text = ""; e.Handled = true; }
     }
 
     private static void OpenExternal(string? target)

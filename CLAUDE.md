@@ -86,6 +86,11 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Shelves (`Models.Shelves`): links sit on `web1` (Inbox), `dump` or `web2`, as in the web app; files on the Dump are
     `file_marks` rows with bucket `dump`. A shelf never changes which catalogs use a link. "Filed" means used by a
     catalog or playlist of the same profile.
+  - File shelves (`Models.FileShelves`, the Folders page): Inbox = no `file_marks` row (or an unknown bucket), Video =
+    `video`, Video 2 = `browse2` (the web app's Browse 2), Dump = `dump`. Marks match `profile_id` strictly, as
+    `DumpRepo.Files` does. `LibraryRepo.Files(folderId, …, profileId)` returns each file's `shelf`;
+    `LibraryRepo.CatalogsOfFolder` (catalogs per file) and `DumpRepo.MarksOf` (marks before a move, for its undo)
+    serve the page.
 - `Import/`: `ExportBundle` reads the web-app export; `BasicMediaImporter` maps it into a profile, using path rules for
   file locations.
 - `Tournaments/Bracket`: the bracket engine, a port of the container's `bracket.js` with no database: `SeedOrder`,
@@ -129,6 +134,15 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Code-behind rebuilds the rows through a `Debouncer` and diffs them with `Rows.Sync`; `Rows.Fit` computes grid columns.
 - `Controls/ImageLoader` decodes every picture through `ImageLoader.Vault`; `Infrastructure/PictureExport` is **Save a
   copy…** and **Export pictures…** (pictures have no "Show in folder": the files there open nowhere else).
+  - A `thumb:<path>` source (`ImageLoader.Thumb(path)`) asks Windows for a file's own thumbnail (`Controls/ShellThumbs`:
+    `IShellItemImageFactory`, thumbnail only, two STA threads, newest request first). The app writes nothing: the
+    picture stays in memory and in Windows' own thumbnail cache.
+  - GIFs: `BitmapImage` shows only the first frame. `ImageLoader.LoadAnimationAsync` decodes every frame
+    (`Controls/Animation.cs`: `GifFrames` composites them itself, with offsets, see-through pixels and disposal 2 and
+    3, within 96 MB per animation; the last four stay in memory) and `FramePlayer` shows them in turn. `CoverView`
+    plays while `Playing` is true (bound to a tile's `IsMouseOver`): the pictures of `Frames` in turn (a clip's
+    screenshots, `ClipVM.ShotPaths`, starting after the one that is the still), else a GIF's own frames.
+    `ImageViewer` always plays a GIF.
 - `Player/`: `PlayerWindow` hosts WebView2.
   - `MediaServer` serves `player.html` (an embedded resource) on `https://bm.local` by interception; media goes through
     the `StreamServer`, never through interception (see WebView2 traps).
@@ -164,6 +178,11 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     Video screenshots are a canvas JPEG saved as is; embeds hide the tile's overlay (`capturing`) and the app crops
     `CapturePreviewAsync` to the tile (CSS px × zoom × pixels per DIP). The clips panel sits beside the web view (WPF
     can't draw over it). Blocking as in the player, with each embed's site exempt. Prefs: `grid.slots`, `grid.loop`.
+  - The player's queue panel (`QueuePanel`, beside the web view like the grid's clips panel) lists the run when it has
+    more than one clip, the playing one marked. A click or Enter plays one through `Step` (progress is saved first);
+    Enter in its search box plays the first match. `pw.queue` (Ctrl+L) or the bar's list button toggles it (pref
+    `player.queue`, shown by default); it hides in fullscreen. While its search box has focus, text keys stay there
+    (`IsTextKey`). A new run clears the search.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
     `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
@@ -176,6 +195,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     catalog page's Screenshots strip (`CatalogVM.Shots`, row `shots`, shown only when it has some; its `Changed` event
     reloads the page). `ScreenshotsVM(embedded: true)` is the Gallery's Screenshots side (`GalleryVM.Show`/`Shots`,
     pref `gallery.show`): the Gallery hosts a `ScreenshotsView` whose header then shows the Pictures / Screenshots switch.
+    A catalog page's Gallery and Screenshots strips fold (`CatalogVM.GalleryOpen`/`ShotsOpen`, prefs
+    `catalog.gallery.open`, open by default, and `catalog.shots.open`, folded by default); Slideshow and Add stay.
   - `Views/ZoomBar`: the − / slider / + zoom control (`Level`, `Max`) with `ZoomBar.Wheel` (Ctrl + wheel) and
     `ZoomBar.KeyStep` (Ctrl + plus / minus / 0) for the page's handlers. Zoom levels index a step table:
     `GalleryVM.ZoomSteps` (row heights, pref `gallery.zoom`), `ScreenshotsVM.ZoomSteps` (tile widths, `shots.zoom`),
@@ -191,13 +212,18 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     (Rankings too).
   - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
     and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
+  - `FoldersVM`/`FoldersView`: library folders (a folder's `recursive` flag, **Include sub-folders**) and their files
+    as a list (Location = the sub-folder, Catalog, Size; Name, Location and Size headers sort) or tiles
+    (`ImageLoader.Thumb`, S/M/L), on the file shelves plus All. `FoldersVM.MoveTo` takes files off the shelf shown,
+    and its undo puts back the exact old marks. The page is an `IAssignHost` for the File into… strip; pictures are
+    left out (clips are videos).
   - The **File into… strip** (`AssignPanelVM` + `Views/AssignPanel`): a page implements `IAssignHost` (count, noun,
     membership of the selection, `AssignAsync` returning an `AssignOutcome` with an undo). Dragging a selection uses
     the data format `AssignPanel.DragFormat` with the host page as the value.
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
   - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.zoom`, `catalog.strip.zoom`, `grid.*`, `web.layout`, `web.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
-    `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
+    `assign.*`, `folders.*`, `catalog.gallery.open`, `catalog.shots.open`, `player.queue`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
   - `KeyMap`: every customizable shortcut (`KeyAction`: id, group, label, default; kind `App` = WPF gesture string
     "Ctrl+Shift+C" from `Key.ToString()`, kind `Player` = one browser `e.key` for `player.html`), user keys in the setting
@@ -212,6 +238,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Catalog page drag and drop (`CatalogView` code-behind): drop targets are found by walking up to a `ClipVM` or
     `SectionGroup` DataContext, or a `Tag="drop:cover|backdrop|gallery"` element; internal drags use the formats
     `bm.catalog.clips` / `bm.catalog.section`.
+  - Links into a catalog: … › **Add a link…** and **Paste a list of links…** (also under **Add**) take every link of the
+    text (`LinkParser.Extract`) to `CatalogVM.AddLinks`: new links go to the Inbox (`WebRepo.AddMany`), are probed
+    (`LinkProber`) and are filed into the catalog once each (`WebRepo.IdsOf` + `ClipRepo.AssignWebItems`, into the
+    season shown on a series), with an undo that removes only the clips it made.
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
 
 ## Updater contract
@@ -266,3 +296,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - A static event (such as `LinkProber.Probed`) keeps every subscribed page alive. Subscribe in `ActivateAsync` and
   unsubscribe in `Deactivate`.
 - Collapsing a button inside a list row shifts the columns after it; use `Hidden` to keep rows aligned.
+- `BitmapImage` decodes only a GIF's first frame, and `GifBitmapDecoder`'s frames are patches (an offset, see-through
+  pixels, a disposal), not whole pictures. Compose them (`GifFrames`); check against another decoder (Pillow).
+- `IsMouseOver` of an element under overlays (pills, frames, progress bars) turns false over them. Bind a hover effect
+  to the container (`ElementName` of the tile, or `RelativeSource AncestorType=Grid`).

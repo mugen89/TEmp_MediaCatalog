@@ -42,6 +42,8 @@ public sealed partial class ClipVM : ObservableObject
     public string? Location => IsWeb ? Clip.LinkUrl : Clip.Path;
     public int BookmarkCount => Clip.BookmarkCount;
     public int ShotCount => Clip.ShotCount;
+    /// <summary>The clip's screenshots in time order: they show in turn while the mouse is over its picture.</summary>
+    public IReadOnlyList<string> ShotPaths { get; init; } = [];
     public long? SectionId => Clip.SectionId;
 
     [ObservableProperty] private string _title;

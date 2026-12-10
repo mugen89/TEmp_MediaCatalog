@@ -155,6 +155,7 @@ public sealed partial class AssignPanelVM : ObservableObject
         if (cats.Any(c => c.CategoryId is null) && categories.Count > 0) CategoryChoices.Add(new(-1, "No category"));
         if (CategoryChoices.All(c => c.Key != CategoryId)) CategoryId = 0;
         _loading = false;
+        OnPropertyChanged(nameof(CategoryId)); // the box lost its pick while its list was refilled
         OnPropertyChanged(nameof(ShowCategory));
         _recent.RemoveAll(id => _all.All(t => t.Id != id));
         OnSelection();

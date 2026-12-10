@@ -44,6 +44,21 @@ public sealed class WebRepo(Db db)
     }
 
     /// <summary>
+    /// The ids of these links as the profile sees them (its own first, else shared), once each and in the order given;
+    /// links not in the library are left out. Pairs with <see cref="AddMany"/>, whose two lists lose the order.
+    /// </summary>
+    public List<long> IdsOf(long? profileId, IEnumerable<string> urls)
+    {
+        using var c = db.Open();
+        var ids = new List<long>();
+        foreach (var url in urls.Select(u => u.Trim()).Where(u => u.Length > 0).Distinct())
+            if (c.ExecuteScalar<long?>("SELECT id FROM web_items WHERE url=@url AND (profile_id IS @profileId OR profile_id IS NULL) ORDER BY profile_id IS NULL LIMIT 1",
+                    new { url, profileId }) is long id && !ids.Contains(id))
+                ids.Add(id);
+        return ids;
+    }
+
+    /// <summary>
     /// Add many links to a shelf in one transaction. A link already visible in the profile (its own or shared) is not
     /// added again. Returns the ids of the new links and of the links that were already there.
     /// </summary>
@@ -277,15 +292,33 @@ public sealed class LibraryRepo(Db db)
         c.Execute("DELETE FROM library_folders WHERE id=@id", new { id });
     }
 
-    public List<MediaFile> Files(long folderId, string? search = null, string? kind = null)
+    /// <param name="profileId">When given, each file's <see cref="MediaFile.Shelf"/> for that profile is read too.</param>
+    public List<MediaFile> Files(long folderId, string? search = null, string? kind = null, long? profileId = null)
     {
         using var c = db.Open();
         return c.Query<MediaFile>("""
-            SELECT m.*, (SELECT COUNT(*) FROM items i WHERE i.path = m.path) AS used_in
+            SELECT m.*, (SELECT COUNT(*) FROM items i WHERE i.path = m.path) AS used_in,
+                   (SELECT f.bucket FROM file_marks f WHERE f.path = m.path AND f.profile_id = @profileId) AS shelf
             FROM media_files m WHERE m.folder_id=@folderId
               AND (@kind IS NULL OR m.kind=@kind) AND (@search IS NULL OR m.name LIKE @like)
             ORDER BY m.name
-            """, new { folderId, kind, search, like = $"%{search}%" }).ToList();
+            """, new { folderId, kind, search, like = $"%{search}%", profileId }).ToList();
+    }
+
+    /// <summary>For a folder's files: the profile's catalogs and playlists that play each one, by path.</summary>
+    public Dictionary<string, List<CatalogRef>> CatalogsOfFolder(long folderId, long profileId)
+    {
+        using var c = db.Open();
+        var map = new Dictionary<string, List<CatalogRef>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, id, name) in c.Query<(string, long, string)>("""
+            SELECT DISTINCT m.path, k.id, k.name FROM media_files m JOIN items i ON i.path = m.path JOIN catalogs k ON k.id = i.catalog_id
+            WHERE m.folder_id = @folderId AND k.profile_id = @profileId ORDER BY k.name COLLATE NOCASE
+            """, new { folderId, profileId }))
+        {
+            if (!map.TryGetValue(path, out var list)) map[path] = list = [];
+            list.Add(new CatalogRef(id, name));
+        }
+        return map;
     }
 
     /// <summary>Replace a folder's file index with a fresh scan (keeps rows for unchanged paths).</summary>

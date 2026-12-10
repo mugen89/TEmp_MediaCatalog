@@ -220,6 +220,19 @@ public static class Shelves
     public static bool IsValid(string? bucket) => bucket is Inbox or Web2 or Dump or Filed;
 }
 
+/// <summary>
+/// The Folders page's shelves for files, like the links' shelves. A file's shelf is its <c>file_marks</c> bucket (one
+/// per file); a file without a mark is in the Inbox, so newly scanned files land there. Files on the Dump shelf are the
+/// Dump page's files. Video 2 keeps the Docker app's "Browse 2" bucket, so imported Browse 2 files show up there.
+/// </summary>
+public static class FileShelves
+{
+    public const string Inbox = "inbox", Video = "video", Video2 = "browse2", Dump = Shelves.Dump;
+    /// <summary>The shelf of a mark's bucket (no mark, or a bucket the page doesn't show: the Inbox).</summary>
+    public static string Of(string? bucket) => bucket is Video or Video2 or Dump ? bucket : Inbox;
+    public static string Label(string? shelf) => Of(shelf) switch { Video => "Video", Video2 => "Video 2", Dump => "Dump", _ => "Inbox" };
+}
+
 /// <summary>A local file put on the Dump (the Docker app's combined Dump of files and links).</summary>
 public sealed class DumpFile
 {
@@ -372,6 +385,8 @@ public sealed class MediaFile
     public string? Mtime { get; set; }
     public double Duration { get; set; }
     public int UsedIn { get; set; }
+    /// <summary>The file's mark bucket for the profile asked about (see <see cref="FileShelves"/>); null: the Inbox.</summary>
+    public string? Shelf { get; set; }
 }
 
 public static class MediaKinds

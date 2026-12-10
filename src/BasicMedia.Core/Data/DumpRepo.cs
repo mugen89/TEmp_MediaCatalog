@@ -41,6 +41,13 @@ public sealed class DumpRepo(Db db)
         return c.Execute("DELETE FROM file_marks WHERE path IN @paths", new { paths });
     }
 
+    /// <summary>The marks these files have now (any shelf, any profile), to put back with <see cref="Restore"/>.</summary>
+    public List<DumpFile> MarksOf(IReadOnlyCollection<string> paths)
+    {
+        using var c = db.Open();
+        return paths.Chunk(500).SelectMany(chunk => c.Query<DumpFile>("SELECT * FROM file_marks WHERE path IN @chunk", new { chunk })).ToList();
+    }
+
     /// <summary>Put marks back exactly as they were, date and shelf included (the undo of <see cref="Unmark"/>).</summary>
     public void Restore(IReadOnlyCollection<DumpFile> marks)
     {

@@ -54,7 +54,7 @@
             <Grid x:Name="root" Cursor="Hand" Background="Transparent"
                   DataContext="{Binding Image}" ToolTip="{Binding Detail}" ToolTipService.InitialShowDelay="900"
                   PreviewMouseLeftButtonDown="Tile_Down" MouseMove="Tile_Move" MouseLeftButtonUp="Tile_Up" MouseRightButtonUp="Tile_Menu">
-                <c:CoverView Source="{Binding Src}" Fallback="{Binding Fallback}" Radius="8" />
+                <c:CoverView Source="{Binding Src}" Fallback="{Binding Fallback}" Radius="8" Playing="{Binding IsMouseOver, ElementName=root}" />
                 <!-- name and catalog, on hover -->
                 <Border x:Name="info" CornerRadius="0,0,8,8" VerticalAlignment="Bottom" Padding="10,18,10,8" Opacity="0" IsHitTestVisible="False">
                     <Border.Background>

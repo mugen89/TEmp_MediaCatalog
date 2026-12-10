@@ -151,6 +151,7 @@ public partial class CatalogView : UserControl
             Menus.Sep(),
             Menus.Item("Add files…", Glyph.Video, () => vm.AddFilesCommand.Execute(null)),
             Menus.Item("Add a link…", Glyph.Link, () => vm.AddLinkCommand.Execute(null)),
+            Menus.Item("Paste a list of links…", "\uE77F", () => vm.PasteLinksCommand.Execute(null)),
             Menus.Item(vm.IsSeries ? "Add a season…" : vm.IsCourse ? "Add a module…" : "Add a section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
             Menus.Sep(),
             Menus.Item("Play together", "\uF0E2", () => vm.PlayTogetherCommand.Execute(null)),
@@ -167,6 +168,7 @@ public partial class CatalogView : UserControl
         [
             Menus.Item("Files…", Glyph.Video, () => vm.AddFilesCommand.Execute(null)),
             Menus.Item("Web link…", Glyph.Link, () => vm.AddLinkCommand.Execute(null)),
+            Menus.Item("Paste a list of links…", "\uE77F", () => vm.PasteLinksCommand.Execute(null)),
             Menus.Item(vm.IsSeries ? "Season…" : vm.IsCourse ? "Module…" : "Section…", Glyph.Section, () => vm.AddSectionCommand.Execute(null)),
             vm.IsPlaylist ? null : Menus.Item("Images…", Glyph.Photo, () => vm.AddImagesCommand.Execute(null)),
         ]);

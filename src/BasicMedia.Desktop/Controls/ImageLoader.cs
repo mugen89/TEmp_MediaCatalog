@@ -57,6 +57,12 @@ public static class ImageLoader
 
     public static bool IsUrl(string s) => s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Marks a source as Windows' own thumbnail of a file (a video's frame, see <see cref="ShellThumbs"/>).</summary>
+    public const string ThumbPrefix = "thumb:";
+
+    /// <summary>The source for Windows' thumbnail of <paramref name="file"/> (nothing is decoded or saved by the app).</summary>
+    public static string Thumb(string file) => ThumbPrefix + file;
+
     private static string Key(string src, int w, int h, bool fit = false) => $"{src}|{Bucket(w)}x{Bucket(h)}{(fit ? "|fit" : "")}";
     private static int Bucket(int v) => v <= 0 ? 0 : (int)(Math.Ceiling(v / 64.0) * 64);
 
@@ -81,6 +87,60 @@ public static class ImageLoader
     /// <summary>Load an image decoded to fit inside a w×h box, never larger than the file (the full-window viewer).</summary>
     public static Task<BitmapSource?> LoadFitAsync(string src, int w, int h, CancellationToken ct = default) => Load(src, w, h, true, ct);
 
+    /// <summary>Whether a source is a GIF picture (by its name), so it may be animated.</summary>
+    public static bool IsGif(string? src) =>
+        src is { Length: > 0 } && !src.StartsWith(ThumbPrefix, StringComparison.Ordinal)
+        && Path.GetExtension(src.Split('?', '#')[0]).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+
+    // the last few animations, in memory only (they are big: every frame is a whole picture)
+    private static readonly List<(string Key, ImageAnimation Anim)> Animations = [];
+
+    /// <summary>
+    /// The frames of an animated GIF in the same box as <see cref="LoadAsync"/> (or <see cref="LoadFitAsync"/> with
+    /// <paramref name="fit"/>); null for anything else, a still GIF included.
+    /// </summary>
+    public static async Task<ImageAnimation?> LoadAnimationAsync(string src, int w, int h, bool fit = false, CancellationToken ct = default)
+    {
+        if (Placeholders || !IsGif(src)) return null;
+        var key = Key(src, w, h, fit);
+        lock (Animations)
+        {
+            var i = Animations.FindIndex(a => a.Key == key);
+            if (i >= 0)
+            {
+                var hit = Animations[i];
+                Animations.RemoveAt(i);
+                Animations.Add(hit);
+                return hit.Anim;
+            }
+        }
+        try
+        {
+            var file = IsUrl(src) ? await DownloadAsync(src, ct) : ResolveFile(src);
+            if (file is null || !File.Exists(file)) return null;
+            await Gate.WaitAsync(ct);
+            ImageAnimation? anim;
+            try
+            {
+                anim = await Task.Run(() =>
+                {
+                    using var fs = OpenFile(file);
+                    return GifFrames.Decode(fs, w, h, fit);
+                }, ct);
+            }
+            finally { Gate.Release(); }
+            if (anim is null) return null;
+            lock (Animations)
+            {
+                Animations.Add((key, anim));
+                while (Animations.Count > 4 || (Animations.Count > 1 && Animations.Sum(a => a.Anim.Bytes) > 160L << 20)) Animations.RemoveAt(0);
+            }
+            return anim;
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (Exception ex) { App.Log(ex); return null; }
+    }
+
     private static async Task<BitmapSource?> Load(string src, int w, int h, bool fit, CancellationToken ct)
     {
         var key = Key(src, w, h, fit);
@@ -90,6 +150,12 @@ public static class ImageLoader
         {
             string? file;
             if (Placeholders) return null;
+            if (src.StartsWith(ThumbPrefix, StringComparison.Ordinal))
+            {
+                var thumb = await ShellThumbs.GetAsync(src[ThumbPrefix.Length..], Math.Max(Bucket(w), Bucket(h)), ct);
+                if (thumb is not null) Add(key, thumb);
+                return thumb;
+            }
             if (IsUrl(src)) file = await DownloadAsync(src, ct);
             else file = ResolveFile(src);
             if (file is null || !File.Exists(file)) return null;

@@ -44,6 +44,7 @@ public sealed class ImageViewer
     private readonly Button _prev, _next;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(SlideSeconds) };
     private CancellationTokenSource? _cts;
+    private FramePlayer? _anim; // an animated GIF playing
     private int _index;
     private double _wheel;
     private bool _busy;
@@ -147,6 +148,8 @@ public sealed class ImageViewer
         _current = null;
         _timer.Stop();
         _cts?.Cancel();
+        _anim?.Stop();
+        _anim = null;
         var layer = Dialogs.Layer!;
         layer.Children.Remove(_frame);
         if (layer.Children.Count == 0) layer.Visibility = Visibility.Collapsed;
@@ -225,9 +228,17 @@ public sealed class ImageViewer
         BuildButtons(img);
 
         _cts?.Cancel();
+        _anim?.Stop();
+        _anim = null;
         var cts = _cts = new CancellationTokenSource();
         var (w, h) = DecodeBox();
-        if (ImageLoader.TryGetFit(img.Src, w, h) is { } hit) { Set(hit); Preload(w, h); return; }
+        if (ImageLoader.TryGetFit(img.Src, w, h) is { } hit)
+        {
+            Set(hit);
+            Preload(w, h);
+            _ = AnimateAsync(img, w, h, cts.Token);
+            return;
+        }
         _image.Source = null;
         _status.Text = ImageLoader.Placeholders ? "Image hidden" : "Loading…";
         _ = LoadAsync(img, w, h, cts.Token);
@@ -240,6 +251,17 @@ public sealed class ImageViewer
         if (bmp is null) { _status.Text = ImageLoader.Placeholders ? "Image hidden" : "This picture can't be shown — the file is missing or unreadable."; return; }
         Set(bmp);
         Preload(w, h);
+        await AnimateAsync(img, w, h, ct);
+    }
+
+    /// <summary>An animated GIF plays here: its frames are decoded once its still shows, then replace it in turn.</summary>
+    private async Task AnimateAsync(ViewerImage img, int w, int h, CancellationToken ct)
+    {
+        if (!ImageLoader.IsGif(img.Src)) return;
+        var anim = await ImageLoader.LoadAnimationAsync(img.Src, w, h, fit: true, ct);
+        if (anim is null || ct.IsCancellationRequested || _current != this) return;
+        _anim?.Stop();
+        _anim = FramePlayer.Play(anim, f => _image.Source = f);
     }
 
     private void Set(BitmapSource bmp)

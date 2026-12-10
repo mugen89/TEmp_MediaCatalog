@@ -14,7 +14,27 @@ namespace BasicMedia.Desktop.Controls;
 public sealed class CoverView : FrameworkElement
 {
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(nameof(Source), typeof(string), typeof(CoverView),
-        new FrameworkPropertyMetadata(null, (d, _) => ((CoverView)d).Reload()));
+        new FrameworkPropertyMetadata(null, (d, _) =>
+        {
+            var c = (CoverView)d;
+            c.Reload();
+            if (c.Playing) c.Replay();
+        }));
+    /// <summary>
+    /// Plays while true (bound to the mouse being over a tile): the pictures of <see cref="Frames"/> in turn, else an
+    /// animated GIF's own frames. Stopped, the still shows again.
+    /// </summary>
+    public static readonly DependencyProperty PlayingProperty = DependencyProperty.Register(nameof(Playing), typeof(bool), typeof(CoverView),
+        new FrameworkPropertyMetadata(false, (d, _) => ((CoverView)d).Replay()));
+    /// <summary>Pictures shown in turn while <see cref="Playing"/>: a clip's screenshots, in time order, like a glimpse of it.</summary>
+    public static readonly DependencyProperty FramesProperty = DependencyProperty.Register(nameof(Frames), typeof(IReadOnlyList<string>), typeof(CoverView),
+        new FrameworkPropertyMetadata(null, (d, _) =>
+        {
+            var c = (CoverView)d;
+            if (c.Playing) c.Replay();
+        }));
+    public bool Playing { get => (bool)GetValue(PlayingProperty); set => SetValue(PlayingProperty, value); }
+    public IReadOnlyList<string>? Frames { get => (IReadOnlyList<string>?)GetValue(FramesProperty); set => SetValue(FramesProperty, value); }
     public static readonly DependencyProperty FallbackProperty = DependencyProperty.Register(nameof(Fallback), typeof(Brush), typeof(CoverView),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(nameof(Radius), typeof(double), typeof(CoverView),
@@ -58,11 +78,24 @@ public sealed class CoverView : FrameworkElement
     private string? _loadedFor;
     private Size _loadedSize;
     private CancellationTokenSource? _cts;
+    // playing: the frame drawn instead of the still, what moves it on, and what stops its loads
+    private BitmapSource? _frame;
+    private FramePlayer? _player;
+    private CancellationTokenSource? _playCts;
 
     public CoverView()
     {
-        Loaded += (_, _) => Reload();
-        Unloaded += (_, _) => { _cts?.Cancel(); _cts = null; };
+        Loaded += (_, _) =>
+        {
+            Reload();
+            if (Playing) Replay();
+        };
+        Unloaded += (_, _) =>
+        {
+            _cts?.Cancel();
+            _cts = null;
+            StopPlaying();
+        };
         SizeChanged += (_, e) =>
         {
             if (_img is not null && (e.NewSize.Width > _loadedSize.Width * 1.35 || e.NewSize.Height > _loadedSize.Height * 1.35)) Reload(force: true);
@@ -100,22 +133,92 @@ public sealed class CoverView : FrameworkElement
         InvalidateVisual();
     }
 
+    // ---- playing (a clip's screenshots in turn, or a GIF's frames) ---------------------------------------
+
+    /// <summary>Start or stop playing for the current <see cref="Playing"/>, <see cref="Frames"/> and source.</summary>
+    private void Replay()
+    {
+        StopPlaying();
+        if (!Playing || !IsLoaded || ImageLoader.Placeholders) return;
+        var (w, h) = PixelSize();
+        var cts = _playCts = new CancellationTokenSource();
+        if (Frames is { Count: > 0 } frames)
+        {
+            var list = frames.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var still = Source is { Length: > 0 } s ? list.FindIndex(f => string.Equals(f, s, StringComparison.OrdinalIgnoreCase)) : -1;
+            if (still >= 0)
+            {
+                // the still is one of them (a screenshot made the cover): from the one after it, round to it again
+                if (list.Count < 2) return;
+                list = [.. list.Skip(still + 1), .. list.Take(still + 1)];
+            }
+            else if (Source is { Length: > 0 } cover && list.Count > 0) list.Add(cover); // the still takes its turn too
+            if (list.Count == 0) return;
+            foreach (var f in list.Take(2))
+                if (ImageLoader.TryGet(f, w, h) is null) _ = ImageLoader.LoadAsync(f, w, h, cts.Token);
+            // a moment first: passing over a tile on the way to another doesn't flash it
+            _player = new FramePlayer(list.Count, _ => TimeSpan.FromMilliseconds(650), i => _ = ShowFrameAsync(list, i, w, h, cts.Token), TimeSpan.FromMilliseconds(220));
+        }
+        else if (ImageLoader.IsGif(Source)) _ = PlayGifAsync(Source!, w, h, cts.Token);
+    }
+
+    private async Task ShowFrameAsync(List<string> list, int i, int w, int h, CancellationToken ct)
+    {
+        var img = ImageLoader.TryGet(list[i], w, h) ?? await ImageLoader.LoadAsync(list[i], w, h, ct);
+        if (ct.IsCancellationRequested || img is null) return;
+        _frame = img;
+        InvalidateVisual();
+        var next = list[(i + 1) % list.Count];
+        if (ImageLoader.TryGet(next, w, h) is null) _ = ImageLoader.LoadAsync(next, w, h, ct); // ready for its turn
+    }
+
+    private async Task PlayGifAsync(string src, int w, int h, CancellationToken ct)
+    {
+        var anim = await ImageLoader.LoadAnimationAsync(src, w, h, Fit, ct);
+        if (anim is null || ct.IsCancellationRequested || Source != src) return;
+        _player = FramePlayer.Play(anim, f =>
+        {
+            _frame = f;
+            InvalidateVisual();
+        });
+    }
+
+    private void StopPlaying()
+    {
+        _playCts?.Cancel();
+        _playCts = null;
+        _player?.Stop();
+        _player = null;
+        if (_frame is null) return;
+        _frame = null;
+        InvalidateVisual();
+    }
+
+    private (int W, int H) PixelSize()
+    {
+        var size = RenderSize;
+        if (size.Width < 1 && size.Height < 1) size = new Size(Width is > 0 ? Width : 240, Height is > 0 ? Height : 160);
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return ((int)Math.Ceiling(size.Width * dpi.DpiScaleX), (int)Math.Ceiling(size.Height * dpi.DpiScaleY));
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         var rect = new Rect(RenderSize);
         if (rect.Width < 1 || rect.Height < 1) return;
         var geo = Rounded(rect);
-        if (_img is not null)
+        var img = _frame ?? _img;
+        if (img is not null)
         {
             if (!Fit && !Mirror && Math.Abs(Zoom - 1) < 0.001 && Math.Abs(FocusX - 0.5) < 0.001)
             {
-                var brush = new ImageBrush(_img) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Viewbox = CropBox(_img, rect) };
+                var brush = new ImageBrush(img) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, Viewbox = CropBox(img, rect) };
                 brush.Freeze();
                 dc.DrawGeometry(brush, null, geo);
                 return;
             }
             // Fit / zoom / horizontal focus / mirror: place the image, then clip it to the rounded shape.
-            double ia = (double)_img.PixelWidth / Math.Max(1, _img.PixelHeight), ca = rect.Width / rect.Height;
+            double ia = (double)img.PixelWidth / Math.Max(1, img.PixelHeight), ca = rect.Width / rect.Height;
             double dw, dh;
             if ((ia > ca) != Fit) { dh = rect.Height; dw = dh * ia; }
             else { dw = rect.Width; dh = dw / ia; }
@@ -124,7 +227,7 @@ public sealed class CoverView : FrameworkElement
             var dest = new Rect((rect.Width - dw) * Math.Clamp(FocusX, 0, 1), (rect.Height - dh) * Math.Clamp(FocusY, 0, 1), dw, dh);
             dc.PushClip(geo);
             if (Mirror) dc.PushTransform(new ScaleTransform(-1, 1, rect.Width / 2, 0));
-            dc.DrawImage(_img, dest);
+            dc.DrawImage(img, dest);
             if (Mirror) dc.Pop();
             dc.Pop();
             return;

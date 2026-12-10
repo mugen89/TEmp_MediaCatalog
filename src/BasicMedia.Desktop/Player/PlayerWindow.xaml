@@ -26,6 +26,8 @@
                 <StackPanel Orientation="Horizontal" Margin="8,0,6,0" VerticalAlignment="Center">
                     <Button x:Name="PrevBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE892;" ToolTip="Previous (P / Ctrl+Left)" Click="Prev_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Button x:Name="NextBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE893;" ToolTip="Next (N / Ctrl+Right)" Click="Next_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <ToggleButton x:Name="QueueBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8FD;" Click="Queue_Click" Margin="2,0,0,0" Visibility="Collapsed"
+                                  ToolTip="The queue: every clip of this run; click one to play it (Ctrl+L)" WindowChrome.IsHitTestVisibleInChrome="True" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0" IsHitTestVisible="False">
                     <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.Text}" />
@@ -52,6 +54,10 @@
             </Grid>
 
             <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="Black" />
                 <Border x:Name="Message" Background="Black" Visibility="Collapsed">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
@@ -64,6 +70,67 @@
                     </StackPanel>
                 </Border>
                 <local:ShotCropper x:Name="Cropper" />
+
+                <!-- the queue, like a media player's playlist (beside the video: nothing can be drawn over the web view) -->
+                <Border x:Name="QueuePanel" Grid.Column="1" Width="320" Visibility="Collapsed" Background="{DynamicResource B.Surface}"
+                        BorderBrush="{DynamicResource B.Border}" BorderThickness="1,0,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Margin="16,12,8,8">
+                            <StackPanel Margin="0,0,40,0">
+                                <TextBlock Text="Queue" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource B.Text}" />
+                                <TextBlock x:Name="QueueHint" FontSize="11.5" Foreground="{DynamicResource B.TextMute}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Hide the queue (Ctrl+L)" Click="QueueClose_Click" HorizontalAlignment="Right" VerticalAlignment="Top" />
+                        </Grid>
+                        <TextBox x:Name="QueueSearch" Grid.Row="1" Margin="14,0,14,10" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Find in the queue"
+                                 TextChanged="QueueSearch_TextChanged" PreviewKeyDown="QueueSearch_KeyDown" />
+                        <ListBox x:Name="QueueList" Grid.Row="2" Margin="6,0,6,8" Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel"
+                                 PreviewMouseLeftButtonUp="QueueList_Click" KeyDown="QueueList_KeyDown">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Clip.Title}" ToolTipService.InitialShowDelay="900">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="num" Text="{Binding Number}" FontSize="11" Foreground="{DynamicResource B.TextMute}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="now" Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.Accent}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                        <Grid Grid.Column="1" Width="80" Height="45">
+                                            <c:CoverView Source="{Binding Clip.Thumb}" Fallback="{Binding Clip.Fallback}" Initials="{Binding Clip.FallbackGlyph}" IsIcon="True" Radius="5" />
+                                            <Border Background="#B3000000" CornerRadius="4" Padding="4,0" Margin="3" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                    Visibility="{Binding Clip.HasDuration, Converter={StaticResource Vis}}">
+                                                <TextBlock Text="{Binding Clip.DurationText}" FontSize="10" Foreground="White" />
+                                            </Border>
+                                        </Grid>
+                                        <StackPanel Grid.Column="2" Margin="10,0,4,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="title" Text="{Binding Clip.Title}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" FontSize="12.5" />
+                                            <TextBlock Text="{Binding Sub}" Foreground="{DynamicResource B.TextMute}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,1,0,0"
+                                                       Visibility="{Binding Sub, Converter={StaticResource Vis}}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                            <Setter TargetName="num" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="now" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="title" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                                            <Setter TargetName="title" Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="QueueEmpty" Grid.Row="2" Text="No clip in the queue matches." Foreground="{DynamicResource B.TextMute}" Margin="18,8" Visibility="Collapsed" />
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
     </Border>

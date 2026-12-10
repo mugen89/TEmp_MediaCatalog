@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows.Media;
 using BasicMedia.Core.Data;
 using BasicMedia.Core.Models;
+using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
@@ -38,6 +39,19 @@ public sealed partial class CatalogVM : PageVM
     public double StripSize => StripSteps[Math.Clamp(StripZoom, 0, StripZoomMax)];
     public double StripShotWidth => Math.Round(StripSize * 16 / 9);
     partial void OnStripZoomChanged(int value) => Prefs.Set("catalog.strip.zoom", value.ToString());
+
+    /// <summary>Whether the Gallery strip shows its pictures (open at first; the choice holds for every catalog).</summary>
+    [ObservableProperty] private bool _galleryOpen = Prefs.Flag("catalog.gallery.open", true);
+    /// <summary>Whether the Screenshots strip shows its pictures (closed at first; the choice holds for every catalog).</summary>
+    [ObservableProperty] private bool _shotsOpen = Prefs.Flag("catalog.shots.open", false);
+    partial void OnGalleryOpenChanged(bool value) => Prefs.Set("catalog.gallery.open", value);
+    partial void OnShotsOpenChanged(bool value) => Prefs.Set("catalog.shots.open", value);
+
+    [RelayCommand]
+    private void ToggleGallery() => GalleryOpen = !GalleryOpen;
+
+    [RelayCommand]
+    private void ToggleShots() => ShotsOpen = !ShotsOpen;
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(IsPlaylist), nameof(NavKey))]
     private Catalog? _catalog;
@@ -165,8 +179,10 @@ public sealed partial class CatalogVM : PageVM
             if (cat is null) return default;
             var clips = Lib.Clips.ForCatalog(id);
             var missing = clips.Where(c => !c.IsWeb && c.Path is not null && !File.Exists(c.Path)).Select(c => c.Id).ToHashSet();
+            var shots = Lib.Clips.CatalogScreenshots(id).GroupBy(s => s.ItemId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.OrderBy(s => s.T).Select(s => s.Path).ToList());
             return (cat, clips, missing, Lib.Catalogs.Sections(id), Lib.Catalogs.Gallery(id), Lib.Catalogs.Journal(id),
-                Lib.Catalogs.TagsOf(id), Lib.Categories.ForProfile(cat.ProfileId), Lib.Catalogs.EffectivePageStyle(id));
+                Lib.Catalogs.TagsOf(id), Lib.Categories.ForProfile(cat.ProfileId), Lib.Catalogs.EffectivePageStyle(id), shots);
         });
         if (data.cat is null) { Shell.Toast("This catalog no longer exists.", "error"); Shell.BackCommand.Execute(null); return; }
 
@@ -203,7 +219,7 @@ public sealed partial class CatalogVM : PageVM
         HideWatched = V("hideWatched") == "true";
 
         _sections = data.Item4;
-        _all = data.clips.Select(c => new ClipVM(c) { IsMissing = data.missing.Contains(c.Id) }).ToList();
+        _all = data.clips.Select(c => new ClipVM(c) { IsMissing = data.missing.Contains(c.Id), ShotPaths = data.shots.GetValueOrDefault(c.Id) ?? [] }).ToList();
         _loading = false;
         Rebuild();
         PickSpotlight(keep: true);
@@ -945,12 +961,55 @@ public sealed partial class CatalogVM : PageVM
     [RelayCommand]
     private async Task AddLink()
     {
-        var url = (await Dialogs.Prompt("Add a link", "Video page URL", ok: "Add", placeholder: "https://…") ?? "").Trim();
-        if (url.Length == 0) return;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https")) { Shell.Toast("That is not a web address.", "error"); return; }
-        var wid = Lib.Web.Add(ProfileId, url);
-        Lib.Clips.AddWebItems(Id, [wid]);
+        var text = await Dialogs.Prompt("Add a link", "Video page URL", ok: "Add", placeholder: "https://…");
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var links = LinkParser.Extract(text);
+        if (links.Count == 0) { Shell.Toast("That is not a web address.", "error"); return; }
+        await AddLinks(links);
+    }
+
+    /// <summary>Paste any text (a list, a chat, notes, a page's source): every http(s) link in it becomes a clip, once.</summary>
+    [RelayCommand]
+    private async Task PasteLinks()
+    {
+        var text = await Dialogs.Prompt("Add many links", "Text with links", null, "Add links", multiline: true,
+            placeholder: "Paste anything: a list, a chat, notes, a page's source… Every http(s) link in it is added once, in order.");
+        if (text is null) return;
+        var links = LinkParser.Extract(text);
+        if (links.Count == 0) { Shell.Toast("No links found in that text", "error"); return; }
+        await AddLinks(links);
+    }
+
+    /// <summary>
+    /// Makes clips of links, in the order given, after the others (in a series: in the season shown). Links new to the
+    /// library join it as on the Web links page (its Inbox) and their pages are read for title and picture; links this
+    /// catalog has already are left out. Can be undone.
+    /// </summary>
+    public async Task AddLinks(IReadOnlyList<string> links)
+    {
+        var (pid, id) = (ProfileId, Id);
+        long? section = Season?.Id is long sid && IsSeries ? sid : null;
+        var (fresh, ids, made) = await Task.Run(() =>
+        {
+            var (added, _) = Lib.Web.AddMany(pid, links);
+            var all = Lib.Web.IdsOf(pid, links);
+            return (added, all, Lib.Clips.AssignWebItems(id, all, section));
+        });
+        LinkProber.Probe(fresh);
         await ActivateAsync();
+        var here = ids.Count - made.Count;
+        if (made.Count == 0)
+        {
+            Shell.Toast(ids.Count == 1 ? "That link is here already" : $"All {ids.Count:N0} links are here already");
+            return;
+        }
+        var note = here == 0 ? "" : $", {LinkActions.Count(here, "was", "were")} here already";
+        Shell.Toast($"Added {LinkActions.Count(made.Count, "link", "links")}{note}", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => Lib.Clips.Delete(made));
+            await ActivateAsync();
+            Shell.Toast("Taken back out", "ok");
+        });
     }
 
     [RelayCommand] private void SelectAll() { foreach (var c in FlatClips) c.IsSelected = true; UpdateSelection(); }

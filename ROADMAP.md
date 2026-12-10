@@ -11,6 +11,15 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New since 0.6.0 (not released yet)
+
+- Folders: shelves as in the web app (Inbox, Video, Video 2, Dump, All), tiles with Windows thumbnails, a Location
+  column, sub-folders, and the File into… strip.
+- A catalog's Gallery and Screenshots strips fold away (Screenshots starts folded).
+- Paste a list of links into a catalog.
+- Animated GIFs play; a clip's screenshots play as a preview on hover.
+- The player's queue panel: jump to a clip, find one by title.
+
 ## New in 0.6.0
 
 - Field sets: named lists of catalog details, a default set, and a set per catalog.
@@ -42,7 +51,7 @@ A possible order:
 4. **Home shelves and activity** (M, web app, groundwork).
 5. **Undo the last ranking pick or tournament result** (S).
 6. **Relink missing files** (M). The next step after the clean-up: find moved files instead of forgetting them.
-7. **Queue panel in the player** (M).
+7. **Reorder and remove in the player's queue** (S).
 8. **Scheduled backups and Restore** (M).
 9. **Release automation** (S).
 10. **Core tests** (M).
@@ -103,7 +112,8 @@ A possible order:
 
 ## Playlists and the queue
 
-- **Queue panel** (M). The player's queue beside the video, to reorder, remove and jump.
+- **Reorder and remove in the queue panel** (S). The panel jumps and finds; dragging to reorder and removing a clip
+  come next.
 - **Play next, add to queue** (S). From any clip's menu.
 - **Shuffle and repeat** (S, web app). Shuffle, repeat one and repeat all for the queue.
 - **Smart playlists** (M). They fill themselves from rules: catalog, tag, rating, watched, duration.

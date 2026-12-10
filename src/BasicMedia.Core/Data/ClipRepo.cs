@@ -112,8 +112,11 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
         return n;
     });
 
-    /// <summary>File links into a catalog, skipping links it already has. Returns the new clips' ids (for undo).</summary>
-    public List<long> AssignWebItems(long catalogId, IReadOnlyCollection<long> webItemIds) => db.Tx((c, t) =>
+    /// <summary>
+    /// File links into a catalog, skipping links it already has, at its end (in a section when given). Returns the new
+    /// clips' ids (for undo).
+    /// </summary>
+    public List<long> AssignWebItems(long catalogId, IReadOnlyCollection<long> webItemIds, long? sectionId = null) => db.Tx((c, t) =>
     {
         var have = c.Query<long>("SELECT web_item_id FROM items WHERE catalog_id=@catalogId AND web_item_id IN @webItemIds",
             new { catalogId, webItemIds }, t).ToHashSet();
@@ -126,9 +129,9 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
             var url = c.ExecuteScalar<string?>("SELECT url FROM web_items WHERE id=@wid", new { wid }, t);
             if (url is null) continue;
             added.Add(c.ExecuteScalar<long>("""
-                INSERT INTO items(catalog_id, position, source_type, web_item_id, url, added_at)
-                VALUES(@catalogId, @pos, 'url', @wid, @url, @now) RETURNING id
-                """, new { catalogId, pos = ++pos, wid, url, now }, t));
+                INSERT INTO items(catalog_id, position, source_type, web_item_id, url, section_id, added_at)
+                VALUES(@catalogId, @pos, 'url', @wid, @url, @sectionId, @now) RETURNING id
+                """, new { catalogId, pos = ++pos, wid, url, sectionId, now }, t));
         }
         if (added.Count > 0) c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now }, t);
         return added;

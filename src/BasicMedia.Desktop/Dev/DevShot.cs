@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BasicMedia.Core.Models;
 using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
 using BasicMedia.Desktop.ViewModels;
@@ -28,7 +29,8 @@ public static class DevShot
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
                                      "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
-                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear";
+                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear," +
+                                     "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -53,7 +55,7 @@ public static class DevShot
             {
                 try
                 {
-                    if (shot == "player") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-player.png"), theme)); continue; }
+                    if (shot is "player" or "player-queue") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-queue")); continue; }
                     if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
                     if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
@@ -89,7 +91,8 @@ public static class DevShot
     /// Plays <c>--play</c> (a link or a file) in the real player window, off screen and muted, waits <c>--wait</c>
     /// seconds, then saves the window. The log line says how it played, what was blocked and what the page shows.
     /// </summary>
-    private static async Task<string> PlayerShot(StartupArgs args, string file, string theme)
+    /// <param name="queue">Six clips of the file, from the third: the queue panel shows them.</param>
+    private static async Task<string> PlayerShot(StartupArgs args, string file, string theme, bool queue = false)
     {
         if (args.Play is not { Length: > 0 } target) return "skip player: give --play <link or file>";
         ThemeManager.Apply(theme);
@@ -102,7 +105,16 @@ public static class DevShot
             Url = isFile ? null : target,
             Title = isFile ? Path.GetFileName(target) : "Player test",
         };
-        PlayerWindow.Play([new ClipVM(clip)], 0, null);
+        if (queue)
+        {
+            var clips = Enumerable.Range(1, 6).Select(i => new ClipVM(new Clip
+            {
+                Id = 0, SourceType = clip.SourceType, Path = clip.Path, Url = clip.Url, Title = $"Queue test {i}", Duration = 60 * i,
+            })).ToList();
+            Prefs.Set("player.queue", true);
+            PlayerWindow.Play(clips, 2, null);
+        }
+        else PlayerWindow.Play([new ClipVM(clip)], 0, null);
         await Task.Delay(TimeSpan.FromSeconds(args.Wait));
         return PlayerWindow.Instance is { } pw ? $"ok   {file} | {await pw.DevCaptureAsync(file)}" : "fail player: no window";
     }
@@ -261,6 +273,13 @@ public static class DevShot
         "settings-missing" => ("settings", "maint-missing"),
         "dump-delete" => ("dump", "dump-delete"),
         "dump-deleted" => ("dump", "dump-deleted"),
+        "folders-tiles" => ("folders", "folders-tiles"),
+        "folders-strip" => ("folders", "folders-strip"),
+        "folders-moved" => ("folders", "folders-moved"),
+        "catalog-strips" => ("catalog-general", "catalog-strips"),
+        "catalog-links" => ("catalog-general", "catalog-links"),
+        "clip-hover" => ("catalog-general", "clip-hover"),
+        "gallery-gif" => ("catalog-general", "gallery-gif"),
         _ => (shot, null),
     };
 
@@ -443,7 +462,124 @@ public static class DevShot
             case "shots-zoom" when page is ScreenshotsVM s:
                 s.Zoom = 7;
                 return $"zoom {s.Zoom}: tiles from {s.TileWidth}px";
-            case "catalog-shots" when page is CatalogVM c:
+            case "folders-tiles" when page is FoldersVM f && f.Selected is { } folder:
+            {
+                // scan again (files may have been put in the folder under --data), then every shelf as tiles
+                await f.ScanCommand.ExecuteAsync(folder);
+                for (var i = 0; i < 60 && f.AllCount == 0; i++) await Task.Delay(50);
+                f.Shelf = "all";
+                f.Sort = "largest"; // files with content first: Windows has thumbnails of those
+                f.Layout = "grid";
+                await Task.Delay(2500); // Windows' thumbnails come in
+                return $"{f.Files.Count} files: inbox {f.InboxCount}, video {f.VideoCount}, video 2 {f.Video2Count}, dump {f.DumpCount}; {f.Size} tiles; {f.Status}";
+            }
+            case "folders-strip" when page is FoldersVM f && f.Selected is not null:
+            {
+                for (var i = 0; i < 60 && f.AllCount == 0; i++) await Task.Delay(50);
+                f.Layout = "list";
+                f.Shelf = "all";
+                f.ShowStrip = true;
+                await Task.Delay(400);
+                if (Find<System.Windows.Controls.ListBox>(Application.Current.MainWindow, l => l.Name == "List" && ReferenceEquals(l.DataContext, f)) is not { } list) return null;
+                foreach (var x in f.Files.Where(x => !x.IsImage).Take(3)) list.SelectedItems.Add(x);
+                await Task.Delay(1200);
+                return $"{f.SelectedCount} selected ({f.AssignNoun}); strip: {f.Assign.Rows.Count} rows, in {f.Membership().Count} catalogs";
+            }
+            case "folders-moved" when page is FoldersVM f && f.Selected is not null:
+            {
+                for (var i = 0; i < 60 && f.AllCount == 0; i++) await Task.Delay(50);
+                f.Layout = "list";
+                f.Shelf = FileShelves.Inbox;
+                string Counts() => $"inbox {f.InboxCount}, video {f.VideoCount}, video 2 {f.Video2Count}, dump {f.DumpCount}, shown {f.Files.Count}";
+                var before = Counts();
+                var pick = f.Files.Take(3).ToList();
+                var paths = pick.Select(p => p.File.Path).ToList();
+                await f.MoveTo(pick, FileShelves.Video);
+                var moved = $"{Counts()}; video marks {App.Lib.Dump.MarksOf(paths).Count(m => m.Bucket == FileShelves.Video)}";
+                if (shell.Toasts.LastOrDefault(t => t.HasAction) is { } toast) await toast.Action!();
+                var undone = $"{Counts()}; marks {App.Lib.Dump.MarksOf(paths).Count}";
+                await f.MoveTo(pick.Take(2).ToList(), FileShelves.Dump);
+                await Task.Delay(300);
+                return $"before: {before} | 3 to Video: {moved} | undo: {undone} | 2 to the Dump: {Counts()}; the Dump page has {App.Lib.Dump.Files(shell.Profile!.Id).Count} files";
+            }
+            case "catalog-links" when page is CatalogVM c:
+            {
+                // links pasted in any text: each once, in order, at the end; a second paste adds nothing; Undo takes them out
+                for (var i = 0; i < 60 && c.Catalog is null; i++) await Task.Delay(50);
+                var text = "Tonight's list:\n1. https://example.com/watch/harbor-lights\n2) https://example.org/v/night-ferry, then (https://example.net/clip/last-tram).\n"
+                           + "Again: https://example.com/watch/harbor-lights";
+                var links = Core.Web.LinkParser.Extract(text);
+                int Count() => App.Lib.Clips.ForCatalog(c.Id).Count;
+                var before = Count();
+                await c.AddLinks(links);
+                var added = Count();
+                var inOrder = App.Lib.Clips.ForCatalog(c.Id).OrderBy(x => x.Position).TakeLast(links.Count).Select(x => x.Url).SequenceEqual(links);
+                var undo = shell.Toasts.LastOrDefault(t => t.HasAction);
+                await c.AddLinks(links);
+                var again = Count();
+                if (undo is not null) await undo.Action!();
+                var undone = Count();
+                await c.AddLinks(links.Take(2).ToList());
+                await Task.Delay(300);
+                if (Find<System.Windows.Controls.ScrollViewer>(Application.Current.MainWindow, v => ReferenceEquals(v.DataContext, c) && v.ScrollableHeight > 0) is { } sv) sv.ScrollToEnd();
+                await Task.Delay(300);
+                return $"{links.Count} links in the text; clips {before} -> {added} (in order: {inOrder}); same paste again -> {again}; undo -> {undone}; 2 again -> {Count()}";
+            }
+            case "clip-hover" when page is CatalogVM c:
+            {
+                // the catalog with the most screenshots; the picture of a clip with several plays them in turn while hovered
+                c = await MostShots(shell, c);
+                var main = Application.Current.MainWindow;
+                if (Find<CoverView>(main, v => v.DataContext is ClipVM { ShotPaths.Count: > 1 } && v.IsVisible) is not { } cover) return null;
+                cover.BringIntoView();
+                await Task.Delay(400);
+                var still = Fingerprint(cover);
+                cover.Playing = true; // as the mouse would
+                await Task.Delay(600);
+                var one = Fingerprint(cover);
+                await Task.Delay(700);
+                var two = Fingerprint(cover);
+                var n = ((ClipVM)cover.DataContext).ShotPaths.Count;
+                return $"{n} screenshots: still {still}, playing {one}, then {two} ({(still != one && one != two ? "plays" : "DOES NOT PLAY")})";
+            }
+            case "gallery-gif" when page is CatalogVM c:
+            {
+                // a GIF (--play) added to the gallery: its frames, and its picture playing while hovered
+                if (App.Args.Play is not { } gif || !ImageLoader.IsGif(gif) || !File.Exists(gif)) return null;
+                for (var i = 0; i < 80 && c.Catalog is null; i++) await Task.Delay(50);
+                if (App.Lib.Catalogs.AddImages(c.Id, [gif]).FirstOrDefault()?.Path is not { } src) return null;
+                c.GalleryOpen = true;
+                await c.ActivateAsync();
+                await Task.Delay(500);
+                var anim = await ImageLoader.LoadAnimationAsync(src, 320, 180);
+                // every frame at its own size, to compare with another decoder: <out>\gif-<name>-NN.png and the delays
+                var native = await ImageLoader.LoadAnimationAsync(src, 0, 0);
+                if (native is not null && App.Args.DevShot is { } outDir)
+                {
+                    for (var i = 0; i < native.Frames.Count; i++)
+                    {
+                        var enc = new PngBitmapEncoder();
+                        enc.Frames.Add(BitmapFrame.Create(native.Frames[i]));
+                        using var fs = File.Create(Path.Combine(outDir, $"gif-{Path.GetFileNameWithoutExtension(gif)}-{i:00}.png"));
+                        enc.Save(fs);
+                    }
+                    File.WriteAllText(Path.Combine(outDir, $"gif-{Path.GetFileNameWithoutExtension(gif)}-delays.txt"),
+                        string.Join(",", native.Delays.Select(d => d.TotalMilliseconds.ToString(CultureInfo.InvariantCulture))));
+                }
+                if (Find<CoverView>(Application.Current.MainWindow, v => v.Source == src && v.IsVisible) is not { } cover)
+                    return $"{native?.Frames.Count ?? 0} frames; its tile is not on the page";
+                cover.BringIntoView();
+                await Task.Delay(400);
+                var still = Fingerprint(cover);
+                cover.Playing = true;
+                await Task.Delay(700);
+                var one = Fingerprint(cover);
+                await Task.Delay(330);
+                var two = Fingerprint(cover);
+                return $"{anim?.Frames.Count ?? 0} frames over {anim?.Delays.Sum(d => d.TotalMilliseconds) ?? 0:0} ms, {anim?.Frames[0].PixelWidth}x{anim?.Frames[0].PixelHeight}; "
+                       + $"still {still}, playing {one}, then {two} ({(still != one && one != two ? "plays" : "DOES NOT PLAY")})";
+            }
+            case "catalog-shots" or "catalog-strips" when page is CatalogVM c:
             {
                 // the catalog with the most screenshots, scrolled to its Gallery and Screenshots strips
                 var best = App.Lib.Clips.ProfileScreenshots(shell.Profile!.Id).Where(s => s.CatalogId is not null)
@@ -454,12 +590,13 @@ public static class DevShot
                     shell.Go(c);
                 }
                 for (var i = 0; i < 80 && !(c.Catalog is not null && c.Shots.IsLoaded); i++) await Task.Delay(50);
+                if (extra == "catalog-strips") (c.GalleryOpen, c.ShotsOpen) = (false, true); // the other way round from the start
                 await Task.Delay(400);
                 var main = Application.Current.MainWindow;
                 if (Find<System.Windows.Controls.ContentPresenter>(main, cp => cp.Content is PageRow { Kind: "gallery" } r && ReferenceEquals(r.Page, c)) is { } row
                     && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, c) && v.ScrollableHeight > 0) is { } sv)
                     sv.ScrollToVerticalOffset(sv.VerticalOffset + row.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 8);
-                return $"{c.Shots.Count} screenshots, {c.Gallery.Count} pictures, strip zoom {c.StripZoom}";
+                return $"{c.Shots.Count} screenshots ({(c.ShotsOpen ? "open" : "closed")}), {c.Gallery.Count} pictures ({(c.GalleryOpen ? "open" : "closed")}), strip zoom {c.StripZoom}";
             }
             case "home-counts" when page is HomeVM h:
             {
@@ -587,6 +724,34 @@ public static class DevShot
         for (var i = 0; i < 4; i++) await w.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         await Task.Delay(150);
         w.UpdateLayout();
+    }
+
+    /// <summary>The catalog with the most screenshots (opened when it isn't the one shown), loaded.</summary>
+    private static async Task<CatalogVM> MostShots(ShellVM shell, CatalogVM c)
+    {
+        var best = App.Lib.Clips.ProfileScreenshots(shell.Profile!.Id).Where(s => s.CatalogId is not null)
+            .GroupBy(s => s.CatalogId!.Value).OrderByDescending(x => x.Count()).FirstOrDefault();
+        if (best is not null && best.Key != c.Id)
+        {
+            c = new CatalogVM(best.Key);
+            shell.Go(c);
+        }
+        for (var i = 0; i < 80 && !(c.Catalog is not null && c.Shots.IsLoaded); i++) await Task.Delay(50);
+        await Task.Delay(400);
+        return c;
+    }
+
+    /// <summary>A short hash of what an element shows now (to tell whether a picture changed).</summary>
+    private static string Fingerprint(FrameworkElement e)
+    {
+        int w = Math.Max(1, (int)Math.Ceiling(e.ActualWidth)), h = Math.Max(1, (int)Math.Ceiling(e.ActualHeight));
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(e);
+        var px = new byte[w * h * 4];
+        rtb.CopyPixels(px, w * 4, 0);
+        var hash = 2166136261u;
+        foreach (var b in px) hash = (hash ^ b) * 16777619u;
+        return hash.ToString("x8");
     }
 
     private static void Save(Window window, string file)
