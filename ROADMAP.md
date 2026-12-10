@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## Unreleased
+## New in 0.8.0
 
 - The About card is made of pieces: facts in a grid (Born with the age, Country, Website…), long text under its own
   heading, and the description. Pieces of one catalog (+ on the card, or `Name: value` lines in Edit the About),
