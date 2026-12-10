@@ -646,6 +646,74 @@ public sealed partial class CatalogVM : PageVM
     }
 
     /// <summary>Pick image files, copy them into the gallery and return them.</summary>
+    // ---- drag and drop ----------------------------------------------------------------------------
+
+    /// <summary>Image files dropped from Explorer: into the gallery; with <paramref name="useAs"/> "cover" or "backdrop" the first one becomes that.</summary>
+    public void DropImages(IReadOnlyList<string> files, string? useAs = null)
+    {
+        var added = Lib.Catalogs.AddImages(Id, files);
+        foreach (var g in added) Gallery.Add(g);
+        if (added.Count > 0 && useAs == "cover") SetCover(added[0].Path);
+        else if (added.Count > 0 && useAs == "backdrop") SetBackdrop(added[0].Path);
+        NotifyHero();
+        Shell.Toast(useAs is null ? $"Added {LinkActions.Count(added.Count, "picture", "pictures")} to the gallery" : $"New {useAs} set", "ok");
+    }
+
+    /// <summary>Media files dropped from Explorer: new clips, in <paramref name="section"/> (or the current season of a series).</summary>
+    public async Task DropMediaAsync(IReadOnlyList<string> files, SectionGroup? section)
+    {
+        var sid = section?.Section?.Id ?? (IsSeries ? Season?.Section?.Id : null);
+        var n = Lib.Clips.AddFiles(Id, files, sid);
+        await ActivateAsync();
+        Shell.Toast(section?.Section is { } s ? $"Added {LinkActions.Count(n, "file", "files")} to “{s.Name}”" : $"Added {LinkActions.Count(n, "file", "files")}", "ok");
+    }
+
+    /// <summary>A file dropped on a file clip: the clip now plays that file (undo from the toast).</summary>
+    public async Task RelinkAsync(ClipVM clip, string file)
+    {
+        var old = Lib.Clips.Relink(clip.Id, file);
+        await ActivateAsync();
+        Shell.Toast($"“{clip.Title}” now plays {Path.GetFileName(file)}", "ok", "Undo", async () =>
+        {
+            if (old is not null) Lib.Clips.Relink(clip.Id, old);
+            await ActivateAsync();
+        });
+    }
+
+    /// <summary>
+    /// Clips dragged onto another clip: they go just before it, into its section. Positions only change in Manual
+    /// order (other sorts just move them to the section).
+    /// </summary>
+    public void DropClips(IReadOnlyList<ClipVM> moving, ClipVM? before, SectionGroup? section)
+    {
+        if (moving.Count == 0) return;
+        var target = before?.SectionId ?? section?.Section?.Id;
+        var toSection = before is not null || section is not null;
+        if (toSection && moving.Any(c => c.SectionId != target))
+            Lib.Clips.Bulk(moving.Select(c => c.Id).ToList(), new ClipPatch { SetSection = true, SectionId = target });
+        if (before is not null && ClipSort == "position" && !moving.Contains(before))
+        {
+            var ordered = _all.OrderBy(x => x.Clip.Position).ThenBy(x => x.Id).Where(x => !moving.Contains(x)).ToList();
+            var at = ordered.IndexOf(before);
+            ordered.InsertRange(at < 0 ? ordered.Count : at, moving.OrderBy(x => x.Clip.Position));
+            Lib.Clips.Reorder(Id, ordered.Select(x => x.Id).ToList());
+        }
+        else if (before is not null && ClipSort != "position")
+            Shell.Toast("Switch the sort to Manual order to place clips by dragging");
+        _ = ActivateAsync();
+    }
+
+    /// <summary>A section dragged onto another: it goes just before it.</summary>
+    public async Task DropSection(SectionGroup moving, SectionGroup before)
+    {
+        if (moving.Section is null || before.Section is null || moving == before) return;
+        var ids = _sections.Select(s => s.Id).Where(x => x != moving.Section.Id).ToList();
+        var at = ids.IndexOf(before.Section.Id);
+        ids.Insert(at < 0 ? ids.Count : at, moving.Section.Id);
+        Lib.Catalogs.ReorderSections(ids);
+        await ActivateAsync();
+    }
+
     public List<GalleryImage> PickImages(bool multi = true)
     {
         var dlg = new OpenFileDialog

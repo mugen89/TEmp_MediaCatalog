@@ -12,6 +12,25 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
   ratings, favorites, watched state with resume, a journal and a spotlight. Links wear a red frame and a red badge so
   they stand apart from files (amber when the page is gone), here, on the Dump and on Home.
+- **Catalog name.** Select the name with the mouse to copy part of it, or use the copy button (Ctrl+Shift+C) for the
+  whole name; rename with the button next to it, F2 or a double-click.
+- **Field sets.** Named lists of details for catalogs (for example *Person*: Name, Born, Country, Website, Biography),
+  as many fields as you like, each with a type (text, long text, number, date, link, choice) and a wide layout for
+  long text. Make as many sets as you need, mark one as the default, and switch a catalog to another set from its
+  Details card (or Settings › Profile › **Field sets…**). Values are kept by field, so switching sets loses nothing.
+  A category's own field list still works for catalogs that choose no set.
+- **Backdrop.** Small to XXL or a custom height in pixels; fill the banner (crop) or show the whole picture with a
+  blurred copy or a solid color around it; zoom, horizontal and vertical position, mirror, darken, blur, the shade
+  under the title, and where the title sits. Changes preview live.
+- **Picture editing.** Crop (free or a fixed ratio), rotate and mirror gallery pictures, covers and backdrops: **Edit…**
+  in the picture viewer, or **Edit image…** in the backdrop settings. Saving replaces the picture everywhere it is used.
+- **Drag and drop on a catalog page.** Drop video files from Explorer onto the page, a section or next to a clip to add
+  them there; drop one file on a file clip to relink it (undo from the message); drop pictures on the cover or the
+  backdrop to use them, anywhere else to add them to the gallery. Drag clips onto a clip to put them before it
+  (Manual order) or onto a section header to move them there, and drag a section header onto another to reorder.
+- **Keyboard shortcuts.** F1 lists them all. Settings › Keyboard changes them: going to pages (Ctrl+1–9), the catalog
+  page (play, shuffle, rename, details, backdrop…), the player window and the player's own keys (play/pause, seek,
+  volume, next, screenshot…).
 - **Catalog filters** on Home: category, tags, favorites, rating, and how many clips or gallery images a catalog has
   (none, 1–4, 5–9, 10–24, 25–49, 50 or more). Sort by most or fewest items or images too.
 - **Continue watching** on Home: clips you are partway through. **Clear** empties the strip, and right-click takes one
@@ -62,7 +81,8 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
-  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**). **Delete**
+  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**). **Clear Dump** takes everything off
+  it at once: links go back to the Inbox, files stay on disk and clips already in catalogs are kept (undo from the message). **Delete**
   takes links and files out of the library, with the catalog clips that play them; files stay on disk unless you tick
   **Also send the file(s) to the Recycle Bin**.
 - **File into… strip.** A panel on the right of the Gallery, the Dump and Web links: pick where the selection goes.
@@ -100,8 +120,10 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   out of the library. Files on a drive that isn't connected are left alone, and a copy of the library is saved first.
 - **Developer tools** (Settings): **Remove all files…** takes every file out of the library (file clips, the Dump's
   files and, if you tick it, the folder list) in all profiles, to connect files again from scratch. Links stay, files on
-  disk are not touched, and a copy of the library is saved in `Data\backups` first. **Encrypt pictures** encrypts the
+  disk are not touched, and a copy of the library is saved in `Data\backups` first. **Reset rankings…** wipes every ELO score and/or every tournament in all profiles
+  (star ratings stay; a copy of the library is saved first). **Encrypt pictures** encrypts the
   pictures added before encryption existed (each one is checked before it replaces the original).
+- **Fullscreen covers the whole screen**, taskbar included, so the player's timeline can always be reached.
 - **Updates from GitHub Releases.** Each package is verified with SHA-256, and a failed install rolls back.
 
 ## Install

@@ -84,6 +84,16 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
         return n;
     });
 
+    /// <summary>Point a file clip at another file (it moved, or it was connected to the wrong one). Returns the old path.</summary>
+    public string? Relink(long itemId, string file)
+    {
+        var full = Path.GetFullPath(file);
+        using var c = db.Open();
+        var old = c.ExecuteScalar<string?>("SELECT path FROM items WHERE id=@itemId", new { itemId });
+        c.Execute("UPDATE items SET path=@full, source_type='file' WHERE id=@itemId AND web_item_id IS NULL", new { itemId, full });
+        return old;
+    }
+
     public int AddWebItems(long catalogId, IEnumerable<long> webItemIds, long? sectionId = null) => db.Tx((c, t) =>
     {
         var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);

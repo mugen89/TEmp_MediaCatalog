@@ -49,6 +49,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     and `file_marks.profile_id` (dumped files belong to a profile).
   - Schema v3: `items.continue_hidden` (taken off Continue watching; any progress save clears it). v1–v2 shipped in
     0.3.0, so new columns need a new step.
+  - Schema v4: `field_sets` (named `FieldDef` lists per profile, one `is_default`) and `catalogs.field_set_id`.
+    `FieldSetRepo.Effective(catalog)`: the catalog's set, else its category's `fields`, else the profile's default set.
+    Values stay in `catalogs.fields` by key whatever the set. `FieldDef` has `options` (choice), `wide`, `hideEmpty`.
+  - `CatalogRepo.ReplaceAssetWithEdit`: the picture editor's save. It writes a new sealed `-edit` file and repoints every
+    row (gallery, covers, backdrops, sections, clips, profiles, screenshots), so no cached thumbnail of the old file shows.
+  - `TournamentRepo.ResetRankings` (Settings › Developer tools): ELO back to 1000 / 0 matches, and/or every tournament.
+  - `ClipRepo.Relink`: point a file clip at another file (catalog page drop).
   - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
     tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
     `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals and before a delete that
@@ -190,6 +197,19 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.zoom`, `catalog.strip.zoom`, `grid.*`, `web.layout`, `web.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
     `assign.*`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
+  - `KeyMap`: every customizable shortcut (`KeyAction`: id, group, label, default; kind `App` = WPF gesture string
+    "Ctrl+Shift+C" from `Key.ToString()`, kind `Player` = one browser `e.key` for `player.html`), user keys in the setting
+    `keys.map`. `ShellWindow.OnKey` runs the Anywhere and Catalog page groups; `PlayerWindow`/`GridWindow` read `pw.*`;
+    the player page gets its map in every `load` message (`keys`) and a `keys` message on change. `KeySheet` is F1,
+    `KeyEditor` the rebinding dialog (captures on `Dialogs.Layer` so the dialog's Esc/Enter don't fire). New page
+    shortcuts go in `KeyMap.Actions` (or `KeyMap.Fixed` when not rebindable), never as raw `Key` checks.
+  - `FullscreenHelper`: true fullscreen for `WindowChrome` windows (monitor rect + topmost while active); a maximized
+    chrome window stops at the work area and the taskbar covers the player's timeline.
+  - `Controls/ImageEditor`: crop / rotate / mirror on the full-size picture with undo; `CoverView` has `FocusX`, `Zoom`,
+    `Fit` and `Mirror` (the backdrop's options; defaults draw exactly as before).
+  - Catalog page drag and drop (`CatalogView` code-behind): drop targets are found by walking up to a `ClipVM` or
+    `SectionGroup` DataContext, or a `Tag="drop:cover|backdrop|gallery"` element; internal drags use the formats
+    `bm.catalog.clips` / `bm.catalog.section`.
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
 
 ## Updater contract

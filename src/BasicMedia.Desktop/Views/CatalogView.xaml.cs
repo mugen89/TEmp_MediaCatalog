@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -465,5 +466,153 @@ public partial class CatalogView : UserControl
     {
         e.Handled = true;
         if (DataContext is CatalogVM vm) await vm.Rename();
+    }
+
+    // ---- drag and drop -------------------------------------------------------------------------------
+    // From Explorer: media files become clips (in the section or after the clip they're dropped on; onto a file clip,
+    // one file relinks it); pictures go to the gallery, or become the cover / backdrop when dropped there.
+    // Inside the page: clips onto a clip (before it, Manual order) or a section header; a section onto another.
+
+    private const string ClipsFormat = "bm.catalog.clips", SectionFormat = "bm.catalog.section";
+    private Point? _downAt;
+    private object? _downItem;
+
+    private static bool IsControl(DependencyObject? d)
+    {
+        for (; d is not null and not ItemsControl; d = VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d))
+            if (d is System.Windows.Controls.Primitives.ButtonBase or TextBox or ComboBox or Slider or StarRating or System.Windows.Controls.Primitives.ScrollBar) return true;
+        return false;
+    }
+
+    /// <summary>The nearest clip, section, or tagged drop zone ("drop:cover" …) under the element.</summary>
+    private static (ClipVM? Clip, SectionGroup? Section, string? Zone) TargetOf(DependencyObject? d)
+    {
+        for (; d is not null and not ItemsControl { Name: "List" }; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+        {
+            if (d is FrameworkElement { Tag: string t } && t.StartsWith("drop:")) return (null, null, t[5..]);
+            if (d is FrameworkElement { DataContext: ClipVM c }) return (c, null, null);
+            if (d is FrameworkElement { DataContext: SectionGroup g }) return (null, g, null);
+        }
+        return (null, null, null);
+    }
+
+    private void List_PreviewDown(object sender, MouseButtonEventArgs e)
+    {
+        _downAt = null;
+        _downItem = null;
+        if (IsControl(e.OriginalSource as DependencyObject)) return;
+        var (clip, section, _) = TargetOf(e.OriginalSource as DependencyObject);
+        if (clip is null && section?.Section is null) return;
+        _downAt = e.GetPosition(List);
+        _downItem = (object?)clip ?? section;
+    }
+
+    private void List_PreviewMove(object sender, MouseEventArgs e)
+    {
+        if (_downAt is not { } at || _downItem is null || e.LeftButton != MouseButtonState.Pressed || _vm is not { } vm) return;
+        var p = e.GetPosition(List);
+        if (Math.Abs(p.X - at.X) < SystemParameters.MinimumHorizontalDragDistance * 2 && Math.Abs(p.Y - at.Y) < SystemParameters.MinimumVerticalDragDistance * 2) return;
+        var item = _downItem;
+        _downAt = null;
+        _downItem = null;
+        DataObject data;
+        if (item is ClipVM c)
+        {
+            var moving = c.IsSelected ? vm.All.Where(x => x.IsSelected).ToList() : [c];
+            data = new DataObject(ClipsFormat, moving);
+            // Also as files, so clips can be dropped on another app's window or a folder (copies there, never moves).
+            var files = moving.Where(x => !x.IsWeb && !string.IsNullOrEmpty(x.Location) && File.Exists(x.Location)).Select(x => x.Location!).ToArray();
+            if (files.Length > 0) data.SetFileDropList([.. files]);
+        }
+        else data = new DataObject(SectionFormat, item);
+        try { DragDrop.DoDragDrop(List, data, DragDropEffects.Move | DragDropEffects.Copy | DragDropEffects.Link); }
+        catch (Exception ex) { App.Log(ex); }
+        finally { HideDropHint(); }
+    }
+
+    private static (List<string> Media, List<string> Images) Split(IDataObject data)
+    {
+        var files = data.GetData(DataFormats.FileDrop) as string[] ?? [];
+        var all = files.SelectMany(f => Directory.Exists(f) ? Directory.EnumerateFiles(f, "*", SearchOption.AllDirectories) : [f])
+            .Where(File.Exists).OrderBy(f => f, new NaturalComparer()).ToList();
+        return (all.Where(f => MediaKinds.KindOf(f) is "video" or "audio").ToList(), all.Where(f => MediaKinds.KindOf(f) == "image").ToList());
+    }
+
+    /// <summary>What a drop here would do, as words for the hint (null: nothing).</summary>
+    private string? Plan(DragEventArgs e)
+    {
+        var (clip, section, zone) = TargetOf(e.OriginalSource as DependencyObject);
+        if (e.Data.GetDataPresent(ClipsFormat))
+        {
+            var moving = (List<ClipVM>)e.Data.GetData(ClipsFormat)!;
+            if (clip is not null && !moving.Contains(clip)) return _vm?.ClipSort == "position" ? $"Move {Count(moving.Count)} before “{clip.Title}”" : $"Move {Count(moving.Count)} to its section";
+            if (section is not null) return $"Move {Count(moving.Count)} to “{section.Title}”";
+            return null;
+        }
+        if (e.Data.GetDataPresent(SectionFormat))
+            return section?.Section is not null && e.Data.GetData(SectionFormat) != section ? $"Put the section before “{section.Title}”" : null;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return null;
+        var (media, images) = Split(e.Data);
+        if (media.Count == 0 && images.Count == 0) return null;
+        if (zone is "cover" or "backdrop" && images.Count > 0) return $"Use the picture as the {zone}";
+        if (clip is { IsWeb: false } && media.Count == 1 && images.Count == 0) return $"Relink “{clip.Title}” to {Path.GetFileName(media[0])}";
+        var parts = new List<string>();
+        var where = section?.Section?.Name ?? (clip?.SectionId is not null ? _vm?.Groups.FirstOrDefault(g => g.Section?.Id == clip.SectionId)?.Title : null);
+        if (media.Count > 0) parts.Add($"add {LinkActions.Count(media.Count, "file", "files")}{(where is not null ? $" to “{where}”" : "")}");
+        if (images.Count > 0) parts.Add($"{LinkActions.Count(images.Count, "picture", "pictures")} to the gallery");
+        var text = string.Join(", ", parts);
+        return char.ToUpper(text[0]) + text[1..];
+
+        static string Count(int n) => n == 1 ? "the clip" : $"{n} clips";
+    }
+
+    private void List_DragOver(object sender, DragEventArgs e)
+    {
+        var plan = Plan(e);
+        e.Effects = plan is null ? DragDropEffects.None : e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent(ClipsFormat) ? DragDropEffects.Copy : DragDropEffects.Move;
+        e.Handled = true;
+        if (plan is null) { HideDropHint(); return; }
+        DropHintText.Text = plan;
+        DropHint.Visibility = Visibility.Visible;
+    }
+
+    private void List_DragLeave(object sender, DragEventArgs e) => HideDropHint();
+
+    private void HideDropHint() => DropHint.Visibility = Visibility.Collapsed;
+
+    private async void List_Drop(object sender, DragEventArgs e)
+    {
+        HideDropHint();
+        if (_vm is not { } vm || Plan(e) is null) return;
+        e.Handled = true;
+        var (clip, section, zone) = TargetOf(e.OriginalSource as DependencyObject);
+        try
+        {
+            if (e.Data.GetDataPresent(ClipsFormat))
+            {
+                var moving = (List<ClipVM>)e.Data.GetData(ClipsFormat)!;
+                vm.DropClips(moving, clip, section);
+                return;
+            }
+            if (e.Data.GetDataPresent(SectionFormat))
+            {
+                if (e.Data.GetData(SectionFormat) is SectionGroup s && section is not null) await vm.DropSection(s, section);
+                return;
+            }
+            var (media, images) = Split(e.Data);
+            if (zone is "cover" or "backdrop" && images.Count > 0) { vm.DropImages(images.Take(1).ToList(), zone); return; }
+            if (clip is { IsWeb: false } && media.Count == 1 && images.Count == 0) { await vm.RelinkAsync(clip, media[0]); return; }
+            if (images.Count > 0) vm.DropImages(images);
+            if (media.Count > 0)
+            {
+                var group = section ?? (clip?.SectionId is long sid ? vm.Groups.FirstOrDefault(g => g.Section?.Id == sid) : null);
+                await vm.DropMediaAsync(media, group);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            ShellVM.Instance.Toast($"That drop did not work: {ex.Message}", "error");
+        }
     }
 }

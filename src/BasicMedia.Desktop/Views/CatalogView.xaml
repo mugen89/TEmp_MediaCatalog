@@ -350,7 +350,7 @@
         <DataTemplate x:Key="Row.header">
             <StackPanel DataContext="{Binding Page}" Margin="0,22,0,6">
                 <!-- hero backdrop -->
-                <Grid Height="{Binding HeroHeight}" Margin="0,0,0,18" Visibility="{Binding HasHero, Converter={StaticResource Vis}}">
+                <Grid Height="{Binding HeroHeight}" Margin="0,0,0,18" Visibility="{Binding HasHero, Converter={StaticResource Vis}}" Tag="drop:backdrop">
                     <!-- fit mode: a color, or a blurred copy of the image, around the whole image -->
                     <Border CornerRadius="14" Background="{Binding HeroBack}" Visibility="{Binding HeroFit, Converter={StaticResource Vis}}" />
                     <Border CornerRadius="14" ClipToBounds="True" Visibility="{Binding HeroFitBlur, Converter={StaticResource Vis}}">
@@ -444,7 +444,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="300" />
                     </Grid.ColumnDefinitions>
-                    <Grid Width="180" Height="270" VerticalAlignment="Top" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Cover_Click" ToolTip="Change the cover">
+                    <Grid Width="180" Height="270" VerticalAlignment="Top" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Cover_Click" Tag="drop:cover"
+                          ToolTip="Change the cover (or drop a picture here)">
                         <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" />
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="18,0">
@@ -645,7 +646,7 @@
 
         <!-- ===================== gallery: after the header on general pages, after the clips on series and course pages ===================== -->
         <DataTemplate x:Key="Row.gallery">
-            <Border Style="{StaticResource Card}" DataContext="{Binding Page}" Margin="0,8,0,22" PreviewMouseWheel="Strip_Wheel">
+            <Border Style="{StaticResource Card}" DataContext="{Binding Page}" Margin="0,8,0,22" PreviewMouseWheel="Strip_Wheel" Tag="drop:gallery">
                 <StackPanel>
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -860,7 +861,15 @@
     </UserControl.Resources>
 
     <Grid>
-        <ItemsControl x:Name="List" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" />
+        <ItemsControl x:Name="List" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" AllowDrop="True"
+                      PreviewMouseLeftButtonDown="List_PreviewDown" PreviewMouseMove="List_PreviewMove"
+                      DragEnter="List_DragOver" DragOver="List_DragOver" DragLeave="List_DragLeave" Drop="List_Drop" />
+
+        <!-- what a drop will do -->
+        <Border x:Name="DropHint" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Padding="14,8" CornerRadius="12" IsHitTestVisible="False"
+                Background="{DynamicResource B.Accent}" Visibility="Collapsed">
+            <TextBlock x:Name="DropHintText" Foreground="{DynamicResource B.AccentText}" FontWeight="SemiBold" />
+        </Border>
 
         <!-- bulk actions for the selection -->
         <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"

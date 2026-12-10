@@ -28,7 +28,7 @@ public static class DevShot
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
                                      "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
-                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit";
+                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -219,6 +219,7 @@ public static class DevShot
     {
         "gallery-viewer" => ("gallery", "viewer"),
         "keys" => ("home", "keys"),
+        "catalog-drop" => ("catalog-general", "drop"),
         "key-editor" => ("home", "key-editor"),
         "catalog-backdrop" => ("catalog-general", "backdrop"),
         "catalog-fit" => ("catalog-general", "fit"),
@@ -336,6 +337,24 @@ public static class DevShot
             case "clip-shots" when page is CatalogVM c && c.All.FirstOrDefault(x => x.ShotCount > 1) is { } clip:
                 _ = ClipShots.ShowAsync(clip, c);
                 return $"{clip.ShotCount} screenshots";
+            case "drop" when page is CatalogVM c && c.All.Count > 3:
+            {
+                string Order() => string.Join(",", App.Lib.Clips.ForCatalog(c.Id).OrderBy(x => x.Position).Select(x => x.Id));
+                var before = Order();
+                c.ClipSort = "position";
+                var ordered = c.All.OrderBy(x => x.Clip.Position).ToList();
+                c.DropClips([ordered[0], ordered[1]], ordered[^1], null);
+                await Task.Delay(300);
+                var after = Order();
+                var file = c.All.FirstOrDefault(x => !x.IsWeb);
+                var relinked = "";
+                if (file is not null)
+                {
+                    await c.RelinkAsync(file, Path.Combine(Path.GetTempPath(), "relinked-demo.mp4"));
+                    relinked = $"; relinked {file.Id} -> {App.Lib.Clips.Get(file.Id)?.Path}";
+                }
+                return $"order {before} -> {after}{relinked}";
+            }
             case "keys":
                 _ = Infrastructure.KeySheet.ShowAsync();
                 return "";
