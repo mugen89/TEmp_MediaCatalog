@@ -10,6 +10,7 @@ using BasicMedia.Core.Data;
 using BasicMedia.Core.Playback;
 using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.ViewModels;
 using Microsoft.Web.WebView2.Core;
 
@@ -38,7 +39,7 @@ public partial class PlayerWindow : Window
     private DateTime _lastSave = DateTime.MinValue;
     private double _lastT, _lastD;
     private bool _fullscreen;
-    private WindowState _restoreState;
+    private FullscreenHelper? _fs;
     private int _loadSeq;
     private string? _note;
 
@@ -680,23 +681,18 @@ public partial class PlayerWindow : Window
         _fullscreen = on;
         if (on)
         {
-            _restoreState = WindowState;
             BarRow.Height = new GridLength(0);
             Bar.Visibility = Visibility.Collapsed;
             Root.BorderThickness = new Thickness(0);
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
-            WindowState = WindowState.Maximized;
+            (_fs ??= new FullscreenHelper(this)).Enter();
         }
         else
         {
             BarRow.Height = new GridLength(46);
             Bar.Visibility = Visibility.Visible;
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            ResizeMode = ResizeMode.CanResize;
-            WindowState = _restoreState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
-            Root.BorderThickness = new Thickness(1);
+            _fs?.Exit();
+            var b = SystemParameters.WindowResizeBorderThickness;
+            Root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(b.Left + 1, b.Top + 1, b.Right + 1, b.Bottom + 1) : new Thickness(1);
             if (_webReady && Web.CoreWebView2.ContainsFullScreenElement)
                 _ = Web.CoreWebView2.ExecuteScriptAsync("document.fullscreenElement && document.exitFullscreen()");
         }
