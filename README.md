@@ -9,16 +9,26 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 
 - **Profiles.** Each profile is its own space with its own categories, catalogs, links and folders, for example one for
   films, one for series and one for tutorials. A profile can have an optional PIN, a theme and a default page style.
-- **Catalogs.** Each catalog has a cover, backdrop, description, custom fields, tags, sections, an image gallery,
+- **Catalogs.** Each catalog has a cover, backdrop, an About card, tags, sections, an image gallery,
   ratings, favorites, watched state with resume, a journal and a spotlight. Links wear a red frame and a red badge so
   they stand apart from files (amber when the page is gone), here, on the Dump and on Home.
 - **Catalog name.** Select the name with the mouse to copy part of it, or use the copy button (Ctrl+Shift+C) for the
   whole name; rename with the button next to it, F2 or a double-click.
-- **Field sets.** Named lists of details for catalogs (for example *Person*: Name, Born, Country, Website, Biography),
-  as many fields as you like, each with a type (text, long text, number, date, link, choice) and a wide layout for
-  long text. Make as many sets as you need, mark one as the default, and switch a catalog to another set from its
-  Details card (or Settings › Profile › **Field sets…**). Values are kept by field, so switching sets loses nothing.
-  A category's own field list still works for catalogs that choose no set.
+- **The About card.** A catalog's About is made of pieces: short facts in a grid (Born, Country, Height, Website…),
+  long text under its own heading (Biography, Career…), and the description. Each piece has a kind: text, long text,
+  number, date, **birth date** (the card shows the age: *12 April 1985 · 41 years old*), **country** (type or pick from
+  the list), link (opens in the browser) or choice. Right-click a piece to copy it, open its link or remove it.
+  - **Pieces of one catalog.** **+** on the card adds a piece to that catalog only; **Edit the About** (Ctrl+E) edits
+    the description and every value, and takes new pieces typed as `Name: value` lines (paste a whole list at once).
+  - **About sets.** Predefined lists of pieces for many catalogs: start one from a template (*Person*, *Film*,
+    *Series*, *Course*, *Channel*) or from a catalog's pieces (**Save these pieces as a set…**), mark one as the
+    default, and switch a catalog to another set with the set button on its About card (or Settings › Profile ›
+    **About sets…**). Values are kept by piece, so switching sets loses nothing.
+  - **Make pieces of a description.** Lines such as `Born: 12 April 1985` and `Heading:` sections in a description
+    become pieces: for one catalog (the card's **…** menu), or for every catalog at once (**About sets… › Make pieces
+    of the descriptions…**), which counts the names, can make a set of them, backs the library up first and can be
+    undone.
+  - A category's own piece list still works for catalogs that choose no set.
 - **Backdrop.** Small to XXL or a custom height in pixels; fill the banner (crop) or show the whole picture with a
   blurred copy or a solid color around it; zoom, horizontal and vertical position, mirror, darken, blur, the shade
   under the title, and where the title sits. Changes preview live.
@@ -100,7 +110,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - *Series*: seasons, the next episode, watched marks.
   - *Course*: modules, lessons with checkboxes, course progress.
 - **Web links from any site.** Paste one link or many at once: a list, notes, a chat, a page's source. Every link in
-  the text is added once. Links sit on three shelves, as in the web app: Inbox, Dump and Web 2. **Import…** reads the
+  the text is added once. Links sit on three shelves, as in the web app: Inbox (Web 1), Dump and Web 2. Shortcuts move
+  the selection: **Ctrl+D** to the Dump, **Ctrl+M** to the other shelf (Inbox ↔ Web 2) and **Ctrl+Shift+D** back from
+  the Dump to the Inbox. **Import…** reads the
   links from a text, CSV, HTML or Excel file. On a catalog page, **… › Add a link…** or **Paste a list of links…** puts
   links straight into that catalog (the season shown, on a series), each once. Each link's title, picture and length
   are read from its page. Show them as a list or as tiles in three sizes. Choose how a link plays:
@@ -120,7 +132,9 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   sub-folders**). Files show as a list with their location (the sub-folder they are in) or as tiles with Windows' own
   thumbnails in three sizes, and sit on shelves as in the web app: **Inbox**, **Video**, **Video 2** and **Dump**
   (**All** shows every file). Moving files to another shelf takes them off the one you are on, and the message can
-  undo it. File them into catalogs with the File into… strip (pictures are left out), or show only the files not in
+  undo it. **Ctrl+D** moves the selection to the Dump, **Ctrl+M** to the other shelf (Video ↔ Video 2; Inbox files go
+  to Video) and **Ctrl+Shift+D** back from the Dump to the Inbox; on the Dump page Ctrl+Shift+D restores the selection.
+  Every shortcut can be changed in Settings › Keyboard. File them into catalogs with the File into… strip (pictures are left out), or show only the files not in
   a catalog yet.
 - **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
 - **Eleven themes:**

@@ -8,6 +8,29 @@
     <UserControl.Resources>
         <v:RowTemplateSelector x:Key="RowSelector" />
 
+        <!-- "Show more" under long text: a plain accent link that flips to "Show less" -->
+        <Style x:Key="MoreToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{DynamicResource B.Accent}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="Transparent" Padding="0,1">
+                            <ContentPresenter />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="0.8" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- ===================== clip tile (grid view) ===================== -->
         <DataTemplate x:Key="ClipTile" DataType="{x:Type vm:ClipVM}">
             <StackPanel x:Name="root" Background="Transparent" Cursor="Hand"
@@ -452,20 +475,87 @@
                         <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" />
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="18,0">
+                        <!-- about: the set's and the catalog's own pieces (facts in a grid, blocks with a heading), and the description -->
                         <Border Style="{StaticResource Card}">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="ABOUT" Style="{StaticResource Caption}" />
-                                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-8,-8,0"
-                                        ToolTip="Edit the description" Command="{Binding EditDescriptionCommand}" />
-                                <TextBlock Grid.Row="1" Text="{Binding Description}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" LineHeight="20"
-                                           MaxHeight="180" TextTrimming="WordEllipsis" />
-                                <TextBlock Grid.Row="1" Text="No description yet." Style="{StaticResource Mute}"
-                                           Visibility="{Binding Description, Converter={StaticResource Vis}, ConverterParameter=not}" />
-                            </Grid>
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="ABOUT" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center" />
+                                    <Button x:Name="aboutSet" Grid.Column="1" Style="{StaticResource BtnGhost}" Padding="8,3" Margin="8,-6,8,-6" HorizontalAlignment="Left"
+                                            FontSize="12" Click="AboutSet_Click" ToolTip="The set of pieces this catalog shows (Born, Country…): choose another or make one">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8FD;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding AboutSetLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
+                                            <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="6,1,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,-8,-8,-8">
+                                        <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE710;" ToolTip="Add a piece to this catalog (Born, Country, Height…)"
+                                                Command="{Binding AddPieceCommand}" />
+                                        <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" ToolTip="Edit the About: description and pieces (Ctrl+E)"
+                                                Command="{Binding EditFieldsCommand}" />
+                                        <Button x:Name="aboutMore" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="AboutMore_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Visibility="{Binding Facts.Count, Converter={StaticResource Vis}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                            <StackPanel Width="{Binding CellWidth}" Margin="0,0,14,12" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
+                                                <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.TextMute}"
+                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                                <Grid Margin="0,2,0,0">
+                                                    <TextBox x:Name="val" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap" />
+                                                    <Button x:Name="go" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                            MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="{Binding Value}" Visibility="Collapsed"
+                                                            Click="PieceLink_Click" />
+                                                </Grid>
+                                            </StackPanel>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsUrl}" Value="True">
+                                                    <Setter TargetName="go" Property="Visibility" Value="Visible" />
+                                                    <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <StackPanel Visibility="{Binding Description, Converter={StaticResource Vis}}">
+                                    <TextBlock x:Name="desc" Text="{Binding Description}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" LineHeight="20"
+                                               MaxHeight="180" TextTrimming="WordEllipsis" />
+                                    <ToggleButton x:Name="descMore" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0"
+                                                  Visibility="{Binding DescriptionLong, Converter={StaticResource Vis}}" />
+                                </StackPanel>
+                                <ItemsControl ItemsSource="{Binding Blocks}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:FieldRow}">
+                                            <StackPanel Margin="0,12,0,0" Background="Transparent" PreviewMouseRightButtonUp="Piece_Menu">
+                                                <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextWrapping="Wrap" />
+                                                <TextBox x:Name="text" Style="{StaticResource SelectableText}" Text="{Binding Display, Mode=OneWay}" TextWrapping="Wrap"
+                                                         Foreground="{DynamicResource B.TextDim}" Margin="0,3,0,0" MaxHeight="200" />
+                                                <ToggleButton x:Name="more" Style="{StaticResource MoreToggle}" Content="Show more" Margin="0,6,0,0"
+                                                              Visibility="{Binding IsLong, Converter={StaticResource Vis}}" />
+                                            </StackPanel>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="more" Property="IsChecked" Value="True">
+                                                    <Setter TargetName="text" Property="MaxHeight" Value="100000" />
+                                                    <Setter TargetName="more" Property="Content" Value="Show less" />
+                                                </Trigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="Nothing here yet: add a description, or pieces such as Born and Country (+)." Style="{StaticResource Mute}" TextWrapping="Wrap"
+                                           Visibility="{Binding HasAbout, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                            </StackPanel>
                         </Border>
                         <!-- spotlight -->
                         <Border Margin="0,14,0,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource B.Warn}" Background="{DynamicResource B.WarnSoft}" Padding="12"
@@ -575,66 +665,16 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBox c:Ui.Placeholder="Add a tag, press Enter" Text="{Binding NewTag, UpdateSourceTrigger=PropertyChanged}" v:Behave.EnterCommand="{Binding AddTagCommand}" />
-                            <Grid Margin="0,14,0,6">
-                                <TextBlock Text="DETAILS" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center" />
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,-7,-8,-7">
-                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8FD;" ToolTip="Field sets: make, edit and choose the default"
-                                            Command="{Binding ManageFieldSetsCommand}" />
-                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE70F;" ToolTip="Edit details" Command="{Binding EditFieldsCommand}" />
-                                </StackPanel>
-                            </Grid>
-                            <ComboBox ItemsSource="{Binding FieldSetChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding FieldSetChoice}"
-                                      Margin="0,0,0,10" ToolTip="Which field set this catalog shows" />
-                            <ItemsControl ItemsSource="{Binding Fields}" Focusable="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:FieldRow}">
-                                        <Grid Margin="0,0,0,6" Background="Transparent">
-                                            <Grid.ContextMenu>
-                                                <ContextMenu>
-                                                    <MenuItem Header="Copy value" Command="{Binding PlacementTarget.Tag.CopyFieldCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                              CommandParameter="{Binding}" />
-                                                </ContextMenu>
-                                            </Grid.ContextMenu>
-                                            <Grid.Tag>
-                                                <Binding Path="DataContext" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
-                                            </Grid.Tag>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="96" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <TextBlock x:Name="lbl" Text="{Binding Label}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,0,6,0" />
-                                            <TextBox x:Name="val" Grid.Column="1" Style="{StaticResource SelectableText}" Text="{Binding Value, Mode=OneWay}" TextWrapping="Wrap" />
-                                            <Button x:Name="go" Grid.Column="1" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8A7;" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                    MinWidth="22" MinHeight="22" Padding="2" Margin="0,-3,-6,0" ToolTip="Open the link" Visibility="Collapsed"
-                                                    Command="{Binding DataContext.OpenFieldLinkCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
-                                        </Grid>
-                                        <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding Wide}" Value="True">
-                                                <Setter TargetName="lbl" Property="Grid.ColumnSpan" Value="2" />
-                                                <Setter TargetName="val" Property="Grid.Row" Value="1" />
-                                                <Setter TargetName="val" Property="Grid.Column" Value="0" />
-                                                <Setter TargetName="val" Property="Grid.ColumnSpan" Value="2" />
-                                                <Setter TargetName="val" Property="Margin" Value="0,2,0,4" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsUrl}" Value="True">
-                                                <Setter TargetName="go" Property="Visibility" Value="Visible" />
-                                                <Setter TargetName="val" Property="Margin" Value="0,0,22,0" />
-                                            </DataTrigger>
-                                        </DataTemplate.Triggers>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock Text="No details yet." Style="{StaticResource Mute}" Visibility="{Binding Fields.Count, Converter={StaticResource Vis}, ConverterParameter=not}" />
                             <CheckBox Content="Exclude from rankings" IsChecked="{Binding ExcludeFromRankings}" Margin="0,14,0,0" />
                         </StackPanel>
                     </Border>
                 </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
+                <Trigger SourceName="descMore" Property="IsChecked" Value="True">
+                    <Setter TargetName="desc" Property="MaxHeight" Value="100000" />
+                    <Setter TargetName="descMore" Property="Content" Value="Show less" />
+                </Trigger>
                 <DataTrigger Binding="{Binding Page.Favorite}" Value="True">
                     <Setter TargetName="heart" Property="Text" Value="&#xEB52;" />
                     <Setter TargetName="heart" Property="Foreground" Value="{DynamicResource B.Heart}" />

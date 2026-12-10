@@ -131,7 +131,30 @@ public sealed partial class SectionGroup : ObservableObject
     }
 }
 
-public sealed record FieldRow(string Key, string Label, string Value, string Type, bool Wide = false)
+/// <summary>One piece of a catalog's About as the page shows it.</summary>
+/// <param name="Wide">A block (heading and text across the card) rather than a fact in the grid.</param>
+/// <param name="Own">One of the catalog's own pieces (not its set's).</param>
+/// <param name="Loose">A value with no piece: typed under another set (it keeps its key).</param>
+public sealed record FieldRow(string Key, string Label, string Value, string Type, bool Wide = false, bool Own = false, bool Loose = false)
 {
-    public bool IsUrl => Type == "url" && Uri.TryCreate(Value, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https");
+    public bool IsUrl => Uri.TryCreate(Value.Trim(), UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https") && !Value.Trim().Contains(' ')
+                         && (Type == "url" || Type == "text");
+
+    /// <summary>The value as shown: a birth date with the age now; a link without its https:// and www.</summary>
+    public string Display => Value.Trim().Length == 0 ? "—"
+        : Type == "birthdate" ? FieldDates.WithAge(Value)
+        : IsUrl ? ShortUrl(Value.Trim())
+        : Value.Trim();
+
+    /// <summary>A fact's width in the grid: one column, or two for a long value.</summary>
+    public double CellWidth => Display.Length > 34 || Label.Length > 28 ? 354 : 170;
+
+    /// <summary>A block long enough to fold ("Show more").</summary>
+    public bool IsLong => Value.Length > 600 || Value.Count(ch => ch == '\n') > 7;
+
+    private static string ShortUrl(string url)
+    {
+        var s = System.Text.RegularExpressions.Regex.Replace(url, "^https?://(www\\.)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).TrimEnd('/');
+        return s.Length > 48 ? s[..47] + "…" : s;
+    }
 }

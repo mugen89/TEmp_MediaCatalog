@@ -141,6 +141,12 @@ public partial class WebLinksView : UserControl
         if (Dialogs.OpenCount > 0 || VM is not { } vm) return;
         if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control) { FileInto(); e.Handled = true; }
         else if (e.Key == Key.Delete && Keyboard.FocusedElement is not TextBox && Selection() is { Count: > 0 } sel) { _ = vm.Delete(sel); e.Handled = true; }
+        else if (Keyboard.FocusedElement is not TextBox && KeyMap.Match(KeyMap.Shelves, e) is { } act)
+        {
+            if (Selection() is { Count: > 0 } picked) _ = vm.ShelfKey(act, picked);
+            else ShellVM.Instance.Toast("Select links first");
+            e.Handled = true;
+        }
         else if (vm.IsGrid && Keyboard.FocusedElement is not TextBox)
         {
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
@@ -333,8 +339,8 @@ public partial class WebLinksView : UserControl
         var many = sel.Count > 1 && sel.Contains(w);
         IReadOnlyList<WebLinkVM> target = many ? sel : [w];
         var shelves = target.Select(x => x.Item.Bucket).Distinct().ToList();
-        object? Move(string bucket, string label) =>
-            shelves.All(b => b == bucket) ? null : Menus.Item(label, Glyph.Layers, () => _ = vm.MoveTo(target, bucket));
+        object? Move(string bucket, string label, string? keys = null) =>
+            shelves.All(b => b == bucket) ? null : Menus.Item(label, bucket == Shelves.Dump ? Glyph.Dump : Glyph.Layers, () => _ = vm.MoveTo(target, bucket), gesture: keys);
         return
         [
             Menus.Item("Play", Glyph.Play, () => vm.Play(w)),
@@ -349,9 +355,11 @@ public partial class WebLinksView : UserControl
             many ? null : Menus.Item("Copy link", Glyph.Copy, () => LinkActions.Copy(w.Url, "Link copied")),
             Menus.Item(many ? $"Read {sel.Count} pages again" : "Read the page again", Glyph.Refresh, () => vm.RefreshDetails(target)),
             Menus.Sep(),
-            Move(Shelves.Dump, many ? $"Move {sel.Count} to the Dump" : "Move to the Dump"),
-            Move(Shelves.Inbox, many ? $"Move {sel.Count} to the Inbox" : "Move to the Inbox"),
-            vm.ShowWeb2 ? Move(Shelves.Web2, many ? $"Move {sel.Count} to Web 2" : "Move to Web 2") : null,
+            Move(Shelves.Dump, many ? $"Move {sel.Count} to the Dump" : "Move to the Dump", KeyText.Of("shelf.dump")),
+            Move(Shelves.Inbox, many ? $"Move {sel.Count} to the Inbox" : "Move to the Inbox",
+                shelves.All(b => b == Shelves.Dump) ? KeyText.Of("shelf.restore") : shelves.All(b => b == Shelves.Web2) ? KeyText.Of("shelf.other") : null),
+            vm.ShowWeb2 ? Move(Shelves.Web2, many ? $"Move {sel.Count} to Web 2" : "Move to Web 2",
+                shelves.All(b => b != Shelves.Dump && b != Shelves.Web2) ? KeyText.Of("shelf.other") : null) : null,
             Menus.Sep(),
             Menus.Item(many ? $"Delete {sel.Count} links…" : "Delete…", Glyph.Delete, () => _ = vm.Delete(target), gesture: "Del"),
         ];

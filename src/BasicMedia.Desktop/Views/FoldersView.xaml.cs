@@ -167,6 +167,12 @@ public partial class FoldersView : UserControl
         if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control) { FileInto(); e.Handled = true; }
         else if (!FilesFocused()) return;
         else if (e.Key == Key.Delete && Selection() is { Count: > 0 } sel) { _ = vm.DeleteFromDisk(sel); e.Handled = true; }
+        else if (KeyMap.Match(KeyMap.Shelves, e) is { } act)
+        {
+            if (Selection() is { Count: > 0 } picked) _ = vm.ShelfKey(act, picked);
+            else ShellVM.Instance.Toast("Select files first");
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && Selection() is { Count: > 0 } s)
         {
             vm.Play(s[0]);
@@ -358,9 +364,18 @@ public partial class FoldersView : UserControl
         var many = sel.Count > 1 && sel.Contains(f);
         IReadOnlyList<MediaFileVM> target = many ? sel : [f];
         var n = target.Count;
+        // the shelf keys that do the same: Ctrl+M crosses Video and Video 2 (Inbox files go to Video)
+        string? Keys(string shelf) => shelf switch
+        {
+            FileShelves.Dump => KeyText.Of("shelf.dump"),
+            FileShelves.Inbox when target.All(x => x.Shelf == FileShelves.Dump) => KeyText.Of("shelf.restore"),
+            FileShelves.Video when target.All(x => x.Shelf is FileShelves.Inbox or FileShelves.Video2) => KeyText.Of("shelf.other"),
+            FileShelves.Video2 when target.All(x => x.Shelf == FileShelves.Video) => KeyText.Of("shelf.other"),
+            _ => null,
+        };
         object? Move(string shelf) => target.All(x => x.Shelf == shelf) ? null
             : Menus.Item(many ? $"Move {n} to {FoldersVM.ShelfName(shelf)}" : $"Move to {FoldersVM.ShelfName(shelf)}",
-                shelf == FileShelves.Dump ? Glyph.Dump : Glyph.Layers, () => _ = vm.MoveTo(target, shelf));
+                shelf == FileShelves.Dump ? Glyph.Dump : Glyph.Layers, () => _ = vm.MoveTo(target, shelf), gesture: Keys(shelf));
         return
         [
             f.IsImage ? null : Menus.Item("Play", Glyph.Play, () => vm.Play(f)),

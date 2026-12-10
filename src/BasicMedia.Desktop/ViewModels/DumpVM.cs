@@ -668,6 +668,27 @@ public sealed partial class DumpVM : PageVM, IAssignHost
     [RelayCommand]
     private async Task TakeOffSelected() => await TakeOffAsync(Selected);
 
+    /// <summary>A shelf key here: restore puts the selection back (links in the Inbox, files off the Dump); the others only say so.</summary>
+    public async Task ShelfKey(string action)
+    {
+        var restore = KeyMap.Display(KeyMap.Find("shelf.restore")!);
+        switch (action)
+        {
+            case "shelf.restore" when Selected.Count > 0:
+                await TakeOffAsync(Selected);
+                break;
+            case "shelf.restore":
+                Shell.Toast("Select what to restore first");
+                break;
+            case "shelf.dump":
+                Shell.Toast($"Already on the Dump: {restore} puts the selection back in the Inbox");
+                break;
+            case "shelf.other":
+                Shell.Toast($"The Dump has no other shelf: {restore} puts the selection back in the Inbox, then move it from Web links or Folders");
+                break;
+        }
+    }
+
     /// <summary>Merge each group of the same address into one link (the clips of catalogs follow the kept one).</summary>
     public async Task MergeAsync(IReadOnlyList<DupGroup> groups)
     {

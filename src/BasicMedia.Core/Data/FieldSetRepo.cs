@@ -7,6 +7,9 @@ namespace BasicMedia.Core.Data;
 /// <param name="Source">"set" (the catalog's own pick), "category", "default" (the profile's default set) or "none".</param>
 public sealed record EffectiveFields(List<FieldDef> Defs, FieldSet? Set, string Source);
 
+/// <summary>One piece of a catalog's About: from its set (or category), or its own (<see cref="Catalog.OwnFields"/>).</summary>
+public sealed record AboutPiece(FieldDef Def, bool Own);
+
 /// <summary>
 /// Field sets: named lists of custom fields per profile. A catalog shows its own set if it picked one, else its
 /// category's fields (the older way, still honoured), else the profile's default set.
@@ -81,5 +84,27 @@ public sealed class FieldSetRepo(Db db)
         }
         if (Default(k.ProfileId) is { } d) return new(d.FieldDefs, d, "default");
         return new([], null, "none");
+    }
+
+    /// <summary>Every About piece of a catalog: its set's (see <see cref="Effective"/>), then its own (a key the set has is the set's).</summary>
+    public List<AboutPiece> Pieces(Catalog k, EffectiveFields? eff = null)
+    {
+        var list = (eff ?? Effective(k)).Defs.Select(d => new AboutPiece(d, false)).ToList();
+        foreach (var d in k.OwnFieldDefs)
+            if (d.Key.Length > 0 && list.All(p => !p.Def.Key.Equals(d.Key, StringComparison.OrdinalIgnoreCase))) list.Add(new AboutPiece(d, true));
+        return list;
+    }
+
+    /// <summary>Key → label of every piece the profile's sets and categories define (to name a value kept from another set).</summary>
+    public Dictionary<string, string> KnownLabels(long profileId)
+    {
+        using var c = db.Open();
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var lists = c.Query<string>("SELECT fields FROM field_sets WHERE profile_id=@profileId UNION ALL SELECT fields FROM categories WHERE profile_id=@profileId",
+            new { profileId });
+        foreach (var json in lists)
+            foreach (var d in Json.Read<List<FieldDef>>(json) ?? [])
+                if (d.Key.Length > 0 && !string.IsNullOrWhiteSpace(d.Label)) map.TryAdd(d.Key, d.Label);
+        return map;
     }
 }

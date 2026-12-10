@@ -172,6 +172,9 @@ public sealed class Debouncer(Action action, DispatcherPriority priority = Dispa
 
 public static class Menus
 {
+    /// <summary>The menu opened last (dev screenshots log what it offers).</summary>
+    public static ContextMenu? Last { get; private set; }
+
     public static ContextMenu Build(IEnumerable<object?> items)
     {
         var m = new ContextMenu();
@@ -192,6 +195,7 @@ public static class Menus
         m.PlacementTarget = target;
         m.Placement = PlacementMode.MousePoint;
         m.IsOpen = true;
+        Last = m;
     }
 
     /// <summary>Open below a button (for "⋯" and "▾" buttons).</summary>
@@ -203,6 +207,7 @@ public static class Menus
         m.Placement = PlacementMode.Bottom;
         m.VerticalOffset = 4;
         m.IsOpen = true;
+        Last = m;
     }
 
     public static MenuItem Item(string header, string? glyph, Action click, bool enabled = true, string? gesture = null)

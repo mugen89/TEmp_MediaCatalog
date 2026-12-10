@@ -280,6 +280,11 @@ public static class DevShot
         "catalog-links" => ("catalog-general", "catalog-links"),
         "clip-hover" => ("catalog-general", "clip-hover"),
         "gallery-gif" => ("catalog-general", "gallery-gif"),
+        "about-card" or "about-edit" or "about-add" or "about-split" or "about-split-done" or "about-split-undo" or "about-menus" or "about-sets"
+            or "about-new-set" or "about-split-all" or "about-split-all-done" or "about-split-all-undo" or "about-flow" => ("catalog-general", shot),
+        "web-keys" => ("web", "web-keys"),
+        "folders-keys" => ("folders", "folders-keys"),
+        "dump-keys" => ("dump", "dump-keys"),
         _ => (shot, null),
     };
 
@@ -412,7 +417,230 @@ public static class DevShot
                 App.Lib.Catalogs.Set(c.Id, "fields", Core.Models.Json.Write(new Dictionary<string, string>
                     { ["name"] = "Example Person", ["born"] = "1970", ["country"] = "Norway", ["site"] = "https://example.com", ["bio"] = "A made-up biography for the demo library. It runs over a few lines so the wide layout shows how long text sits under its label." }));
                 await c.ActivateAsync();
-                return $"set {id}; {c.Fields.Count} fields shown";
+                return $"set {id}; {c.Facts.Count} facts, {c.Blocks.Count} blocks shown";
+            }
+            case "about-card" when page is CatalogVM c && c.Catalog is not null:
+                await SeedAbout(c);
+                return $"{c.Facts.Count} facts ({string.Join("; ", c.Facts.Select(f => $"{f.Label} = {f.Display}"))}), "
+                       + $"{c.Blocks.Count} blocks ({string.Join(", ", c.Blocks.Select(b => b.Label))}); set button: {c.AboutSetLabel}; can split: {c.CanSplit}";
+            case "about-edit" when page is CatalogVM c && c.Catalog is not null:
+                await SeedAbout(c);
+                _ = AboutEditor.EditAsync(c.Id); // the dialog; closed (cancelled) after the shot
+                await Task.Delay(300);
+                return $"{FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Count(t => t.IsVisible)} boxes";
+            case "about-add" when page is CatalogVM c && c.Catalog is not null:
+            {
+                await SeedAbout(c);
+                _ = AboutEditor.AddPieceAsync(c.Id);
+                await Task.Delay(300);
+                // type as a person would: the kind follows the name until it is chosen by hand
+                var boxes = FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Where(t => t.IsVisible).ToList();
+                if (boxes.Count == 0) return null;
+                boxes[0].Text = "Date of birth";
+                await Task.Delay(150);
+                var kind = (FindAll<System.Windows.Controls.ComboBox>(Dialogs.Layer).FirstOrDefault()?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content;
+                if (FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Where(t => t.IsVisible).Skip(1).FirstOrDefault() is { } value) value.Text = "12 April 1985";
+                await Task.Delay(150);
+                return $"kind for “Date of birth”: {kind}";
+            }
+            case "about-split" when page is CatalogVM c && c.Catalog is not null:
+                await SeedAbout(c);
+                _ = AboutEditor.SplitAsync(c.Id, () => c.ActivateAsync());
+                await Task.Delay(300);
+                return $"{AboutSplitter.Parse(c.Description).Pieces.Count} pieces found";
+            case "about-split-done" or "about-split-undo" when page is CatalogVM c && c.Catalog is not null:
+            {
+                // Makes the pieces as the dialog's button would; -undo then presses Undo on the message. Changes the library under --data.
+                await SeedAbout(c);
+                var before = App.Lib.Catalogs.AboutOf([c.Id]).Single();
+                var was = $"{c.Facts.Count} facts, {c.Blocks.Count} blocks, description {c.Description?.Length} chars";
+                var done = AboutEditor.SplitAsync(c.Id, () => c.ActivateAsync());
+                await Task.Delay(300);
+                Dialogs.AcceptTop();
+                await done;
+                await c.ActivateAsync();
+                var now = $"{c.Facts.Count} facts, {c.Blocks.Count} blocks, description {c.Description?.Length} chars";
+                var toast = shell.Toasts.LastOrDefault(t => t.HasAction);
+                var note = $"before: {was} | after: {now}; new pieces: {string.Join(", ", c.Facts.Concat(c.Blocks).Where(r => r.Own).Select(r => $"{r.Label} ({r.Type})"))} | {toast?.Text}";
+                if (extra == "about-split-done") return note;
+                if (toast is null) return note + " | no undo";
+                await toast.Action!();
+                await Task.Delay(200);
+                var back = App.Lib.Catalogs.AboutOf([c.Id]).Single();
+                return note + $" | undo: {c.Facts.Count} facts, {c.Blocks.Count} blocks; same as before: {back == before}";
+            }
+            case "about-flow" when page is CatalogVM c && c.Catalog is { } k:
+            {
+                // The About's dialogs saved as their buttons would, each checked in the library. Changes the library under --data.
+                await SeedAbout(c);
+                var steps = new List<string>();
+                string Own() => string.Join(", ", (App.Lib.Catalogs.Get(c.Id)?.OwnFieldDefs ?? []).Select(d => $"{d.Label}:{d.Type}"));
+                string Val(string key) => App.Lib.Catalogs.Get(c.Id)?.FieldValues.GetValueOrDefault(key) ?? "-";
+                // 1. Edit: a set piece by name, a new piece, and an own piece emptied (it goes)
+                var edit = AboutEditor.EditAsync(c.Id);
+                await Task.Delay(300);
+                var boxes = FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Where(t => t.IsVisible && t.TemplatedParent is null).ToList();
+                if (boxes.FirstOrDefault(t => t.Text == "Green") is { } colour) colour.Text = "";
+                boxes.Last().Text = string.Join(Environment.NewLine, "Born: 1 May 1990", "Hair: Brown", "Shoe size: 41");
+                Dialogs.AcceptTop();
+                var saved = await edit;
+                await c.ActivateAsync();
+                steps.Add($"edit saved {saved}: born {Val("born")}; own {Own()}; toast {shell.Toasts.LastOrDefault()?.Text}");
+                // 2. Add a piece of its own
+                var add = AboutEditor.AddPieceAsync(c.Id);
+                await Task.Delay(300);
+                var addBoxes = FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Where(t => t.IsVisible && t.TemplatedParent is null).ToList();
+                addBoxes[0].Text = "Website 2";
+                await Task.Delay(100);
+                FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).Where(t => t.IsVisible && t.TemplatedParent is null).Skip(1).First().Text = "https://example.org/demo";
+                Dialogs.AcceptTop();
+                await add;
+                await c.ActivateAsync();
+                steps.Add($"add: own {Own()}; links {c.Facts.Count(f => f.IsUrl)}");
+                // 3. Arrange, unchanged: the same pieces stay
+                var arrange = AboutEditor.ArrangeAsync(c.Id);
+                await Task.Delay(300);
+                Dialogs.AcceptTop();
+                await arrange;
+                steps.Add($"arrange: own {Own()}");
+                // 4. Remove an own piece, then Undo
+                var hair = c.Facts.FirstOrDefault(f => f.Label == "Hair");
+                if (hair is not null) await c.RemovePiece(hair);
+                steps.Add($"remove Hair: own {Own()}; value {Val(hair?.Key ?? "")}");
+                if (shell.Toasts.LastOrDefault(t => t.HasAction) is { } undo) { await undo.Action!(); steps.Add($"undo: own {Own()}; value {Val(hair?.Key ?? "")}"); }
+                // 5. Save the pieces as a set and use it: the own pieces move into the set
+                var save = AboutEditor.SaveAsSetAsync(c.Id);
+                await Task.Delay(300);
+                Dialogs.AcceptTop();
+                await save;
+                await c.ActivateAsync();
+                var now = App.Lib.Catalogs.Get(c.Id)!;
+                var set = now.FieldSetId is long sid ? App.Lib.FieldSets.Get(sid) : null;
+                steps.Add($"save as set: catalog uses “{set?.Name}” ({set?.FieldDefs.Count} pieces); own now [{Own()}]; card {c.Facts.Count} facts, {c.Blocks.Count} blocks; set button {c.AboutSetLabel}");
+                return string.Join(" | ", steps);
+            }
+            case "about-menus" when page is CatalogVM c && c.Catalog is not null:
+            {
+                await SeedAbout(c);
+                await Task.Delay(200);
+                var notes = new List<string>();
+                foreach (var name in new[] { "aboutSet", "aboutMore" })
+                {
+                    if (Find<System.Windows.Controls.Button>(Application.Current.MainWindow, b => b.Name == name) is not { } b) { notes.Add($"{name}: not found"); continue; }
+                    b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, b));
+                    await Task.Delay(150);
+                    notes.Add($"{name}: {MenuText(Menus.Last)}");
+                    if (Menus.Last is { } m) m.IsOpen = false;
+                }
+                // a piece's own menu, as a right-click on the first fact and on the first block opens it
+                foreach (var row in new[] { c.Facts.FirstOrDefault(f => f.IsUrl), c.Blocks.FirstOrDefault() })
+                {
+                    if (row is null || Find<FrameworkElement>(Application.Current.MainWindow, x => ReferenceEquals(x.DataContext, row) && x is System.Windows.Controls.StackPanel) is not { } cell) continue;
+                    cell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Right)
+                        { RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent, Source = cell });
+                    await Task.Delay(150);
+                    notes.Add($"{row.Label}: {MenuText(Menus.Last)}");
+                    if (Menus.Last is { } m) m.IsOpen = false;
+                }
+                return string.Join(" || ", notes);
+            }
+            case "about-sets" when page is CatalogVM c && c.Catalog is { } k:
+                await SeedAbout(c);
+                _ = FieldSetManager.ShowAsync(k.ProfileId);
+                await Task.Delay(300);
+                return $"{App.Lib.FieldSets.ForProfile(k.ProfileId).Count} sets";
+            case "about-new-set" when page is CatalogVM c && c.Catalog is { } k:
+            {
+                _ = FieldSetManager.EditAsync(k.ProfileId, null);
+                await Task.Delay(300);
+                // "Start from" the Person template, as picking it would
+                if (FindAll<System.Windows.Controls.ComboBox>(Dialogs.Layer).FirstOrDefault(x => x.Items.Count == FieldTemplates.All.Length + 1) is not { } from) return null;
+                from.SelectedIndex = 1;
+                await Task.Delay(200);
+                return $"template: {(from.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content}; name box: {FindAll<System.Windows.Controls.TextBox>(Dialogs.Layer).FirstOrDefault()?.Text}";
+            }
+            case "about-split-all" or "about-split-all-done" or "about-split-all-undo" when page is CatalogVM c && c.Catalog is { } k:
+            {
+                // Descriptions with "Label: value" lines on four catalogs, then the dialog for all of them; -done presses
+                // its button, -undo then presses Undo on the message. Changes the library under --data.
+                var ids = await SeedDescriptions(k.ProfileId);
+                var before = App.Lib.Catalogs.AboutOf(ids);
+                var setsBefore = App.Lib.FieldSets.ForProfile(k.ProfileId).Count;
+                var done = AboutEditor.SplitAllAsync(k.ProfileId);
+                await Task.Delay(300);
+                var ticks = FindAll<System.Windows.Controls.CheckBox>(Dialogs.Layer).Where(x => x.Width == 300).Select(x => $"{(x.IsChecked == true ? "[x]" : "[ ]")} {x.ToolTip}").ToList();
+                var note = $"{ids.Count} catalogs seeded; names: {string.Join(", ", ticks)}";
+                if (extra == "about-split-all") return note;
+                Dialogs.AcceptTop();
+                await done;
+                await c.ActivateAsync();
+                var after = App.Lib.Catalogs.AboutOf(ids);
+                var set = App.Lib.FieldSets.ForProfile(k.ProfileId).LastOrDefault();
+                var toast = shell.Toasts.LastOrDefault(t => t.HasAction);
+                note += $" | {toast?.Text} | sets {setsBefore} -> {App.Lib.FieldSets.ForProfile(k.ProfileId).Count}; new set: {set?.Name} ({string.Join(", ", set?.FieldDefs.Select(d => $"{d.Label}:{d.Type}") ?? [])})"
+                        + $" | catalogs on it: {after.Count(a => a.FieldSetId == set?.Id)}; descriptions left: {string.Join(" / ", after.Select(a => a.Description?.Length ?? 0))}";
+                if (extra == "about-split-all-done") return note;
+                if (toast is null) return note + " | no undo";
+                await toast.Action!();
+                await Task.Delay(200);
+                var back = App.Lib.Catalogs.AboutOf(ids);
+                return note + $" | undo: same as before {back.SequenceEqual(before)}; sets now {App.Lib.FieldSets.ForProfile(k.ProfileId).Count}";
+            }
+            case "web-keys" when page is WebLinksVM w:
+            {
+                // The shelf keys' work on two Inbox links: across to Web 2 and back, to the Dump, restored; then Undo.
+                w.Bucket = Shelves.Inbox;
+                await Task.Delay(300);
+                var pick = w.Items.Take(2).ToList();
+                if (pick.Count == 0) return null;
+                string Where() => string.Join("/", pick.Select(p => p.Item.Bucket));
+                var steps = new List<string> { $"keys: {Gestures()}", $"start {Where()}" };
+                foreach (var act in new[] { "shelf.other", "shelf.other", "shelf.dump", "shelf.other", "shelf.restore" })
+                {
+                    await w.ShelfKey(act, pick);
+                    steps.Add($"{act} -> {Where()}");
+                }
+                await w.ShelfKey("shelf.other", pick);
+                steps.Add($"shelf.other -> {Where()}");
+                if (shell.Toasts.LastOrDefault(t => t.HasAction) is { } toast) { await toast.Action!(); steps.Add($"undo -> {Where()}"); }
+                await w.ShelfKey("shelf.other", [pick[0]]);
+                steps.Add($"one across: {Where()}; Web 2 tab {(w.ShowWeb2 ? "shown" : "hidden")}");
+                return string.Join(" | ", steps);
+            }
+            case "folders-keys" when page is FoldersVM f && f.Selected is not null:
+            {
+                for (var i = 0; i < 60 && f.AllCount == 0; i++) await Task.Delay(50);
+                f.Layout = "list";
+                f.Shelf = "all";
+                await Task.Delay(300);
+                var pick = f.Files.Where(x => x.Shelf == FileShelves.Inbox).Take(2).ToList();
+                if (pick.Count == 0) return null;
+                string Where() => string.Join("/", pick.Select(p => p.Shelf));
+                var steps = new List<string> { $"start {Where()}" };
+                foreach (var act in new[] { "shelf.other", "shelf.other", "shelf.other", "shelf.dump", "shelf.other", "shelf.restore" })
+                {
+                    await f.ShelfKey(act, pick);
+                    steps.Add($"{act} -> {Where()}");
+                }
+                await f.ShelfKey("shelf.other", [pick[0]]);
+                await f.ShelfKey("shelf.other", pick);
+                steps.Add($"one, then both across -> {Where()}");
+                if (shell.Toasts.LastOrDefault(t => t.HasAction) is { } toast) { await toast.Action!(); steps.Add($"undo -> {Where()}"); }
+                steps.Add($"marks: {string.Join("/", App.Lib.Dump.MarksOf(pick.Select(p => p.File.Path).ToList()).Select(m => m.Bucket))}");
+                return string.Join(" | ", steps);
+            }
+            case "dump-keys" when page is DumpVM d:
+            {
+                d.UnfiledOnly = false;
+                await Task.Delay(200);
+                if (d.View.FirstOrDefault(e => e.IsLink) is not { } link) return null;
+                var count = d.View.Count;
+                await d.ShelfKey("shelf.dump");
+                var hint = shell.Toasts.LastOrDefault()?.Text;
+                d.SelectOnly(link);
+                await d.ShelfKey("shelf.restore");
+                var moved = $"{count} -> {d.View.Count} entries; the link is on {App.Lib.Web.Get(link.Link!.Id)?.Bucket}";
+                return $"Ctrl+D here: {hint} | restore: {moved} | {shell.Toasts.LastOrDefault(t => t.HasAction)?.Text}";
             }
             case "viewer" when page is GalleryVM g && g.View.Count > 0:
                 g.Open(g.View.FirstOrDefault(v => v.Image.Width > v.Image.Height) ?? g.View[0]);
@@ -666,6 +894,111 @@ public static class DevShot
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// A synthetic About on the catalog: the Person set (made from its template if the profile has none) with values,
+    /// two pieces of its own, and a description with prose, "Label: value" lines and a "Heading:" section.
+    /// </summary>
+    private static async Task<long> SeedAbout(CatalogVM c)
+    {
+        var lib = App.Lib;
+        var k = c.Catalog!;
+        var setId = lib.FieldSets.ForProfile(k.ProfileId).FirstOrDefault(s => s.Name == "Person")?.Id
+                    ?? lib.FieldSets.Create(k.ProfileId, "Person", FieldTemplates.Copy("Person"));
+        var values = new Dictionary<string, string>
+        {
+            ["aka"] = "The Example", ["born"] = "12 April 1985", ["birthplace"] = "Bergen", ["country"] = "Norway", ["height"] = "1.75 m",
+            ["active"] = "2005–present", ["website"] = "https://example.com/profile",
+            ["biography"] = """
+                A made-up biography for the demo library. It runs over a few lines so the block shows how long text sits under its heading.
+                Nothing here is about a real person: every value on this card is invented for screenshots.
+                """,
+            ["nickname"] = "Demo", ["favourite_colour"] = "Green",
+        };
+        List<FieldDef> own = [new() { Key = "nickname", Label = "Nickname" }, new() { Key = "favourite_colour", Label = "Favourite colour" }];
+        lib.Catalogs.SetAbout([new Core.Data.AboutState
+        {
+            Id = c.Id, FieldSetId = setId, Fields = Json.Write(values), OwnFields = Json.Write(own),
+            Description = """
+                An invented catalog for the demo library: this prose stays as the description.
+
+                Shoe size: 41
+                Eye colour: Green
+                Hobbies: Climbing, chess
+
+                Career:
+                Started in 2005 as a demo.
+                Moved on in 2010 to bigger demos.
+                """,
+        }]);
+        await c.ActivateAsync();
+        return setId;
+    }
+
+    /// <summary>Synthetic descriptions with "Label: value" lines on the profile's first four catalogs (no set of their own).</summary>
+    private static async Task<List<long>> SeedDescriptions(long profileId)
+    {
+        var lib = App.Lib;
+        var ids = lib.Catalogs.Cards(profileId).Select(k => k.Id).Take(4).ToList();
+        string[] texts =
+        [
+            """
+            Born: 3 March 1990
+            Country: Japan
+            Height: 1.62 m
+
+            Some invented prose stays below the facts.
+            """,
+            """
+            Born: 21.07.1978
+            Country: Chile
+            Height: 1.80 m
+            Shoe size: 44
+            """,
+            """
+            Country: Norway
+            Born: 1995
+
+            Biography:
+            An invented life story, in two lines.
+            It goes on here.
+            """,
+            """
+            Height: 1.70 m
+            Born: May 5, 1988
+            """,
+        ];
+        var states = lib.Catalogs.AboutOf(ids);
+        lib.Catalogs.SetAbout(states.Select((s, i) => s with { Description = texts[i % texts.Length], FieldSetId = null, OwnFields = "[]", Fields = "{}" }).ToList());
+        await Task.CompletedTask;
+        return ids;
+    }
+
+    private static string Gestures() =>
+        string.Join(", ", new[] { "shelf.dump", "shelf.other", "shelf.restore" }.Select(id => $"{id}={KeyMap.Get(id)}"))
+        + $"; Ctrl+M matches {KeyMap.Gesture(System.Windows.Input.Key.M, System.Windows.Input.ModifierKeys.Control) == KeyMap.Get("shelf.other")}"
+        + $", Ctrl+Shift+D matches {KeyMap.Gesture(System.Windows.Input.Key.D, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift) == KeyMap.Get("shelf.restore")}";
+
+    /// <summary>What a menu offers: "Header [keys] ✓ | …".</summary>
+    private static string MenuText(System.Windows.Controls.ContextMenu? m) => m is null ? "no menu" :
+        string.Join(" | ", m.Items.OfType<System.Windows.Controls.MenuItem>()
+            .Select(i => $"{i.Header}{(i.InputGestureText is { Length: > 0 } g ? $" [{g}]" : "")}{(i.IsChecked ? " ✓" : "")}"));
+
+    private static List<T> FindAll<T>(DependencyObject? root) where T : DependencyObject
+    {
+        var found = new List<T>();
+        void Walk(DependencyObject d)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var child = VisualTreeHelper.GetChild(d, i);
+                if (child is T t) found.Add(t);
+                Walk(child);
+            }
+        }
+        if (root is not null) Walk(root);
+        return found;
     }
 
     private static T? Find<T>(DependencyObject? root, Func<T, bool> match) where T : DependencyObject

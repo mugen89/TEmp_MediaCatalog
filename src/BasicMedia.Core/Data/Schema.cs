@@ -381,5 +381,12 @@ internal static class Schema
         CREATE INDEX ix_field_sets_profile ON field_sets(profile_id, position);
         ALTER TABLE catalogs ADD COLUMN field_set_id INTEGER REFERENCES field_sets(id) ON DELETE SET NULL;
         """,
+
+        // ---- v5: About pieces of one catalog -----------------------------------------------------------
+        """
+        -- A catalog's own About pieces (a JSON list like field_sets.fields), shown after its set's pieces. Their values
+        -- are in catalogs.fields with the set's, by key.
+        ALTER TABLE catalogs ADD COLUMN own_fields TEXT NOT NULL DEFAULT '[]';
+        """,
     ];
 }

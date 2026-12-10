@@ -360,23 +360,51 @@ public sealed partial class WebLinksVM : PageVM, IAssignHost
     }
 
     /// <summary>Put links on another shelf (catalogs keep using them). Can be undone.</summary>
-    public async Task MoveTo(IReadOnlyList<WebLinkVM> links, string bucket)
+    public Task MoveTo(IReadOnlyList<WebLinkVM> links, string bucket) => MoveEach(links.Select(l => (l, bucket)).ToList());
+
+    /// <summary>Put each link on its own shelf (the shelf keys move a mixed selection both ways). Can be undone.</summary>
+    public async Task MoveEach(IReadOnlyList<(WebLinkVM Link, string To)> moves)
     {
-        var from = links.Where(l => l.Item.Bucket != bucket).GroupBy(l => l.Item.Bucket).ToDictionary(g => g.Key, g => g.ToList());
-        var ids = from.Values.SelectMany(l => l).Select(l => l.Id).ToList();
-        if (ids.Count == 0) return;
-        await Task.Run(() => Lib.Web.MoveTo(ids, bucket));
-        foreach (var l in from.Values.SelectMany(l => l)) { l.Item.Bucket = bucket; l.Item.Position = 0; l.Refresh(l.Item); }
+        var real = moves.Where(m => m.Link.Item.Bucket != m.To).DistinctBy(m => m.Link.Id).ToList();
+        if (real.Count == 0) return;
+        var from = real.ToDictionary(m => m.Link, m => m.Link.Item.Bucket);
+        await Task.Run(() => { foreach (var g in real.GroupBy(m => m.To)) Lib.Web.MoveTo(g.Select(m => m.Link.Id).ToList(), g.Key); });
+        foreach (var (l, to) in real) { l.Item.Bucket = to; l.Item.Position = 0; l.Refresh(l.Item); }
         Apply();
         Shell.RefreshDumpCount();
-        Shell.Toast($"Moved {LinkActions.Count(ids.Count, "link", "links")} to {ShelfName(bucket)}", "ok", "Undo", async () =>
+        var targets = real.Select(m => m.To).Distinct().ToList();
+        var what = LinkActions.Count(real.Count, "link", "links");
+        Shell.Toast(targets.Count == 1 ? $"Moved {what} to {ShelfName(targets[0])}" : $"Moved {what} between the Inbox and Web 2", "ok", "Undo", async () =>
         {
-            await Task.Run(() => { foreach (var (b, list) in from) Lib.Web.MoveTo(list.Select(l => l.Id).ToList(), b); });
-            foreach (var (b, list) in from)
-                foreach (var l in list) { l.Item.Bucket = b; l.Refresh(l.Item); }
+            await Task.Run(() => { foreach (var g in from.GroupBy(kv => kv.Value)) Lib.Web.MoveTo(g.Select(kv => kv.Key.Id).ToList(), g.Key); });
+            foreach (var (l, b) in from) { l.Item.Bucket = b; l.Refresh(l.Item); }
             Apply();
             Shell.RefreshDumpCount();
         });
+    }
+
+    /// <summary>
+    /// A shelf key on the selection: to the Dump; back from the Dump to the Inbox; or across to the other shelf
+    /// (Inbox, that is Web 1, and Web 2; links on no shelf go to Web 2, links on the Dump stay).
+    /// </summary>
+    public async Task ShelfKey(string action, IReadOnlyList<WebLinkVM> sel)
+    {
+        switch (action)
+        {
+            case "shelf.dump":
+                await MoveTo(sel, Shelves.Dump);
+                break;
+            case "shelf.restore":
+                var dumped = sel.Where(l => l.Item.Bucket == Shelves.Dump).ToList();
+                if (dumped.Count == 0) Shell.Toast("None of the selected links is on the Dump");
+                else await MoveTo(dumped, Shelves.Inbox);
+                break;
+            case "shelf.other":
+                var moves = sel.Where(l => l.Item.Bucket != Shelves.Dump).Select(l => (l, l.Item.Bucket == Shelves.Web2 ? Shelves.Inbox : Shelves.Web2)).ToList();
+                if (moves.Count == 0) Shell.Toast($"Those links are on the Dump: {KeyMap.Display(KeyMap.Find("shelf.restore")!)} puts them back in the Inbox");
+                else await MoveEach(moves);
+                break;
+        }
     }
 
     public static string ShelfName(string bucket) => bucket switch { Shelves.Inbox => "the Inbox", Shelves.Dump => "the Dump", Shelves.Filed => "no shelf", _ => "Web 2" };

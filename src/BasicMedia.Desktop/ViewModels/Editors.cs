@@ -12,7 +12,7 @@ using BasicMedia.Desktop.Theming;
 
 namespace BasicMedia.Desktop.ViewModels;
 
-/// <summary>Edit dialogs for catalogs (details, custom fields, backdrop).</summary>
+/// <summary>Edit dialogs for catalogs (details, backdrop). The About's are in <see cref="AboutEditor"/>.</summary>
 public static class CatalogEditor
 {
     private static Library Lib => App.Lib;
@@ -48,52 +48,6 @@ public static class CatalogEditor
         Lib.Catalogs.Set(id, "exclude_from_rankings", excl());
         if (kind() is { } k && k != c.Kind) Lib.Catalogs.Set(id, "kind", k);
         Lib.Catalogs.SetTags(id, tags().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        return true;
-    }
-
-    public static async Task<bool> EditFieldsAsync(long id)
-    {
-        var c = Lib.Catalogs.Get(id);
-        if (c is null) return false;
-        var eff = Lib.FieldSets.Effective(c);
-        var defs = eff.Defs;
-        var values = c.FieldValues;
-        var f = new Form();
-        var from = eff.Source switch
-        {
-            "set" => $"Fields of the set “{eff.Set!.Name}”.",
-            "category" => "Fields of this catalog's category.",
-            "default" => $"Fields of the default set “{eff.Set!.Name}”.",
-            _ => "No field set yet: make one with Field sets… on the Details card (or in Settings › Profile), or add free fields below as “Name: value” lines.",
-        };
-        f.Note(from);
-        var getters = new List<(string Key, Func<string?> Get)>();
-        foreach (var d in defs)
-        {
-            var label = string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label;
-            var v = values.GetValueOrDefault(d.Key);
-            Func<string?> get = d.Type switch
-            {
-                "longtext" => f.Text(label, v, d.Placeholder, multiline: true),
-                "choice" => f.Combo(label, new[] { ("", "–") }.Concat((d.Options ?? []).Concat(v is { Length: > 0 } && d.Options?.Contains(v) != true ? [v] : []).Select(o => (o, o))), v ?? ""),
-                "date" => f.Text(label, v, d.Placeholder ?? "e.g. 1985-04-12 or 1985"),
-                "number" => f.Text(label, v, d.Placeholder ?? "a number"),
-                "url" => f.Text(label, v, d.Placeholder ?? "https://…"),
-                _ => f.Text(label, v, d.Placeholder),
-            };
-            getters.Add((d.Key, get));
-        }
-        var extra = values.Where(kv => defs.All(d => !d.Key.Equals(kv.Key, StringComparison.OrdinalIgnoreCase))).Select(kv => $"{kv.Key}: {kv.Value}");
-        var free = f.Text("Other fields", string.Join(Environment.NewLine, extra), "Name: value — one per line (values of fields from other sets are kept here)", multiline: true);
-        if (!await Dialogs.Show("Details", f.Panel, "Save", width: 600)) return false;
-        var map = new Dictionary<string, string>();
-        foreach (var (k, get) in getters) if (get() is { } val && !string.IsNullOrWhiteSpace(val)) map[k] = val.Trim();
-        foreach (var line in free().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var i = line.IndexOf(':');
-            if (i > 0 && line[(i + 1)..].Trim() is { Length: > 0 } v) map[line[..i].Trim()] = v;
-        }
-        Lib.Catalogs.Set(id, "fields", Json.Write(map));
         return true;
     }
 
@@ -282,7 +236,7 @@ public static class ImagePicker
     }
 }
 
-/// <summary>Categories of a profile: name, color, page style and custom field list.</summary>
+/// <summary>Categories of a profile: name, color, page style and About pieces.</summary>
 public static class CategoryManager
 {
     private static Library Lib => App.Lib;
@@ -295,7 +249,7 @@ public static class CategoryManager
         {
             list.Children.Clear();
             var cats = Lib.Categories.ForProfile(profileId);
-            if (cats.Count == 0) list.Children.Add(Dialogs.Para("No categories yet. Categories group catalogs on the home page, carry custom fields, and can set a page style for their catalogs."));
+            if (cats.Count == 0) list.Children.Add(Dialogs.Para("No categories yet. Categories group catalogs on the home page and can set a page style and About pieces for their catalogs."));
             foreach (var g in cats)
             {
                 var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -363,8 +317,9 @@ public static class CategoryManager
         var desc = f.Text("Description", g.Description);
         var color = f.Color("Color", g.Color);
         var style = f.Combo("Page style for its catalogs", new[] { ("", "Inherit from profile") }.Concat(PageStyles.All.Select(s => (s.Id, s.Label))), g.PageStyle ?? "");
-        var fields = f.Text("Custom fields", string.Join(Environment.NewLine, g.FieldDefs.Select(d => d.Type == "text" ? d.Label : $"{d.Label} | {d.Type}")),
-            "One per line: Label or Label | type (text, number, date, url, longtext)", multiline: true);
+        var fields = f.Text("About pieces", string.Join(Environment.NewLine, g.FieldDefs.Select(d => d.Type == "text" ? d.Label : $"{d.Label} | {d.Type}")),
+            "One per line: Label or Label | kind (text, number, date, birthdate, country, url, longtext)", multiline: true,
+            hint: "The older way: catalogs of the category show these unless they choose a set. About sets are easier.");
         if (!await Dialogs.Show("Edit category", f.Panel, "Save", width: 540)) return false;
         var old = g.FieldDefs;
         var defs = new List<FieldDef>();
@@ -373,7 +328,7 @@ public static class CategoryManager
             var parts = line.Split('|', StringSplitOptions.TrimEntries);
             var label = parts[0];
             if (label.Length == 0) continue;
-            var type = parts.Length > 1 && parts[1] is "number" or "date" or "url" or "longtext" ? parts[1] : "text";
+            var type = parts.Length > 1 && parts[1] is "number" or "date" or "url" or "longtext" or "birthdate" or "country" ? parts[1] : "text";
             var key = old.FirstOrDefault(d => d.Label.Equals(label, StringComparison.OrdinalIgnoreCase))?.Key ?? Slug(label);
             if (defs.Any(d => d.Key == key)) continue;
             defs.Add(new FieldDef { Key = key, Label = label, Type = type });
@@ -446,8 +401,8 @@ public static class ProfileEditor
 }
 
 /// <summary>
-/// Field sets of a profile (schema v4): named lists of custom fields. One is the default for catalogs that pick none
-/// and whose category has no fields of its own.
+/// About sets of a profile (schema v4, "field sets"): named lists of pieces such as Born, Country, Height, Biography.
+/// One can be the default for catalogs that choose none and whose category has no pieces of its own.
 /// </summary>
 public static class FieldSetManager
 {
@@ -462,7 +417,8 @@ public static class FieldSetManager
             list.Children.Clear();
             var sets = Lib.FieldSets.ForProfile(profileId);
             if (sets.Count == 0)
-                list.Children.Add(Dialogs.Para("No field sets yet. A field set is a list of details a catalog can show (for example Name, Born, Country, Biography). Make as many as you like, pick a default, and switch a catalog to another set from its Details card."));
+                list.Children.Add(Dialogs.Para("No sets yet. A set is a list of pieces a catalog's About shows (for example Born, Country, Height, Biography). "
+                                               + "Start one from a template, pick a default, and switch a catalog to another set from its About card."));
             foreach (var g in sets)
             {
                 var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -474,7 +430,9 @@ public static class FieldSetManager
                 var defs = g.FieldDefs;
                 var meta = new TextBlock
                 {
-                    Text = $"{defs.Count} fields: {LinkActions.Short(string.Join(", ", defs.Select(d => d.Label)), 70)} · {g.CatalogCount} catalogs chose it",
+                    Text = $"{(g.CatalogCount == 0 ? "Chosen by no catalog" : $"Chosen by {LinkActions.Count(g.CatalogCount, "catalog", "catalogs")}")} · "
+                           + $"{LinkActions.Count(defs.Count, "piece", "pieces")}: {string.Join(", ", defs.Select(d => d.Label))}",
+                    ToolTip = string.Join(", ", defs.Select(d => d.Label)),
                     FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis,
                 };
                 meta.SetResourceReference(TextBlock.ForegroundProperty, "B.TextMute");
@@ -493,14 +451,14 @@ public static class FieldSetManager
                     (ids[i], ids[i - 1]) = (ids[i - 1], ids[i]);
                     Lib.FieldSets.Reorder(ids); Refresh(); changed = true;
                 }));
-                actions.Children.Add(IconBtn(Glyph.Edit, "Edit", async () => { if (await EditAsync(profileId, g)) { Refresh(); changed = true; } }));
+                actions.Children.Add(IconBtn(Glyph.Edit, "Edit", async () => { if (await EditAsync(profileId, g) is not null) { Refresh(); changed = true; } }));
                 actions.Children.Add(IconBtn(Glyph.Copy, "Duplicate", () =>
                 {
                     Lib.FieldSets.Create(profileId, g.Name + " copy", g.FieldDefs); Refresh(); changed = true;
                 }));
                 actions.Children.Add(IconBtn(Glyph.Delete, "Delete", async () =>
                 {
-                    if (!await Dialogs.Confirm($"Delete the field set “{g.Name}”?", "Catalogs that use it fall back to their category's fields or the default set. Values already typed are kept.")) return;
+                    if (!await Dialogs.Confirm($"Delete the set “{g.Name}”?", "Catalogs that use it fall back to their category's pieces or the default set. Values already typed are kept.")) return;
                     Lib.FieldSets.Delete(g.Id); Refresh(); changed = true;
                 }));
                 Grid.SetColumn(actions, 1);
@@ -508,113 +466,72 @@ public static class FieldSetManager
                 row.Children.Add(actions);
                 list.Children.Add(row);
             }
-            var add = new Button { Content = "New field set", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var add = new Button { Content = "New set" };
             Ui.SetIcon(add, Glyph.Add);
-            add.Click += async (_, _) => { if (await EditAsync(profileId, null)) { Refresh(); changed = true; } };
-            list.Children.Add(add);
+            add.Click += async (_, _) => { if (await EditAsync(profileId, null) is not null) { Refresh(); changed = true; } };
+            buttons.Children.Add(add);
+            var split = new Button { Content = "Make pieces of the descriptions…", Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = "Every catalog at once: “Born: 12 April 1985” lines in descriptions become pieces, and a set of their names if you like" };
+            Ui.SetIcon(split, Glyph.List);
+            split.Click += async (_, _) => { if (await AboutEditor.SplitAllAsync(profileId)) { Refresh(); changed = true; } };
+            buttons.Children.Add(split);
+            list.Children.Add(buttons);
         }
         Refresh();
-        await Dialogs.Show("Field sets", list, "Done", null, width: 640);
+        await Dialogs.Show("About sets", list, "Done", null, width: 680);
         return changed;
     }
 
-    private sealed class FieldRowEdit
-    {
-        public string? Key;
-        public required TextBox Label;
-        public required ComboBox Type;
-        public required TextBox Options;
-        public required CheckBox Wide;
-        public required Grid Row;
-    }
-
-    /// <summary>Create (<paramref name="set"/> null) or edit a field set: its name and any number of fields.</summary>
-    public static async Task<bool> EditAsync(long profileId, FieldSet? set)
+    /// <summary>
+    /// Create (<paramref name="set"/> null: from a template or blank) or edit a set: its name and its pieces.
+    /// Returns the set's id, or null when cancelled.
+    /// </summary>
+    public static async Task<long?> EditAsync(long profileId, FieldSet? set)
     {
         var name = new TextBox { Text = set?.Name ?? "", Margin = new Thickness(0, 0, 0, 14) };
         Ui.SetPlaceholder(name, "e.g. Person, Film, Course");
-        var rows = new List<FieldRowEdit>();
-        var host = new StackPanel();
+        var rows = new PieceRows(set?.FieldDefs ?? [], blankRows: set is null ? 3 : 0);
         var makeDefault = new CheckBox { Content = "Make it the default for catalogs that choose no set", IsChecked = set?.IsDefault ?? false, Margin = new Thickness(0, 10, 0, 0) };
 
-        void Layout()
-        {
-            host.Children.Clear();
-            foreach (var r in rows) host.Children.Add(r.Row);
-        }
-        void Add(FieldDef? d)
-        {
-            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-            foreach (var w in new[] { 1.4, 0, 1.2, 0, 0, 0, 0 })
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = w > 0 ? new GridLength(w, GridUnitType.Star) : GridLength.Auto });
-            var label = new TextBox { Text = d?.Label ?? "", Margin = new Thickness(0, 0, 6, 0) };
-            Ui.SetPlaceholder(label, "Field name");
-            var type = new ComboBox { Width = 112, Margin = new Thickness(0, 0, 6, 0) };
-            foreach (var (id, l) in FieldDef.Types)
-            {
-                var item = new ComboBoxItem { Content = l, Tag = id };
-                type.Items.Add(item);
-                if (id == (d?.Type ?? "text")) type.SelectedItem = item;
-            }
-            if (type.SelectedIndex < 0) type.SelectedIndex = 0;
-            var options = new TextBox { Text = string.Join(", ", d?.Options ?? []), Margin = new Thickness(0, 0, 6, 0) };
-            Ui.SetPlaceholder(options, "Choices: a, b, c");
-            void Sync() => options.Visibility = (type.SelectedItem as ComboBoxItem)?.Tag as string == "choice" ? Visibility.Visible : Visibility.Hidden;
-            type.SelectionChanged += (_, _) => Sync();
-            Sync();
-            var wide = new CheckBox { Content = "Wide", IsChecked = d?.Wide ?? d?.Type == "longtext", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
-                ToolTip = "Show the value under its name across the whole card (good for long text)" };
-            var e = new FieldRowEdit { Key = d?.Key, Label = label, Type = type, Options = options, Wide = wide, Row = row };
-            var up = IconBtn(Glyph.Up, "Move up", () => { var i = rows.IndexOf(e); if (i > 0) { (rows[i], rows[i - 1]) = (rows[i - 1], rows[i]); Layout(); } });
-            var down = IconBtn(Glyph.Down, "Move down", () => { var i = rows.IndexOf(e); if (i < rows.Count - 1) { (rows[i], rows[i + 1]) = (rows[i + 1], rows[i]); Layout(); } });
-            var del = IconBtn(Glyph.Delete, "Remove the field (values typed in catalogs are kept)", () => { rows.Remove(e); Layout(); });
-            var items = new UIElement[] { label, type, options, wide, up, down, del };
-            for (var i = 0; i < items.Length; i++) { Grid.SetColumn(items[i], i); row.Children.Add(items[i]); }
-            rows.Add(e);
-        }
-        foreach (var d in set?.FieldDefs ?? []) Add(d);
-        if (rows.Count == 0) { Add(null); Add(null); Add(null); }
-        Layout();
-
         var panel = new StackPanel();
+        if (set is null)
+        {
+            // start from a template: it fills the name and the pieces while nothing has been typed over them
+            var from = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 14) };
+            from.Items.Add(new ComboBoxItem { Content = "Blank", Tag = "" });
+            foreach (var t in FieldTemplates.All) from.Items.Add(new ComboBoxItem { Content = $"{t.Name} — {t.Hint}", Tag = t.Name });
+            from.SelectedIndex = 0;
+            List<FieldDef> shown = [];
+            var shownName = "";
+            from.SelectionChanged += (_, _) =>
+            {
+                var t = (from.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+                if (!rows.IsBlank && !rows.Matches(shown)) return;
+                shown = FieldTemplates.Copy(t);
+                rows.Load(shown, shown.Count == 0 ? 3 : 0);
+                var free = t.Length == 0 ? "" : AboutEditor.FreeName(t, Lib.FieldSets.ForProfile(profileId));
+                if (name.Text.Trim().Length == 0 || name.Text == shownName) name.Text = free;
+                shownName = free;
+            };
+            panel.Children.Add(Caption("Start from"));
+            panel.Children.Add(from);
+        }
         panel.Children.Add(Caption("Name"));
         panel.Children.Add(name);
-        panel.Children.Add(Caption("Fields"));
-        panel.Children.Add(new ScrollViewer { Content = host, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        var addBtn = new Button { Content = "Add field", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
-        Ui.SetIcon(addBtn, Glyph.Add);
-        addBtn.Click += (_, _) => { Add(null); Layout(); rows[^1].Label.Focus(); };
-        panel.Children.Add(addBtn);
+        panel.Children.Add(Caption("Pieces"));
+        panel.Children.Add(rows.Panel);
         panel.Children.Add(makeDefault);
 
-        if (!await Dialogs.Show(set is null ? "New field set" : "Edit field set", panel, "Save", width: 720,
-                validate: () => name.Text.Trim().Length > 0)) return false;
-        var defs = new List<FieldDef>();
-        foreach (var r in rows)
-        {
-            var label = r.Label.Text.Trim();
-            if (label.Length == 0) continue;
-            var key = r.Key ?? Slug(label);
-            for (var n = 2; defs.Any(x => x.Key == key); n++) key = $"{Slug(label)}_{n}";
-            var type = (r.Type.SelectedItem as ComboBoxItem)?.Tag as string ?? "text";
-            defs.Add(new FieldDef
-            {
-                Key = key, Label = label, Type = type, Wide = r.Wide.IsChecked == true,
-                Options = type == "choice" ? r.Options.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList() : null,
-            });
-        }
+        if (!await Dialogs.Show(set is null ? "New set" : "Edit the set", panel, "Save", width: 760,
+                validate: () => name.Text.Trim().Length > 0)) return null;
+        var defs = rows.Result();
         long id;
         if (set is null) id = Lib.FieldSets.Create(profileId, name.Text, defs, makeDefault.IsChecked == true);
         else { Lib.FieldSets.Update(set.Id, name.Text, defs); id = set.Id; }
         if (makeDefault.IsChecked == true) Lib.FieldSets.SetDefault(profileId, id);
         else if (set?.IsDefault == true) Lib.FieldSets.SetDefault(profileId, null);
-        return true;
-    }
-
-    public static string Slug(string s)
-    {
-        var slug = Regex.Replace(s.Trim().ToLowerInvariant(), @"[^\p{L}\p{N}]+", "_").Trim('_');
-        return slug.Length == 0 ? "field" : slug;
+        return id;
     }
 
     private static TextBlock Caption(string text)

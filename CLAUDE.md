@@ -52,6 +52,14 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Schema v4: `field_sets` (named `FieldDef` lists per profile, one `is_default`) and `catalogs.field_set_id`.
     `FieldSetRepo.Effective(catalog)`: the catalog's set, else its category's `fields`, else the profile's default set.
     Values stay in `catalogs.fields` by key whatever the set. `FieldDef` has `options` (choice), `wide`, `hideEmpty`.
+  - Schema v5: `catalogs.own_fields`, a catalog's own About pieces (a `FieldDef` list like `field_sets.fields`), shown
+    after its set's. `FieldSetRepo.Pieces(catalog)` is set pieces then own pieces whose key the set lacks;
+    `CatalogRepo.AboutOf`/`SetAbout` read and write description + fields + own_fields + field_set_id together (Undo
+    of the About dialogs restores those states). The UI calls field sets "About sets" and fields "pieces".
+  - `Models/About.cs` (pure, no database): `FieldTemplates` (the set templates, `NewKey`, `Norm`, `GuessType`),
+    `Countries` (names and aliases), `FieldDates` (lenient date parsing with precision, `WithAge` for the
+    `birthdate` kind) and `AboutSplitter` (a description's `Label: value` lines and `Heading:` sections as pieces;
+    `SplitResult.Rest` is the description without the taken lines).
   - `CatalogRepo.ReplaceAssetWithEdit`: the picture editor's save. It writes a new sealed `-edit` file and repoints every
     row (gallery, covers, backdrops, sections, clips, profiles, screenshots), so no cached thumbnail of the old file shows.
   - `TournamentRepo.ResetRankings` (Settings › Developer tools): ELO back to 1000 / 0 matches, and/or every tournament.
@@ -189,6 +197,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `ShellVM` handles navigation and toasts. A toast can carry an action (`Toast(text, kind, "Undo", action)`); it then
     stays 8 s. Navigation calls the old page's `PageVM.Deactivate()`.
   - `UpdatesVM` is the updater UI and logic.
+  - `AboutEditor`: the About card's dialogs (Edit the About, Add a piece, Arrange, Remove, Save as a set, Make pieces
+    of one description or of every catalog's). `PieceRows` is the piece-list editor shared with `FieldSetManager`
+    ("About sets", in `Editors.cs`). `CatalogVM.Facts`/`Blocks` are the card's grid and headed blocks (`FieldRow`;
+    `Own` = the catalog's own piece, `Loose` = a value no current piece shows).
   - `ScreenshotsVM`/`ScreenshotsView`: the Screenshots page (`ClipRepo.ProfileScreenshots`, with `IsCover` and the
     clip's `Rating`; the container's shuffle across catalogs). `Views/ClipShots`: one clip's screenshots panel.
     `ScreenshotsVM(catalogId)` is one catalog's screenshots (`ClipRepo.CatalogScreenshots`, all, newest first), the
@@ -230,7 +242,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     `keys.map`. `ShellWindow.OnKey` runs the Anywhere and Catalog page groups; `PlayerWindow`/`GridWindow` read `pw.*`;
     the player page gets its map in every `load` message (`keys`) and a `keys` message on change. `KeySheet` is F1,
     `KeyEditor` the rebinding dialog (captures on `Dialogs.Layer` so the dialog's Esc/Enter don't fire). New page
-    shortcuts go in `KeyMap.Actions` (or `KeyMap.Fixed` when not rebindable), never as raw `Key` checks.
+    shortcuts go in `KeyMap.Actions` (or `KeyMap.Fixed` when not rebindable), never as raw `Key` checks. The group
+    `KeyMap.Shelves` (`shelf.dump`, `shelf.other`, `shelf.restore`) is matched by the Web links, Folders and Dump
+    pages' own key handlers (`KeyMap.Match`), not the shell; the view-models' `ShelfKey` do the moves (`MoveEach`: one
+    Undo for a selection that goes both ways). `KeyText.Of(id)` is an action's key for menus (null when turned off).
   - `FullscreenHelper`: true fullscreen for `WindowChrome` windows (monitor rect + topmost while active); a maximized
     chrome window stops at the work area and the taskbar covers the player's timeline.
   - `Controls/ImageEditor`: crop / rotate / mirror on the full-size picture with undo; `CoverView` has `FocusX`, `Zoom`,

@@ -336,24 +336,33 @@ public sealed partial class FoldersVM : PageVM, IAssignHost
     };
 
     /// <summary>Put files on another shelf: they leave the one shown. The Dump shelf is the Dump page's. Can be undone.</summary>
-    public async Task MoveTo(IReadOnlyList<MediaFileVM> files, string shelf)
+    public Task MoveTo(IReadOnlyList<MediaFileVM> files, string shelf) => MoveEach(files.Select(f => (f, shelf)).ToList());
+
+    /// <summary>Put each file on its own shelf (the shelf keys move a mixed selection both ways). Can be undone.</summary>
+    public async Task MoveEach(IReadOnlyList<(MediaFileVM File, string To)> moves)
     {
-        var moving = files.Where(f => f.Shelf != shelf).ToList();
+        var moving = moves.Where(m => m.File.Shelf != m.To).DistinctBy(m => m.File.File.Path).ToList();
         if (moving.Count == 0) return;
-        var before = moving.ToDictionary(f => f, f => f.Shelf);
-        var paths = moving.Select(f => f.File.Path).ToList();
+        var before = moving.ToDictionary(m => m.File, m => m.File.Shelf);
+        var paths = moving.Select(m => m.File.File.Path).ToList();
         var pid = ProfileId;
         var old = await Task.Run(() =>
         {
             var marks = Lib.Dump.MarksOf(paths);
-            if (shelf == FileShelves.Inbox) Lib.Dump.Unmark(paths);
-            else Lib.Dump.Mark(pid, paths, shelf);
+            foreach (var g in moving.GroupBy(m => m.To))
+            {
+                var some = g.Select(m => m.File.File.Path).ToList();
+                if (g.Key == FileShelves.Inbox) Lib.Dump.Unmark(some);
+                else Lib.Dump.Mark(pid, some, g.Key);
+            }
             return marks;
         });
-        foreach (var f in moving) f.SetShelf(shelf);
+        foreach (var (f, to) in moving) f.SetShelf(to);
         Apply();
         Shell.RefreshDumpCount();
-        Shell.Toast($"Moved {LinkActions.Count(moving.Count, "file", "files")} to {ShelfName(shelf)}", "ok", "Undo", async () =>
+        var targets = moving.Select(m => m.To).Distinct().ToList();
+        var what = LinkActions.Count(moving.Count, "file", "files");
+        Shell.Toast(targets.Count == 1 ? $"Moved {what} to {ShelfName(targets[0])}" : $"Moved {what} between Video and Video 2", "ok", "Undo", async () =>
         {
             await Task.Run(() =>
             {
@@ -364,6 +373,30 @@ public sealed partial class FoldersVM : PageVM, IAssignHost
             Apply();
             Shell.RefreshDumpCount();
         });
+    }
+
+    /// <summary>
+    /// A shelf key on the selection: to the Dump; back from the Dump to the Inbox; or across to the other shelf
+    /// (Video and Video 2; Inbox files go to Video; files on the Dump stay).
+    /// </summary>
+    public async Task ShelfKey(string action, IReadOnlyList<MediaFileVM> sel)
+    {
+        switch (action)
+        {
+            case "shelf.dump":
+                await MoveTo(sel, FileShelves.Dump);
+                break;
+            case "shelf.restore":
+                var dumped = sel.Where(f => f.Shelf == FileShelves.Dump).ToList();
+                if (dumped.Count == 0) Shell.Toast("None of the selected files is on the Dump");
+                else await MoveTo(dumped, FileShelves.Inbox);
+                break;
+            case "shelf.other":
+                var moves = sel.Where(f => f.Shelf != FileShelves.Dump).Select(f => (f, f.Shelf == FileShelves.Video ? FileShelves.Video2 : FileShelves.Video)).ToList();
+                if (moves.Count == 0) Shell.Toast($"Those files are on the Dump: {KeyMap.Display(KeyMap.Find("shelf.restore")!)} puts them back in the Inbox");
+                else await MoveEach(moves);
+                break;
+        }
     }
 
     // ---- folders --------------------------------------------------------------------------------------

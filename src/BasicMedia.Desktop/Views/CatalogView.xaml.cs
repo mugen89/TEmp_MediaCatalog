@@ -144,7 +144,7 @@ public partial class CatalogView : UserControl
         Menus.Drop(fe,
         [
             Menus.Item("Edit details…", Glyph.Edit, () => vm.EditCommand.Execute(null)),
-            Menus.Item("Custom fields…", Glyph.List, () => vm.EditFieldsCommand.Execute(null)),
+            Menus.Item("Edit the About…", Glyph.List, () => vm.EditFieldsCommand.Execute(null), gesture: KeyText.Of("cat.details")),
             Menus.Item("Backdrop…", Glyph.Palette, () => vm.EditBackdropCommand.Execute(null)),
             Menus.Item("Change cover…", Glyph.Photo, () => _ = PickCover(vm)),
             Menus.Item("Add images to the gallery…", Glyph.Photo, () => vm.AddImagesCommand.Execute(null)),
@@ -159,6 +159,64 @@ public partial class CatalogView : UserControl
             vm.IsPlaylist ? null : Menus.Item("Tournament of these clips…", "", () => ShellVM.Instance.Go(new TournamentsVM(vm.Id))),
             Menus.Item(vm.IsPlaylist ? "Delete playlist…" : "Delete catalog…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
         ]);
+    }
+
+    // ---- about ---------------------------------------------------------------------------------------
+
+    /// <summary>The About's set button: the profile's sets to choose from, and ways to make one.</summary>
+    private void AboutSet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { Catalog: { } k } vm || sender is not FrameworkElement fe) return;
+        var items = new List<object?> { Menus.Check($"Automatic: {vm.AutoSetLabel()}", k.FieldSetId is null, () => vm.UseSet(null)) };
+        foreach (var s in App.Lib.FieldSets.ForProfile(k.ProfileId))
+            items.Add(Menus.Check(s.IsDefault ? $"{s.Name} (default)" : s.Name, k.FieldSetId == s.Id, () => vm.UseSet(s.Id)));
+        items.Add(Menus.Sep());
+        items.Add(Menus.Item("New set…", Glyph.Add, () => _ = NewSet(vm)));
+        items.Add(Menus.Item("Save these pieces as a set…", Glyph.Save, () => vm.SaveAsSetCommand.Execute(null)));
+        items.Add(Menus.Item("About sets…", Glyph.List, () => vm.ManageFieldSetsCommand.Execute(null)));
+        Menus.Drop(fe, items);
+    }
+
+    private static async Task NewSet(CatalogVM vm)
+    {
+        if (vm.Catalog is { } k && await FieldSetManager.EditAsync(k.ProfileId, null) is long id) vm.UseSet(id);
+    }
+
+    private void AboutMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        Menus.Drop(fe,
+        [
+            Menus.Item("Edit the About…", Glyph.Edit, () => vm.EditFieldsCommand.Execute(null), gesture: KeyText.Of("cat.details")),
+            Menus.Item("Add a piece…", Glyph.Add, () => vm.AddPieceCommand.Execute(null)),
+            vm.CanSplit ? Menus.Item("Make pieces of the description…", Glyph.List, () => vm.SplitDescriptionCommand.Execute(null)) : null,
+            vm.Catalog?.OwnFieldDefs.Count > 0 ? Menus.Item("Arrange this catalog's own pieces…", Glyph.Sort, () => vm.ArrangePiecesCommand.Execute(null)) : null,
+            Menus.Sep(),
+            Menus.Item("Save these pieces as a set…", Glyph.Save, () => vm.SaveAsSetCommand.Execute(null)),
+            Menus.Item("About sets…", Glyph.List, () => vm.ManageFieldSetsCommand.Execute(null)),
+        ]);
+    }
+
+    /// <summary>A piece's menu (right-click): copy it, open its link, edit, or take it away.</summary>
+    private void Piece_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement { DataContext: FieldRow r } fe) return;
+        e.Handled = true;
+        var selected = Behave.FindAncestor<TextBox>(e.OriginalSource as DependencyObject)?.SelectedText is { Length: > 0 } t ? t : null;
+        Menus.Show(fe,
+        [
+            selected is null ? null : Menus.Item("Copy the selected text", Glyph.Copy, () => LinkActions.Copy(selected, "Copied")),
+            Menus.Item(r.Wide ? "Copy the text" : "Copy the value", Glyph.Copy, () => vm.CopyFieldCommand.Execute(r)),
+            r.IsUrl ? Menus.Item("Open the link", Glyph.OpenExternal, () => vm.OpenFieldLinkCommand.Execute(r)) : null,
+            Menus.Sep(),
+            Menus.Item("Edit the About…", Glyph.Edit, () => vm.EditFieldsCommand.Execute(null)),
+            Menus.Item(r.Own || r.Loose ? "Remove this piece" : "Clear its value here", Glyph.Delete, () => _ = vm.RemovePiece(r)),
+        ]);
+    }
+
+    private void PieceLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: FieldRow r } && _vm is { } vm) vm.OpenFieldLinkCommand.Execute(r);
     }
 
     private void Add_Click(object sender, RoutedEventArgs e)

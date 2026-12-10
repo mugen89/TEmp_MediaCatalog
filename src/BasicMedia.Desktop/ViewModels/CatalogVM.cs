@@ -64,7 +64,7 @@ public sealed partial class CatalogVM : PageVM
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private bool _favorite;
     [ObservableProperty] private int _rating;
-    [ObservableProperty] private string? _description;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DescriptionLong))] private string? _description;
     [ObservableProperty] private bool _excludeFromRankings;
     [ObservableProperty] private Category? _category;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGeneral), nameof(IsSeries), nameof(IsCourse), nameof(PageStyleLabel), nameof(ShowSizes), nameof(ShowSpotlight), nameof(PrimaryPlayText), nameof(ShowUpNextCard))]
@@ -73,7 +73,16 @@ public sealed partial class CatalogVM : PageVM
 
     public ObservableCollection<Category> Categories { get; } = [];
     public ObservableCollection<string> Tags { get; } = [];
-    public ObservableCollection<FieldRow> Fields { get; } = [];
+    /// <summary>The About's short pieces (Born, Country…), shown as a grid of facts.</summary>
+    public ObservableCollection<FieldRow> Facts { get; } = [];
+    /// <summary>The About's long pieces (Biography…), each a heading with its text.</summary>
+    public ObservableCollection<FieldRow> Blocks { get; } = [];
+    /// <summary>The About set the catalog shows, as its button says it.</summary>
+    [ObservableProperty] private string _aboutSetLabel = "";
+    /// <summary>The About has something to show (a description or a piece).</summary>
+    [ObservableProperty] private bool _hasAbout;
+    /// <summary>The description is long enough to fold ("Show more").</summary>
+    public bool DescriptionLong => Description is { } d && (d.Length > 700 || d.Count(ch => ch == '\n') > 8);
     public bool IsGeneral => PageStyle == PageStyles.General;
     public bool IsSeries => PageStyle == PageStyles.Series;
     public bool IsCourse => PageStyle == PageStyles.Course;
@@ -206,7 +215,7 @@ public sealed partial class CatalogVM : PageVM
         foreach (var g in data.Item5) Gallery.Add(g);
         Journal.Clear();
         foreach (var j in data.Item6) Journal.Add(j);
-        BuildFields();
+        BuildAbout();
 
         SaveBackdropPreview(data.cat.Backdrop);
 
@@ -250,52 +259,58 @@ public sealed partial class CatalogVM : PageVM
         OnPropertyChanged(nameof(Initials));
     }
 
-    private void BuildFields()
+    // ---- about: description and pieces ----------------------------------------------------------------
+
+    private EffectiveFields? _aboutSet;
+
+    private void BuildAbout()
     {
-        Fields.Clear();
+        Facts.Clear();
+        Blocks.Clear();
         if (Catalog is null) return;
         var values = Catalog.FieldValues;
-        var eff = Lib.FieldSets.Effective(Catalog);
-        var defs = eff.Defs;
-        foreach (var d in defs)
+        _aboutSet = Lib.FieldSets.Effective(Catalog);
+        var pieces = Lib.FieldSets.Pieces(Catalog, _aboutSet);
+        foreach (var (d, own) in pieces)
         {
             var v = values.GetValueOrDefault(d.Key) ?? "";
-            if (v.Length == 0 && d.HideEmpty) continue;
-            Fields.Add(new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, v, d.Type, d.Wide || d.Type == "longtext"));
+            if (v.Trim().Length == 0 && d.HideEmpty) continue;
+            var row = new FieldRow(d.Key, string.IsNullOrWhiteSpace(d.Label) ? d.Key : d.Label, v, d.Type, d.IsBlock, own);
+            (row.Wide ? Blocks : Facts).Add(row);
         }
+        // values without a piece: typed under another set, or before pieces had kinds
+        var known = Lib.FieldSets.KnownLabels(Catalog.ProfileId);
         foreach (var (k, v) in values)
-            if (defs.All(d => !d.Key.Equals(k, StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(v))
-                Fields.Add(new FieldRow(k, k, v, "text", v.Length > 80));
-
-        _fieldSetLoading = true;
-        FieldSetChoices.Clear();
-        var auto = eff.Source switch
         {
-            "set" => Lib.FieldSets.Effective(new Catalog { ProfileId = Catalog.ProfileId, CategoryId = Catalog.CategoryId }),
-            _ => eff,
+            if (string.IsNullOrWhiteSpace(v) || pieces.Any(p => p.Def.Key.Equals(k, StringComparison.OrdinalIgnoreCase))) continue;
+            var row = new FieldRow(k, known.GetValueOrDefault(k) ?? k, v, "text", v.Length > 160, Loose: true);
+            (row.Wide ? Blocks : Facts).Add(row);
+        }
+        AboutSetLabel = _aboutSet.Source switch
+        {
+            "set" => _aboutSet.Set!.Name,
+            "default" => _aboutSet.Set!.Name,
+            "category" => "The category's pieces",
+            _ => Facts.Count + Blocks.Count > 0 ? "Own pieces" : "Choose a set",
         };
-        var autoLabel = auto.Source switch { "category" => "the category's fields", "default" => $"default: {auto.Set!.Name}", _ => "none" };
-        FieldSetChoices.Add(new KeyValuePair<string, string>("", $"Automatic ({autoLabel})"));
-        foreach (var fs in Lib.FieldSets.ForProfile(Catalog.ProfileId))
-            FieldSetChoices.Add(new KeyValuePair<string, string>(fs.Id.ToString(), fs.IsDefault ? $"{fs.Name} (default)" : fs.Name));
-        FieldSetChoice = Catalog.FieldSetId?.ToString() ?? "";
-        FieldSetName = eff.Set?.Name ?? (eff.Source == "category" ? "Category fields" : "");
-        _fieldSetLoading = false;
+        HasAbout = Facts.Count + Blocks.Count > 0 || !string.IsNullOrWhiteSpace(Description);
     }
 
-    public ObservableCollection<KeyValuePair<string, string>> FieldSetChoices { get; } = [];
-    [ObservableProperty] private string _fieldSetChoice = "";
-    [ObservableProperty] private string _fieldSetName = "";
-    private bool _fieldSetLoading;
-
-    partial void OnFieldSetChoiceChanged(string value)
+    /// <summary>Show another set's pieces (null: the automatic one: the category's, else the profile's default).</summary>
+    public void UseSet(long? id)
     {
-        if (_fieldSetLoading || Catalog is null) return;
-        long? id = long.TryParse(value, out var x) ? x : null;
-        if (id == Catalog.FieldSetId) return;
+        if (Catalog is null || id == Catalog.FieldSetId) return;
         Lib.Catalogs.Set(Id, "field_set_id", id);
         Catalog.FieldSetId = id;
-        BuildFields();
+        BuildAbout();
+    }
+
+    /// <summary>What the automatic choice gives this catalog now (for the set menu).</summary>
+    public string AutoSetLabel()
+    {
+        if (Catalog is null) return "none";
+        var auto = Lib.FieldSets.Effective(new Catalog { ProfileId = Catalog.ProfileId, CategoryId = Catalog.CategoryId });
+        return auto.Source switch { "category" => "the category's pieces", "default" => $"the default, {auto.Set!.Name}", _ => "no set" };
     }
 
     [RelayCommand]
@@ -303,6 +318,40 @@ public sealed partial class CatalogVM : PageVM
     {
         if (Catalog is null) return;
         if (await FieldSetManager.ShowAsync(Catalog.ProfileId)) await ActivateAsync();
+    }
+
+    /// <summary>Make a set of the catalog's pieces now (its set's and its own), to use for other catalogs.</summary>
+    [RelayCommand]
+    private async Task SaveAsSet()
+    {
+        if (await AboutEditor.SaveAsSetAsync(Id)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task AddPiece()
+    {
+        if (await AboutEditor.AddPieceAsync(Id)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task ArrangePieces()
+    {
+        if (await AboutEditor.ArrangeAsync(Id)) await ActivateAsync();
+    }
+
+    [RelayCommand]
+    private async Task SplitDescription()
+    {
+        if (await AboutEditor.SplitAsync(Id, async () => await ActivateAsync())) await ActivateAsync();
+    }
+
+    /// <summary>Whether the description has "Label: value" lines or "Heading:" sections to make pieces of.</summary>
+    public bool CanSplit => AboutSplitter.Parse(Description).Pieces.Count > 0;
+
+    /// <summary>Take one of the catalog's own pieces away (its value goes with it).</summary>
+    public async Task RemovePiece(FieldRow r)
+    {
+        if (await AboutEditor.RemovePieceAsync(Id, r.Key)) await ActivateAsync();
     }
 
     [RelayCommand]
@@ -552,7 +601,7 @@ public sealed partial class CatalogVM : PageVM
         _inheritedStyle = PageStyles.Normalize(value?.PageStyle ?? Shell.Profile?.PageStyle);
         OnPropertyChanged(nameof(StyleChoices));
         PageStyle = Lib.Catalogs.EffectivePageStyle(Id);
-        BuildFields();
+        BuildAbout();
     }
 
     partial void OnStyleChoiceChanged(string value)
@@ -577,12 +626,13 @@ public sealed partial class CatalogVM : PageVM
         if (text is null) return;
         Description = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         Lib.Catalogs.Set(Id, "description", Description);
+        HasAbout = Facts.Count + Blocks.Count > 0 || !string.IsNullOrWhiteSpace(Description);
     }
 
     [RelayCommand]
     private async Task EditFields()
     {
-        if (await CatalogEditor.EditFieldsAsync(Id)) await ActivateAsync();
+        if (await AboutEditor.EditAsync(Id)) await ActivateAsync();
     }
 
     [RelayCommand]

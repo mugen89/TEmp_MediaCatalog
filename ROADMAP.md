@@ -11,6 +11,15 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## Unreleased
+
+- The About card is made of pieces: facts in a grid (Born with the age, Country, Website…), long text under its own
+  heading, and the description. Pieces of one catalog (+ on the card, or `Name: value` lines in Edit the About),
+  About sets with templates (Person, Film, Series, Course, Channel), and making pieces of descriptions for one
+  catalog or every catalog at once (with Undo).
+- Shelf shortcuts in Web links, Folders and the Dump: Ctrl+D to the Dump, Ctrl+M to the other shelf (Web 1 ↔ Web 2,
+  Video ↔ Video 2), Ctrl+Shift+D back from the Dump.
+
 ## New in 0.7.0
 
 - Folders: shelves as in the web app (Inbox, Video, Video 2, Dump, All), tiles with Windows thumbnails, a Location

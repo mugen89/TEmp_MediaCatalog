@@ -11,6 +11,12 @@ public enum KeyKind { App, Player }
 
 public sealed record KeyAction(string Id, string Group, string Label, string Default, KeyKind Kind = KeyKind.App);
 
+/// <summary>An action's key as menus show it (null when the user turned it off).</summary>
+public static class KeyText
+{
+    public static string? Of(string id) => KeyMap.Get(id).Length == 0 ? null : KeyMap.Display(KeyMap.Find(id)!);
+}
+
 /// <summary>A shortcut that cannot be changed, listed in the F1 sheet.</summary>
 public sealed record FixedKey(string Group, string Keys, string Label);
 
@@ -21,7 +27,8 @@ public sealed record FixedKey(string Group, string Keys, string Label);
 public static class KeyMap
 {
     public const string SettingKey = "keys.map";
-    public const string Global = "Anywhere", Catalog = "Catalog page", PlayerWin = "Player window", PlayerPage = "Player (playing a video)";
+    public const string Global = "Anywhere", Catalog = "Catalog page", PlayerWin = "Player window", PlayerPage = "Player (playing a video)",
+        Shelves = "Folders, Web links and the Dump";
 
     public static readonly KeyAction[] Actions =
     [
@@ -43,9 +50,13 @@ public static class KeyMap
         new("cat.together", Catalog, "Play together", "Ctrl+T"),
         new("cat.copyName", Catalog, "Copy the catalog's name", "Ctrl+Shift+C"),
         new("cat.rename", Catalog, "Rename the catalog", "F2"),
-        new("cat.details", Catalog, "Edit details (custom fields)", "Ctrl+E"),
+        new("cat.details", Catalog, "Edit the About (description and pieces)", "Ctrl+E"),
         new("cat.backdrop", Catalog, "Backdrop settings", "Ctrl+B"),
         new("cat.addFiles", Catalog, "Add files", "Ctrl+O"),
+
+        new("shelf.dump", Shelves, "Move the selection to the Dump", "Ctrl+D"),
+        new("shelf.other", Shelves, "Move to the other shelf: Web 1 (Inbox) ↔ Web 2, Video ↔ Video 2", "Ctrl+M"),
+        new("shelf.restore", Shelves, "Restore from the Dump (back to the Inbox)", "Ctrl+Shift+D"),
 
         new("pw.fullscreen", PlayerWin, "Fullscreen", "F11"),
         new("pw.next", PlayerWin, "Next clip", "Ctrl+Right"),

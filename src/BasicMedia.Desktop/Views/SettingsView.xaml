@@ -92,14 +92,14 @@
                 <Grid>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding ProfileName}" Style="{StaticResource H3}" />
-                        <TextBlock Text="Name, badge, color, default page style (general, series, course), theme and PIN lock. Categories hold the custom fields of their catalogs."
+                        <TextBlock Text="Name, badge, color, default page style (general, series, course), theme and PIN lock. About sets are the pieces catalogs show in their About (Born, Country, Biography…)."
                                    Style="{StaticResource Mute}" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left" Margin="0,3,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Content="Edit profile…" c:Ui.Icon="&#xE70F;" Command="{Binding EditProfileCommand}" />
                         <Button Content="Categories…" c:Ui.Icon="&#xE8EC;" Command="{Binding ManageCategoriesCommand}" Margin="8,0,0,0" />
-                        <Button Content="Field sets…" c:Ui.Icon="&#xE8FD;" Command="{Binding ManageFieldSetsCommand}" Margin="8,0,0,0"
-                                ToolTip="Named lists of catalog details (Name, Born, Country, Biography…); pick the default" />
+                        <Button Content="About sets…" c:Ui.Icon="&#xE8FD;" Command="{Binding ManageFieldSetsCommand}" Margin="8,0,0,0"
+                                ToolTip="Named lists of About pieces (Born, Country, Height, Biography…), the default, and making pieces of descriptions" />
                     </StackPanel>
                 </Grid>
             </Border>

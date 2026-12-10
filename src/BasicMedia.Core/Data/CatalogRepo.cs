@@ -15,6 +15,16 @@ public sealed class ImageMove
     public int Count => Images.Count;
 }
 
+/// <summary>A catalog's About as stored: its description, piece values (JSON map), own pieces (JSON list) and set.</summary>
+public sealed record AboutState
+{
+    public long Id { get; init; }
+    public string? Description { get; init; }
+    public string Fields { get; init; } = "{}";
+    public string OwnFields { get; init; } = "[]";
+    public long? FieldSetId { get; init; }
+}
+
 public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
 {
     // ---- listing ------------------------------------------------------------------------------
@@ -105,7 +115,27 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     [
         "name", "description", "category_id", "cover_path", "backdrop_path", "backdrop_opts", "fields", "rating",
         "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id", "field_set_id",
+        "own_fields",
     ];
+
+    /// <summary>The About of catalogs: description, piece values, own pieces and set (for splitting descriptions, and undo).</summary>
+    public List<AboutState> AboutOf(IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count == 0) return [];
+        using var c = db.Open();
+        return c.Query<AboutState>("SELECT id, description, fields, own_fields, field_set_id FROM catalogs WHERE id IN @ids", new { ids }).ToList();
+    }
+
+    /// <summary>Write the About of many catalogs at once (one transaction).</summary>
+    public void SetAbout(IEnumerable<AboutState> states) => db.Tx((c, t) =>
+    {
+        var now = Db.Now();
+        foreach (var s in states)
+            c.Execute("""
+                UPDATE catalogs SET description=@Description, fields=@Fields, own_fields=@OwnFields, field_set_id=@FieldSetId, updated_at=@now
+                WHERE id=@Id
+                """, new { s.Id, s.Description, s.Fields, s.OwnFields, s.FieldSetId, now }, t);
+    });
 
     /// <summary>Set one column (whitelisted) and bump updated_at (except for pure view prefs).</summary>
     public void Set(long id, string column, object? value)

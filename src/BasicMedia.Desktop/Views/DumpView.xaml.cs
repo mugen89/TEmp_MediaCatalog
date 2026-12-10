@@ -243,7 +243,7 @@ public partial class DumpView : UserControl
             !many && entry.IsFile ? Menus.Item("Show in folder", Glyph.Folder, () => LinkActions.Reveal(entry.File!.Path)) : null,
             !many ? Menus.Item(entry.IsLink ? "Copy link" : "Copy path", Glyph.Copy, () => LinkActions.Copy(entry.Url, entry.IsLink ? "Link copied" : "Path copied")) : null,
             Menus.Sep(),
-            Menus.Item(files.Count == 0 ? "Move to the Inbox" : "Take off the Dump", Glyph.Layers, () => _ = vm.TakeOffAsync(sel)),
+            Menus.Item(files.Count == 0 ? "Move to the Inbox" : "Take off the Dump", Glyph.Layers, () => _ = vm.TakeOffAsync(sel), gesture: KeyText.Of("shelf.restore")),
             links.Count > 0 ? Menus.Item(links.Count > 1 ? $"Delete {links.Count} links…" : "Delete link…", Glyph.Delete, () => _ = vm.RemoveAsync(links),
                 gesture: files.Count == 0 ? "Del" : null) : null,
             files.Count > 0 ? Menus.Item(files.Count > 1 ? $"Delete {files.Count} files from the library…" : "Delete from the library…", Glyph.Delete,
@@ -283,6 +283,7 @@ public partial class DumpView : UserControl
         var ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (ctrl && e.Key == Key.K) { FocusStrip(); e.Handled = true; return; }
         if (typing) return;
+        if (KeyMap.Match(KeyMap.Shelves, e) is { } act) { _ = vm.ShelfKey(act); e.Handled = true; return; }
         switch (e.Key)
         {
             case Key.V when ctrl: PasteFromClipboard(); break;

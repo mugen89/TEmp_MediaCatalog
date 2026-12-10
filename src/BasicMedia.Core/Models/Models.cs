@@ -45,21 +45,28 @@ public sealed class FieldDef
 {
     [JsonPropertyName("key")] public string Key { get; set; } = "";
     [JsonPropertyName("label")] public string Label { get; set; } = "";
-    /// <summary>text | longtext | number | date | url | choice</summary>
+    /// <summary>text | longtext | number | date | birthdate (shows the age) | country | url | choice</summary>
     [JsonPropertyName("type")] public string Type { get; set; } = "text";
     /// <summary>The choices of a "choice" field.</summary>
     [JsonPropertyName("options")] public List<string>? Options { get; set; }
-    /// <summary>Show the value under its label across the whole card (long text such as a biography).</summary>
+    /// <summary>A block: a heading with the text under it, across the About card (long text such as a biography).
+    /// Otherwise the piece is a short fact, shown with the others in the About card's grid.</summary>
     [JsonPropertyName("wide")] public bool Wide { get; set; }
     /// <summary>Hide the row on the catalog page while it has no value.</summary>
     [JsonPropertyName("hideEmpty")] public bool HideEmpty { get; set; } = true;
     [JsonPropertyName("placeholder")] public string? Placeholder { get; set; }
 
     public static readonly (string Id, string Label)[] Types =
-        [("text", "Text"), ("longtext", "Long text"), ("number", "Number"), ("date", "Date"), ("url", "Link"), ("choice", "Choice")];
+    [
+        ("text", "Text"), ("longtext", "Long text"), ("number", "Number"), ("date", "Date"), ("birthdate", "Birth date (age)"),
+        ("country", "Country"), ("url", "Link"), ("choice", "Choice"),
+    ];
+
+    /// <summary>Shown in the About card's blocks (a heading and text) rather than its grid of facts.</summary>
+    [JsonIgnore] public bool IsBlock => Wide || Type == "longtext";
 }
 
-/// <summary>A named list of custom fields ("Person": Name, Born, Country, Biography…). See schema v4.</summary>
+/// <summary>A named list of About pieces ("Person": Born, Country, Height, Biography…), a "field set". See schema v4.</summary>
 public sealed class FieldSet
 {
     public long Id { get; set; }
@@ -171,9 +178,12 @@ public sealed class Catalog
     public string? SourceRef { get; set; }
     /// <summary>The catalog's own field set; null = the category's fields, else the profile's default set.</summary>
     public long? FieldSetId { get; set; }
+    /// <summary>Pieces of this catalog alone (a <see cref="FieldDef"/> list, schema v5), shown after its set's.</summary>
+    public string OwnFields { get; set; } = "[]";
 
     public BackdropOptions Backdrop => Json.Read<BackdropOptions>(BackdropOpts) ?? new BackdropOptions();
     public Dictionary<string, string> FieldValues => Json.ReadStringMap(Fields);
+    public List<FieldDef> OwnFieldDefs => Json.Read<List<FieldDef>>(OwnFields) ?? [];
 }
 
 public sealed class Section

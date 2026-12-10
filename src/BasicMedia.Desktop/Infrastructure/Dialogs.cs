@@ -113,7 +113,8 @@ public static class Dialogs
         {
             card.MaxHeight = Math.Max(240, Layer.ActualHeight - 60);
             var first = FindFirstInput(body);
-            if (first is not null) { first.Focus(); if (first is TextBox tb) tb.SelectAll(); }
+            // a one-line box starts selected (typing replaces it); a text area keeps its text and puts the caret first
+            if (first is not null) { first.Focus(); if (first is TextBox { AcceptsReturn: false } tb) tb.SelectAll(); }
             else okBtn.Focus();
         };
 
