@@ -81,8 +81,10 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **The Dump.** Where incoming links and files wait until they are filed. Paste anywhere on the page (Ctrl+V) to add
   links; any text with links in it works. Filters: not in a catalog, problems (dead pages, missing files) and
   duplicates (the same address written differently), which merge into one. List or grid. The sidebar badge counts
-  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**). **Clear Dump** takes everything off
-  it at once: links go back to the Inbox, files stay on disk and clips already in catalogs are kept (undo from the message). **Delete**
+  what is not filed yet. Files go on the Dump with **Add files** or from Folders (**Put on the Dump**). **Clear Dump** empties it like a
+  recycle bin and leaves every catalog as it is: links no catalog uses are deleted, links a catalog uses leave the
+  Dump for no shelf (still under Web links › All), and files come off it (they stay on disk, and so do their clips). A
+  copy of the library is saved first. **Delete**
   takes links and files out of the library, with the catalog clips that play them; files stay on disk unless you tick
   **Also send the file(s) to the Recycle Bin**.
 - **File into… strip.** A panel on the right of the Gallery, the Dump and Web links: pick where the selection goes.

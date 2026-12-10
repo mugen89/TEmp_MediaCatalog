@@ -576,18 +576,45 @@ public sealed partial class DumpVM : PageVM, IAssignHost
     }
 
     /// <summary>
-    /// Empties the Dump: every link goes back to the Inbox and every file comes off it. Catalog clips, links and the
-    /// files on disk are not touched. Can be undone from the toast.
+    /// Empties the Dump like a recycle bin, keeping every catalog intact: links no catalog uses are deleted, links a
+    /// catalog uses leave the Dump (no shelf; they stay under Web links › All), and files come off it (they stay on disk,
+    /// and their clips stay). A copy of the library is saved first.
     /// </summary>
     [RelayCommand]
     private async Task ClearDump()
     {
         if (_all.Count == 0) { Shell.Toast("The Dump is already empty"); return; }
-        int links = _all.Count(e => e.IsLink), files = _all.Count(e => e.IsFile);
-        if (!await Dialogs.Confirm("Clear the Dump?",
-                $"Takes {Noun(links, files)} off the Dump. Links go back to the Inbox; files stay on disk. Clips already filed into catalogs are kept.",
-                "Clear the Dump")) return;
-        await TakeOffAsync(_all.ToList());
+        var links = _all.Where(e => e.IsLink).ToList();
+        int used = links.Count(e => e.Filed), unused = links.Count - used, files = _all.Count(e => e.IsFile);
+        var lines = new List<string>();
+        if (unused > 0) lines.Add($"• {LinkActions.Count(unused, "link no catalog uses is", "links no catalog uses are")} deleted from the library.");
+        if (used > 0) lines.Add($"• {LinkActions.Count(used, "link used by a catalog leaves", "links used by catalogs leave")} the Dump; the clips keep playing (find them under Web links › All).");
+        if (files > 0) lines.Add($"• {LinkActions.Count(files, "file comes", "files come")} off the Dump; files on disk and their clips stay.");
+        lines.Add("Your catalogs are not changed. A copy of the library is saved first.");
+        if (!await Dialogs.Confirm("Clear the Dump?", string.Join("\n", lines), "Clear the Dump")) return;
+        var pid = ProfileId;
+        var paths = _all.Where(e => e.IsFile).Select(e => e.File!.Path).ToList();
+        try
+        {
+            var (kept, deleted) = await Task.Run(() =>
+            {
+                Lib.FileRefs.Backup("before-clearing-dump", keep: 5);
+                Lib.Dump.Unmark(paths);
+                return Lib.Web.ClearDump(pid);
+            });
+            await ReloadAsync();
+            Shell.RefreshDumpCount();
+            var parts = new List<string>();
+            if (deleted > 0) parts.Add($"deleted {LinkActions.Count(deleted, "unused link", "unused links")}");
+            if (kept > 0) parts.Add($"kept {LinkActions.Count(kept, "link", "links")} for their catalogs");
+            if (paths.Count > 0) parts.Add($"took off {LinkActions.Count(paths.Count, "file", "files")}");
+            Shell.Toast($"Dump cleared: {string.Join(", ", parts)}", "ok");
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Shell.Toast($"Could not clear the Dump: {e.Message}", "error");
+        }
     }
 
     /// <summary>Links go back to the Inbox; files come off the Dump (the files stay where they are). Can be undone.</summary>

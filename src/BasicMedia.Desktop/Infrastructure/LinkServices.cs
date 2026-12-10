@@ -69,7 +69,8 @@ public static class LinkActions
         var embed = f.Text("Custom embed HTML", item.EmbedHtml, "<iframe src=…> or <video src=…>", multiline: true,
             hint: "For sites with their own embed code. Used by Auto and Embed modes.");
         var headers = f.Text("Extra HTTP headers (JSON)", item.Headers, "{\"Referer\": \"https://…\"}");
-        var shelf = f.Combo("Shelf", ShelfChoices.Where(s => s.Value != Shelves.Web2 || item.Bucket == Shelves.Web2), item.Bucket,
+        var shelf = f.Combo("Shelf", ShelfChoices.Where(s => s.Value != Shelves.Web2 || item.Bucket == Shelves.Web2)
+                .Concat(item.Bucket == Shelves.Filed ? [(Shelves.Filed, "No shelf (only in catalogs)")] : []), item.Bucket,
             "The Inbox is where new links land; the Dump is where links wait to be filed into catalogs.");
         if (!await Dialogs.Show("Edit link", f.Panel, "Save", width: 600)) return false;
         item.Title = string.IsNullOrWhiteSpace(title()) ? null : title().Trim();

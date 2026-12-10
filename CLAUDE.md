@@ -56,6 +56,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     row (gallery, covers, backdrops, sections, clips, profiles, screenshots), so no cached thumbnail of the old file shows.
   - `TournamentRepo.ResetRankings` (Settings › Developer tools): ELO back to 1000 / 0 matches, and/or every tournament.
   - `ClipRepo.Relink`: point a file clip at another file (catalog page drop).
+  - `WebRepo.ClearDump` (the Dump's **Clear Dump**, a recycle bin): unused dump links are deleted; links any clip uses
+    move to `Shelves.Filed` ("filed", no shelf, only under Web links › All) so no clip is lost.
   - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
     tools), `Forget` (after a file was deleted from disk: its clips in every profile, Dump marks and index rows) and
     `Backup` (SQLite online backup into `Data\backups`, taken before bulk removals and before a delete that

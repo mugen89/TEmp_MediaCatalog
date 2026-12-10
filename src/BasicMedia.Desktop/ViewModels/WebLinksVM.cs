@@ -379,7 +379,7 @@ public sealed partial class WebLinksVM : PageVM, IAssignHost
         });
     }
 
-    public static string ShelfName(string bucket) => bucket switch { Shelves.Inbox => "the Inbox", Shelves.Dump => "the Dump", _ => "Web 2" };
+    public static string ShelfName(string bucket) => bucket switch { Shelves.Inbox => "the Inbox", Shelves.Dump => "the Dump", Shelves.Filed => "no shelf", _ => "Web 2" };
 
     /// <summary>File links with the catalog picker (when the strip is hidden).</summary>
     public async Task AddToCatalog(IReadOnlyList<WebLinkVM> links)

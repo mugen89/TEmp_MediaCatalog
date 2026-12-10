@@ -213,9 +213,11 @@ public sealed class GalleryImage
 public static class Shelves
 {
     public const string Inbox = "web1", Web2 = "web2", Dump = "dump";
+    /// <summary>On no shelf: a link a catalog uses, taken off the Dump by Clear Dump. Listed under Web links › All.</summary>
+    public const string Filed = "filed";
 
-    public static string Label(string? bucket) => bucket switch { Dump => "Dump", Web2 => "Web 2", _ => "Inbox" };
-    public static bool IsValid(string? bucket) => bucket is Inbox or Web2 or Dump;
+    public static string Label(string? bucket) => bucket switch { Dump => "Dump", Web2 => "Web 2", Filed => "No shelf", _ => "Inbox" };
+    public static bool IsValid(string? bucket) => bucket is Inbox or Web2 or Dump or Filed;
 }
 
 /// <summary>A local file put on the Dump (the Docker app's combined Dump of files and links).</summary>

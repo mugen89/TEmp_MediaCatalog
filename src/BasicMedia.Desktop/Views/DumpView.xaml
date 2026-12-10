@@ -26,7 +26,7 @@
                         <Button Content="Add files" c:Ui.Icon="&#xE8B7;" Command="{Binding AddFilesCommand}" Margin="8,0,0,0"
                                 ToolTip="Put local video, audio or picture files on the Dump (they stay where they are)" />
                         <Button Content="Clear Dump" c:Ui.Icon="&#xE894;" Command="{Binding ClearDumpCommand}" Margin="8,0,0,0"
-                                ToolTip="Take everything off the Dump: links go back to the Inbox, files stay on disk, catalog clips are kept"
+                                ToolTip="Empty the Dump like a recycle bin: unused links are deleted; links and files your catalogs use stay in the catalogs"
                                 Visibility="{Binding HasAny, Converter={StaticResource Vis}}" />
                         <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8A0;" IsChecked="{Binding ShowStrip}" Margin="8,0,0,0"
                                       ToolTip="Show the catalogs strip, to file what you select (Ctrl+K)" />

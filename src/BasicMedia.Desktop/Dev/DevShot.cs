@@ -28,7 +28,7 @@ public static class DevShot
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
                                      "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
-                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop";
+                                     "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -220,6 +220,7 @@ public static class DevShot
         "gallery-viewer" => ("gallery", "viewer"),
         "keys" => ("home", "keys"),
         "catalog-drop" => ("catalog-general", "drop"),
+        "dump-clear" => ("dump", "clear-dump"),
         "key-editor" => ("home", "key-editor"),
         "catalog-backdrop" => ("catalog-general", "backdrop"),
         "catalog-fit" => ("catalog-general", "fit"),
@@ -354,6 +355,19 @@ public static class DevShot
                     relinked = $"; relinked {file.Id} -> {App.Lib.Clips.Get(file.Id)?.Path}";
                 }
                 return $"order {before} -> {after}{relinked}";
+            }
+            case "clear-dump" when page is DumpVM d:
+            {
+                var lib = App.Lib;
+                var pid = shell.Profile!.Id;
+                string State() => $"clips={lib.Catalogs.Cards(pid).Concat(lib.Catalogs.Cards(pid, "playlist")).Sum(k => lib.Clips.ForCatalog(k.Id).Count)} links={lib.Web.ForProfile(pid).Count} "
+                                  + $"dump={lib.Web.ForProfile(pid, Core.Models.Shelves.Dump).Count}+{lib.Dump.Files(pid).Count} inbox={lib.Web.ForProfile(pid, Core.Models.Shelves.Inbox).Count} "
+                                  + $"filed={lib.Web.ForProfile(pid, Core.Models.Shelves.Filed).Count}";
+                var before = State();
+                lib.Dump.Unmark(lib.Dump.Files(pid).Select(f => f.Path).ToList());
+                var (kept, deleted) = lib.Web.ClearDump(pid);
+                await d.ReloadAsync();
+                return $"{before} -> {State()} (kept {kept}, deleted {deleted})";
             }
             case "keys":
                 _ = Infrastructure.KeySheet.ShowAsync();

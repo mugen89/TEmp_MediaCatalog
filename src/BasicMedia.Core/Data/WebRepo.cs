@@ -195,6 +195,32 @@ public sealed class WebRepo(Db db)
 
     public void Delete(long id) => DeleteMany([id]);
 
+    /// <summary>
+    /// Empties the Dump of a profile like a recycle bin: links a catalog or playlist uses (any profile) leave the Dump for
+    /// no shelf (<see cref="Shelves.Filed"/>), so their clips keep playing; the others are deleted from the library.
+    /// Returns (kept, deleted).
+    /// </summary>
+    public (int Kept, int Deleted) ClearDump(long profileId)
+    {
+        List<long> used, unused;
+        using (var c = db.Open())
+        {
+            var all = c.Query<(long Id, bool Used)>("""
+                SELECT w.id, EXISTS (SELECT 1 FROM items i WHERE i.web_item_id = w.id) FROM web_items w
+                WHERE (w.profile_id = @profileId OR w.profile_id IS NULL) AND w.bucket = 'dump'
+                """, new { profileId }).ToList();
+            used = all.Where(x => x.Used).Select(x => x.Id).ToList();
+            unused = all.Where(x => !x.Used).Select(x => x.Id).ToList();
+        }
+        if (used.Count > 0)
+        {
+            using var c = db.Open();
+            c.Execute("UPDATE web_items SET bucket=@filed, position=0 WHERE id IN @used", new { used, filed = Shelves.Filed });
+        }
+        DeleteMany(unused); // none of them is used by a clip, so no clip goes
+        return (used.Count, unused.Count);
+    }
+
     /// <summary>Delete links from the library; the catalog clips that use them go too.</summary>
     public void DeleteMany(IReadOnlyCollection<long> ids)
     {
