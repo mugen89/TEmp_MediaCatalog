@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using BasicMedia.Core.Playback;
 using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
@@ -19,7 +20,9 @@ public static partial class DevShot
     /// their Downloads lists ({theme}-save.png, {theme}-save-main.png); the file must arrive whole, and the link then
     /// plays from it. (2) A second link: the bar's Save. (3) A third: Stop mid-way, nothing left behind. (4) A fourth, the
     /// catalog's Save the video. (5) The site's page, in page mode: its video link is saved by the player's browser while
-    /// the player is closed (it stays hidden until the file is in), and its program link is stopped.
+    /// the player is closed (it stays hidden until the file is in), and its program link is stopped. With a yt-dlp (or
+    /// a stand-in): (6–8) three page-mode links, one failing, one stopped; (9) a stream in pieces (/v/stream.m3u8): its
+    /// playlist is never saved as it is: yt-dlp gets the link.
     /// It changes the library under --data, and saves to a "saved" folder next to the shots.
     /// </summary>
     private static async Task<string> SaveShot(ShellWindow shell, string file, string theme, StartupArgs args)
@@ -175,6 +178,18 @@ public static partial class DevShot
             await SaveLink($"{site}/page.html?y=6", "Saving test six");
             await SaveLink($"{site}/page.html?fail=7", "Saving test seven");
             await SaveLink($"{site}/page.html?slow=8", "Saving test eight", i => i.StopCommand.Execute(null));
+
+            // (9) a stream in pieces, as the video's ⋮ › Download hands it over
+            var nine = Link($"{site}/v/stream.m3u8", "Saving test nine");
+            var plan9 = await App.Playback.ResolveAsync(PlayRequest.ForClip(nine.Clip, lib.Web.Get(nine.Clip.WebItemId!.Value)), CancellationToken.None);
+            var it9 = vm.SaveSource(nine, new StreamSource(null, plan9.Target, plan9.Headers), null, plan9, shell);
+            log.Add($"(9) plan {plan9.Kind} by {plan9.Resolver}: {(it9 is null ? "nothing started" : it9.From)}");
+            if (it9 is not null)
+            {
+                await Until(() => it9.IsFinished, 60);
+                await Task.Delay(500);
+                log.Add($"(9) {it9.State}: {it9.Status} | files: [{Files("Saving test nine")}] | link: {lib.Web.Get(nine.Clip.WebItemId!.Value)!.DownloadStatus}");
+            }
         }
         return $"ok   {file} | " + string.Join(" | ", log);
     }

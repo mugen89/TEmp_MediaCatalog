@@ -222,7 +222,7 @@ public partial class PlayerWindow : Window
         var plain = _plan is { Kind: PlayKind.DirectStream } p && !p.Resolver.Contains("HLS", StringComparison.Ordinal) && !SaveFiles.IsPlaylist(p.Target);
         SaveBtn.ToolTip = plain || App.Tools.YtDlp is not null
             ? "Save this video on this PC (it then plays from there; Downloads shows how it's going)"
-            : "Save this video on this PC: this one needs yt-dlp (Settings › Tools)";
+            : "Save this video on this PC: this one needs yt-dlp (Settings › Playback › Tools)";
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)

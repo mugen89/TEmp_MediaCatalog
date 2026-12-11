@@ -262,8 +262,8 @@ public sealed partial class DownloadsVM : ObservableObject
             if (ytdlp is not null && PlaybackService.IsHttp(link))
                 return (await SaveYtDlp(ytdlp, ffmpeg, link, folder, clip.Title, progress, ct), Linked(linkId), linkId is not null);
             throw new SaveException(plan is { Kind: PlayKind.DirectStream }
-                ? "this video streams in pieces (HLS): saving it needs yt-dlp (Settings › Tools)"
-                : "it plays from the site's own player: saving it needs yt-dlp (Settings › Tools)");
+                ? "this video streams in pieces (HLS): saving it needs yt-dlp (Settings › Playback › Tools)"
+                : "it plays from the site's own player: saving it needs yt-dlp (Settings › Playback › Tools)");
         });
         return item;
     }

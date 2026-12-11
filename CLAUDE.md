@@ -55,7 +55,9 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   the main window mid-way with their Downloads lists drawn in (`-main.png`), then checks the file is whole and the link
   plays its downloaded copy, the bar's Save, Stop (nothing left), the catalog's Save, and the page's video link saved
   while the player is closed (hidden until done) and its program link stopped. When a yt-dlp is found it also saves
-  three page-mode links with it (one ends in a failure, one is stopped). The saves go to `<shots>\saved`.
+  three page-mode links with it (one ends in a failure, one is stopped) and gives it a `/v/stream.m3u8` link the way
+  the ⋮ menu hands over a stream in pieces (yt-dlp must get the link, not the playlist). A stand-in yt-dlp first on
+  `PATH` that prints `BMDL`/`BMPP` lines covers the joined, failed and stopped cases without a network. The saves go to `<shots>\saved`.
   `settings-save` shows Settings › Saving videos.
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
@@ -371,6 +373,23 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     gets counts only. A page it can't read gets a `check_note`; the user opens it in the pull window.
   - `ViewModels/ComicTools` (imports, covers from the first page, folder pickers), `CatalogVM.Comic.cs` (the
     chapter list, `ChapterVM`, Read next), `HomeVM("comic")` (the Read page, `ContinueChapters`).
+- Saving videos (`ViewModels/DownloadsVM.cs`, `Core/Downloads/Saving.cs`, `Controls/DownloadsButton`).
+  - `DownloadsVM` holds the session's saves (newest first, up to 40) for the Downloads button of the main window, the
+    player and the grid; a save started from a window opens that window's list. Three run at once; the others wait.
+  - `SaveClip` (the player's Save, the catalog's Save the video): a DirectStream plan that isn't HLS is saved by
+    `HttpSaver` with the plan's headers (as the proxy sends them; it resumes with ranges after a drop); anything else
+    goes to `YtDlpSaver` with the clip's link (`--progress-template` lines `BMDL …`/`BMPP …`, `--print
+    after_move:filepath`, `--` before the link; with ffmpeg `-f bv*+ba/b --merge-output-format mp4/mkv`, else `-f b`).
+    A link's own video sets `web_items.download_path` (`WebRepo.SetDownload`), so the downloaded-copy resolver plays it.
+  - The player's `OnDownloadStarting`: its own video (the ⋮ menu's Download, Save video as; `MediaServer.SourceOf`)
+    is cancelled and saved by the app (`SaveSource`: a copy for a file, `HttpSaver` for a stream, yt-dlp for HLS). A
+    site page's video, music or picture file (`SaveFiles.IsMedia`) is saved by WebView2 itself into the save folder and
+    followed (`TrackPage`); anything else is cancelled with a note. A Save as pick is kept: it's told apart from the
+    browser's own folder (`Profile.DefaultDownloadFolderPath`). Closing the player while a page's file is saved hides
+    it, muted, until `PageSaveEnded`; `App.Quitting` lets it close. The grid saves its tiles' own videos only.
+  - Names come from `SaveFiles.Reserve` (no file of that name in the folder, none taken by a running save); files are
+    written as `.part` and renamed when whole; a stopped or failed save leaves nothing. The folder is the profile pref
+    `save.folder` (default `Videos\BasicMedia`). The main window asks before quitting while saves run.
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).
 
 ## Updater contract
@@ -393,24 +412,6 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - Debug builds never install updates.
 - The update source is `UpdateRepo` in `Directory.Build.props`. The setting `updates.repo` overrides it; it can be a path
   to a `releases.json` in GitHub's format, for local tests.
-
-- Saving videos (`ViewModels/DownloadsVM.cs`, `Core/Downloads/Saving.cs`, `Controls/DownloadsButton`).
-  - `DownloadsVM` holds the session's saves (newest first, up to 40) for the Downloads button of the main window, the
-    player and the grid; a save started from a window opens that window's list. Three run at once; the others wait.
-  - `SaveClip` (the player's Save, the catalog's Save the video): a DirectStream plan that isn't HLS is saved by
-    `HttpSaver` with the plan's headers (as the proxy sends them; it resumes with ranges after a drop); anything else
-    goes to `YtDlpSaver` with the clip's link (`--progress-template` lines `BMDL …`/`BMPP …`, `--print
-    after_move:filepath`, `--` before the link; with ffmpeg `-f bv*+ba/b --merge-output-format mp4/mkv`, else `-f b`).
-    A link's own video sets `web_items.download_path` (`WebRepo.SetDownload`), so the downloaded-copy resolver plays it.
-  - The player's `OnDownloadStarting`: its own video (the ⋮ menu's Download, Save video as; `MediaServer.SourceOf`)
-    is cancelled and saved by the app (`SaveSource`: a copy for a file, `HttpSaver` for a stream, yt-dlp for HLS). A
-    site page's video, music or picture file (`SaveFiles.IsMedia`) is saved by WebView2 itself into the save folder and
-    followed (`TrackPage`); anything else is cancelled with a note. A Save as pick is kept: it's told apart from the
-    browser's own folder (`Profile.DefaultDownloadFolderPath`). Closing the player while a page's file is saved hides
-    it, muted, until `PageSaveEnded`; `App.Quitting` lets it close. The grid saves its tiles' own videos only.
-  - Names come from `SaveFiles.Reserve` (no file of that name in the folder, none taken by a running save); files are
-    written as `.part` and renamed when whole; a stopped or failed save leaves nothing. The folder is the profile pref
-    `save.folder` (default `Videos\BasicMedia`). The main window asks before quitting while saves run.
 
 ## WebView2 traps (learned the hard way)
 
