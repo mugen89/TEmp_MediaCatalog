@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## New since 0.11.0 (in the next release)
+## New in 0.12.0
 
 - A comic's chapters as tiles of their first pages (small, medium or large), or a line each as before.
 - Picking several chapters (Select, Ctrl+click, Shift+click, Ctrl+A) to mark them read or unread at once, read the
