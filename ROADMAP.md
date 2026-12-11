@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## New since 0.12.0 (in the next release)
+## New in 0.13.0
 
 - Settings › Storage › Move comics into the library: every chapter is encrypted into the data folder (checked before
   its original goes to the Recycle Bin, or for good if you choose), and chapters from web pages are saved there from
