@@ -151,6 +151,12 @@ public sealed class CatalogCard
     /// <summary>Up to 12 gallery image paths (for the collage when there is no cover).</summary>
     public List<string> Thumbs { get; set; } = [];
     public List<string> Tags { get; set; } = [];
+    /// <summary>A comic's state: <see cref="ComicStates"/> (null: not known).</summary>
+    public string? ComicStatus { get; set; }
+    /// <summary>A comic's chapters on its series page that it doesn't have, at the last look.</summary>
+    public int NewChapters { get; set; }
+    /// <summary>A comic with a series page (one that can be looked at for new chapters).</summary>
+    public bool HasSource { get; set; }
 }
 
 public sealed class Catalog
@@ -184,6 +190,16 @@ public sealed class Catalog
     public string? SourceUrl { get; set; }
     /// <summary>The folder a comic's downloaded chapters are saved to (schema v6).</summary>
     public string? ComicFolder { get; set; }
+    /// <summary>A comic's state: <see cref="ComicStates"/> (null: not known; schema v7).</summary>
+    public string? ComicStatus { get; set; }
+    /// <summary>What the comic's series page said its state was, at the last look (schema v7).</summary>
+    public string? SiteStatus { get; set; }
+    /// <summary>When the comic's series page was last looked at for new chapters (schema v7).</summary>
+    public string? CheckedAt { get; set; }
+    /// <summary>The chapters on its series page it didn't have at that look (schema v7).</summary>
+    public int NewChapters { get; set; }
+    /// <summary>Why that look couldn't be done (null when it could; schema v7).</summary>
+    public string? CheckNote { get; set; }
     public bool IsComic => Kind == CatalogKinds.Comic;
 
     public BackdropOptions Backdrop => Json.Read<BackdropOptions>(BackdropOpts) ?? new BackdropOptions();
@@ -195,6 +211,24 @@ public sealed class Catalog
 public static class CatalogKinds
 {
     public const string Catalog = "catalog", Playlist = "playlist", Comic = "comic";
+}
+
+/// <summary>A comic's state: still coming out, or done (no new chapters to look for).</summary>
+public static class ComicStates
+{
+    public const string Ongoing = "ongoing", Completed = "completed";
+
+    public static string? Normalize(string? s) => s switch { Ongoing or Completed => s, _ => null };
+
+    public static string Label(string? s) => s switch { Ongoing => "Ongoing", Completed => "Completed", _ => "" };
+
+    /// <summary>A state as a series page words it ("Ongoing", "Releasing", "Completed", "Finished"…), or null for anything else.</summary>
+    public static string? FromPage(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "ongoing" or "on-going" or "on going" or "releasing" or "publishing" or "airing" => Ongoing,
+        "completed" or "complete" or "finished" or "ended" or "concluded" => Completed,
+        _ => null,
+    };
 }
 
 /// <summary>A chapter of a comic: a folder of pictures or a .cbz/.zip, read top to bottom.</summary>

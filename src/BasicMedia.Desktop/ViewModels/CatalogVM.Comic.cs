@@ -99,6 +99,9 @@ public sealed partial class CatalogVM
         OnPropertyChanged(nameof(PrimaryPlayText));
         OnPropertyChanged(nameof(ReadNextCaption));
         OnPropertyChanged(nameof(HasSource));
+        ChapterChecker.Checked -= OnChecked;
+        ChapterChecker.Checked += OnChecked;
+        NotifyComicState();
     }
 
     private void RecountChapters()
@@ -127,7 +130,100 @@ public sealed partial class CatalogVM
         if (comicId == Id && IsComic) _ = LoadChaptersAsync();
     }
 
-    public override void Deactivate() => ReaderWindow.Saved -= OnReaderSaved;
+    public override void Deactivate()
+    {
+        ReaderWindow.Saved -= OnReaderSaved;
+        ChapterChecker.Checked -= OnChecked;
+    }
+
+    // ---- its state, and its new chapters --------------------------------------------------------------
+
+    /// <summary>"Ongoing", "Completed", or "" when not said.</summary>
+    public string ComicStateLabel => ComicStates.Label(Catalog?.ComicStatus);
+
+    /// <summary>The state button's text.</summary>
+    public string ComicStatePill => (ComicStateLabel.Length > 0 ? ComicStateLabel : "Ongoing or completed?") + "  ▾";
+
+    public int NewChapterCount => Catalog?.NewChapters ?? 0;
+    public bool HasNewChapters => IsComic && HasSource && NewChapterCount > 0;
+    public string GetNewText => NewChapterCount == 1 ? "Get the new chapter" : $"Get {NewChapterCount} new chapters";
+    public bool HasCheckNote => IsComic && HasSource && Catalog?.CheckNote is not null;
+    public bool ShowCheckLine => IsComic && HasSource;
+
+    /// <summary>What the last look at the series' page found, and how often it's looked at.</summary>
+    public string CheckLine
+    {
+        get
+        {
+            if (Catalog is not { } c || !HasSource) return "";
+            var when = c.CheckedAt is { } at ? Core.Data.Iso.Ago(at) : null;
+            var every = ChapterChecker.Every switch { "off" => "", "day" => " · its site is looked at once a day", _ => " · its site is looked at once a week" };
+            static string Found(int n) => n == 0 ? "nothing new" : n == 1 ? "1 new chapter" : $"{n} new chapters";
+            if (c.ComicStatus == ComicStates.Completed)
+                return when is null || c.CheckNote is not null
+                    ? "Completed: its site isn't looked at for new chapters on its own"
+                    : $"Completed: its site isn't looked at on its own · last look {when}: {Found(c.NewChapters)}";
+            if (c.CheckNote is { } note) return $"The last look ({when}) couldn't see its chapters: {note}. Open its page to see why.";
+            if (when is null) return $"Its site hasn't been looked at for new chapters yet{every}";
+            return $"Last look {when}: {Found(c.NewChapters)} on its site{every}";
+        }
+    }
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CheckButtonText))] private bool _checking;
+    public string CheckButtonText => Checking ? "Looking…" : "Check for new";
+
+    public void SetComicState(string? state)
+    {
+        Lib.Catalogs.SetComicStatus(Id, state);
+        if (Catalog is { } c) c.ComicStatus = ComicStates.Normalize(state);
+        NotifyComicState();
+        ChapterChecker.Notify(Id);
+    }
+
+    /// <summary>Opens the series' page in the Get chapters window, which gets the new chapters as soon as it lists them.</summary>
+    [RelayCommand]
+    private void GetNew() => PullWindow.Open(Id, getNew: true);
+
+    /// <summary>Looks at the series' page for new chapters now (only its list is read).</summary>
+    [RelayCommand]
+    private async Task CheckNow()
+    {
+        if (Checking || !HasSource) return;
+        Checking = true;
+        try
+        {
+            if ((await ChapterChecker.CheckNowAsync([Id])).Looked < 0) Shell.Toast("Other comics are being looked at right now: try again in a minute", "info");
+        }
+        finally { Checking = false; }
+    }
+
+    private void OnChecked(long id)
+    {
+        if (id != Id || !IsComic) return;
+        if (Lib.Catalogs.Get(Id) is { } fresh && Catalog is { } c)
+        {
+            c.ComicStatus = fresh.ComicStatus;
+            c.NewChapters = fresh.NewChapters;
+            c.CheckedAt = fresh.CheckedAt;
+            c.CheckNote = fresh.CheckNote;
+            c.SiteStatus = fresh.SiteStatus;
+            c.SourceUrl = fresh.SourceUrl;
+        }
+        OnPropertyChanged(nameof(HasSource));
+        NotifyComicState();
+    }
+
+    private void NotifyComicState()
+    {
+        OnPropertyChanged(nameof(ComicStateLabel));
+        OnPropertyChanged(nameof(ComicStatePill));
+        OnPropertyChanged(nameof(NewChapterCount));
+        OnPropertyChanged(nameof(HasNewChapters));
+        OnPropertyChanged(nameof(GetNewText));
+        OnPropertyChanged(nameof(HasCheckNote));
+        OnPropertyChanged(nameof(ShowCheckLine));
+        OnPropertyChanged(nameof(CheckLine));
+    }
 
     // ---- reading -----------------------------------------------------------------------------------
 

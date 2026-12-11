@@ -315,8 +315,22 @@ public partial class CatalogView : UserControl
     [
         Menus.Item("Chapters from a folder…", Glyph.Folder, () => vm.AddChapterFoldersCommand.Execute(null), gesture: KeyText.Of("cat.addFiles")),
         Menus.Item(".cbz or .zip files…", "\uE7B8", () => vm.AddChapterFilesCommand.Execute(null)),
-        Menus.Item(vm.HasSource ? "Check the web page for new chapters…" : "From a web page…", Glyph.Globe, () => vm.GetChaptersCommand.Execute(null)),
+        Menus.Item(vm.HasSource ? "From its web page…" : "From a web page…", Glyph.Globe, () => vm.GetChaptersCommand.Execute(null)),
     ];
+
+    /// <summary>The comic's state: ongoing, completed, or not said.</summary>
+    private void ComicState_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || sender is not FrameworkElement fe) return;
+        var s = vm.Catalog?.ComicStatus;
+        Menus.Drop(fe,
+        [
+            Menus.Check("Ongoing: new chapters still come out", s == ComicStates.Ongoing, () => vm.SetComicState(ComicStates.Ongoing)),
+            Menus.Check("Completed: no new chapters to look for", s == ComicStates.Completed, () => vm.SetComicState(ComicStates.Completed)),
+            Menus.Sep(),
+            Menus.Check("Not said", s is null, () => vm.SetComicState(null)),
+        ]);
+    }
 
     private void ComicAdd_Click(object sender, RoutedEventArgs e)
     {

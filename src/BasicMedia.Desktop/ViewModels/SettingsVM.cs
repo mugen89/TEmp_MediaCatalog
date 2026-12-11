@@ -156,6 +156,33 @@ public sealed partial class SettingsVM : PageVM
 
     partial void OnAutoNextChanged(bool value) => Lib.Settings.Set("player.autoNext", value ? "true" : "false");
 
+    // ---- comics: looking for new chapters -------------------------------------------------------------
+
+    public IEnumerable<KeyValuePair<string, string>> ComicCheckChoices => [new("week", "Once a week"), new("day", "Once a day"), new("off", "Only when I ask")];
+
+    /// <summary>How often each ongoing comic's series page is looked at for new chapters.</summary>
+    public string ComicCheck
+    {
+        get => Reader.ChapterChecker.Every;
+        set
+        {
+            Reader.ChapterChecker.Every = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ComicCheckNote));
+        }
+    }
+
+    public string ComicCheckNote
+    {
+        get
+        {
+            var n = Shell.Profile is { } p ? Lib.Catalogs.Checkable(p.Id) : 0;
+            if (n == 0) return "No comic of this profile is looked at: none that isn't completed has a series page.";
+            var what = n == 1 ? "1 comic of this profile has a series page to look at" : $"{n} comics of this profile have a series page to look at";
+            return ComicCheck == "off" ? $"{what}: only when you press Check for new on its page, or ↻ on the Read page." : $"{what}.";
+        }
+    }
+
     partial void OnBlockAdsChanged(bool value)
     {
         if (_loading) return;

@@ -51,7 +51,20 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="380" />
                 </Grid.ColumnDefinitions>
-                <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="White" />
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <!-- in a run of several at once: a tab for each page (they lie one over the other, full size) -->
+                    <Border x:Name="LaneStrip" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Border}" BorderThickness="0,0,0,1"
+                            Padding="8,6,2,6" Visibility="Collapsed">
+                        <UniformGrid x:Name="LaneTabs" Rows="1" />
+                    </Border>
+                    <Grid x:Name="LanesHost" Grid.Row="1">
+                        <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="White" />
+                    </Grid>
+                </Grid>
                 <Border x:Name="Message" Background="{DynamicResource B.Bg}" Visibility="Collapsed">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
                         <TextBlock x:Name="MessageTitle" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextAlignment="Center" TextWrapping="Wrap" />
@@ -73,7 +86,7 @@
                         <StackPanel>
                             <TextBlock Text="Chapters from a web page" FontWeight="SemiBold" FontSize="15" />
                             <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource B.TextMute}" FontSize="12" Margin="0,4,0,0"
-                                       Text="Open a series' page on the left. The chapters it links to show up here; tick the ones to get. Each chapter page is opened in turn, its pictures are loaded (also the ones its HTML names), and they're saved as a .cbz file." />
+                                       Text="Open a series' page on the left. The chapters it links to show up here; tick the ones to get. Each chapter's page is opened, its pictures are loaded (also the ones its HTML names), and they're saved as a .cbz file: up to four chapters at once." />
                         </StackPanel>
 
                         <StackPanel Grid.Row="1" Margin="0,14,0,0">
@@ -157,6 +170,25 @@
                         </Grid>
 
                         <StackPanel Grid.Row="5" Margin="0,10,0,0">
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <TextBlock Text="AT ONCE" Style="{StaticResource Caption}" Margin="0" />
+                                    <TextBlock Text="Each in a page of its own, shown by the tabs above it" FontSize="11" Foreground="{DynamicResource B.TextMute}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Border x:Name="LanesChoice" Grid.Column="1" Style="{StaticResource SegmentHost}"
+                                        ToolTip="How many chapters are got at the same time, each in its own page (shown by tabs). More is quicker; if a site answers that it's asked too often, pick fewer.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton x:Name="Lanes1" Style="{StaticResource Segment}" Content="1" Tag="1" GroupName="lanes" Padding="11,4" Click="Lanes_Click" />
+                                        <RadioButton x:Name="Lanes2" Style="{StaticResource Segment}" Content="2" Tag="2" GroupName="lanes" Padding="11,4" Click="Lanes_Click" />
+                                        <RadioButton x:Name="Lanes3" Style="{StaticResource Segment}" Content="3" Tag="3" GroupName="lanes" Padding="11,4" Click="Lanes_Click" />
+                                        <RadioButton x:Name="Lanes4" Style="{StaticResource Segment}" Content="4" Tag="4" GroupName="lanes" Padding="11,4" Click="Lanes_Click" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                             <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource B.TextDim}" Margin="0,0,0,6" />
                             <ProgressBar x:Name="Bar" Height="4" Maximum="1" Margin="0,0,0,10" Visibility="Collapsed" />
                             <Grid>

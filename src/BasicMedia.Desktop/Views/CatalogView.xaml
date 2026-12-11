@@ -380,14 +380,15 @@
                     <!-- fit mode: a color, or a blurred copy of the image, around the whole image -->
                     <Border CornerRadius="14" Background="{Binding HeroBack}" Visibility="{Binding HeroFit, Converter={StaticResource Vis}}" />
                     <Border CornerRadius="14" ClipToBounds="True" Visibility="{Binding HeroFitBlur, Converter={StaticResource Vis}}">
-                        <c:CoverView Source="{Binding HeroImage}" Radius="14" Opacity="0.7" Mirror="{Binding HeroMirror}">
+                        <c:CoverView Source="{Binding HeroImage}" Radius="14" Opacity="0.7" Mirror="{Binding HeroMirror}" Playing="{Binding HeroFitBlur}">
                             <c:CoverView.Effect>
                                 <BlurEffect Radius="40" />
                             </c:CoverView.Effect>
                         </c:CoverView>
                     </Border>
+                    <!-- a GIF backdrop (or cover) plays all the while its page is shown -->
                     <c:CoverView Source="{Binding HeroImage}" FocusY="{Binding HeroFocusY}" FocusX="{Binding HeroFocusX}" Zoom="{Binding HeroZoom}"
-                                 Fit="{Binding HeroFit}" Mirror="{Binding HeroMirror}" Radius="14" Fallback="{Binding Fallback}">
+                                 Fit="{Binding HeroFit}" Mirror="{Binding HeroMirror}" Radius="14" Fallback="{Binding Fallback}" Playing="True">
                         <c:CoverView.Effect>
                             <BlurEffect Radius="{Binding HeroBlur}" />
                         </c:CoverView.Effect>
@@ -442,9 +443,13 @@
                             <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0" Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}">
                                 <TextBlock FontSize="11" Foreground="{DynamicResource B.TextDim}"><Run Text="{Binding PageStyleLabel, Mode=OneWay}" /><Run Text=" page" /></TextBlock>
                             </Border>
-                            <Border Style="{StaticResource SoftPill}" Margin="0,0,10,0" Visibility="{Binding IsComic, Converter={StaticResource Vis}}">
+                            <Border Style="{StaticResource SoftPill}" Margin="0,0,8,0" Visibility="{Binding IsComic, Converter={StaticResource Vis}}">
                                 <TextBlock FontSize="11" Foreground="{DynamicResource B.TextDim}" Text="Comic" />
                             </Border>
+                            <Button Style="{StaticResource BtnGhost}" Padding="8,2" Margin="0,0,10,0" FontSize="11" VerticalAlignment="Center"
+                                    Content="{Binding ComicStatePill}" Click="ComicState_Click"
+                                    ToolTip="The comic's state: ongoing (new chapters still come out) or completed. An ongoing comic's site is looked at for new chapters; its page can also set the state."
+                                    Visibility="{Binding IsComic, Converter={StaticResource Vis}}" />
                             <TextBlock Text="{Binding CountText}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
                             <TextBlock Text="  ·  " Style="{StaticResource Mute}" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
@@ -480,7 +485,7 @@
                     </Grid.ColumnDefinitions>
                     <Grid x:Name="coverBox" Width="180" Height="270" VerticalAlignment="Top" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Cover_Click" Tag="drop:cover"
                           ToolTip="Change the cover (or drop a picture here)">
-                        <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" />
+                        <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" Playing="True" />
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="18,0">
                         <!-- about: the set's and the catalog's own pieces as tiles, a list or a table, and the description; it stops level
@@ -1009,6 +1014,10 @@
         <!-- ===================== comic: the chapters' toolbar and one line per chapter ===================== -->
         <DataTemplate x:Key="Row.comicbar">
             <Grid DataContext="{Binding Page}" Margin="0,4,0,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -1021,11 +1030,30 @@
                     <ToggleButton Style="{StaticResource Chip}" Content="Newest first" c:Ui.Icon="&#xE8CB;" IsChecked="{Binding NewestFirst}" Margin="0,0,8,6" />
                 </WrapPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                    <Button Content="Check for new" c:Ui.Icon="&#xE72C;" Command="{Binding GetChaptersCommand}" Margin="0,0,8,0"
-                            ToolTip="Open the series' page and get the chapters that aren't here yet"
+                    <Button Content="{Binding CheckButtonText}" c:Ui.Icon="&#xE72C;" Command="{Binding CheckNowCommand}" Margin="0,0,8,0"
+                            ToolTip="Look at the series' page for chapters that aren't here yet (only its list is read: nothing is downloaded)"
                             Visibility="{Binding HasSource, Converter={StaticResource Vis}}" />
                     <Button Content="Add" c:Ui.Icon="&#xE710;" Click="ComicAdd_Click" />
                 </StackPanel>
+                <!-- the last look at the series' page for new chapters -->
+                <Border Grid.Row="1" Grid.ColumnSpan="2" Margin="0,4,0,0" Padding="14,9" CornerRadius="10" Background="{DynamicResource B.Surface}"
+                        Visibility="{Binding ShowCheckLine, Converter={StaticResource Vis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding CheckLine}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource B.TextDim}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource BtnPrimary}" Content="{Binding GetNewText}" c:Ui.Icon="&#xE896;" Command="{Binding GetNewCommand}" Margin="12,0,0,0"
+                                    ToolTip="Open the series' page in the Get chapters window and get the new chapters"
+                                    Visibility="{Binding HasNewChapters, Converter={StaticResource Vis}}" />
+                            <Button Style="{StaticResource BtnGhost}" Content="Open its page" c:Ui.Icon="&#xE774;" Command="{Binding GetChaptersCommand}" Margin="12,0,0,0"
+                                    ToolTip="Open the series' page in the Get chapters window"
+                                    Visibility="{Binding HasCheckNote, Converter={StaticResource Vis}}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
         </DataTemplate>
 

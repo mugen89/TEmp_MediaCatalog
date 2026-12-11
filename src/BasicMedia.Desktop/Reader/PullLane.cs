@@ -1,14 +1,25 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Controls;
 using BasicMedia.Core.Comics;
+using BasicMedia.Core.Web;
+using BasicMedia.Desktop.Infrastructure;
+using BasicMedia.Desktop.Player;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace BasicMedia.Desktop.Reader;
 
 /// <summary>
+/// A browser page that gets chapters: the pull window's own (lane 1, the one browsed with), one of the pages a run opens
+/// beside it to get several chapters at once (lanes 2 to 4), or the page, kept out of sight, that looks at series pages
+/// for new chapters (<see cref="ChapterChecker"/>). All are private, and share one session while open (an answered
+/// notice, a sign-in).
+/// <para>
 /// Getting one chapter. Its page is opened; the pictures the page names but keeps for later (lazy loading) are asked for
 /// at once; the page (or the box it reads in) is scrolled through so pictures that load as they come into view load,
 /// noting each picture shown on the way (readers that keep only the pictures near the view). The reading column is
@@ -18,36 +29,247 @@ namespace BasicMedia.Desktop.Reader;
 /// browser's own copy (DevTools' resource content), a <c>blob:</c> or <c>data:</c> picture as the page holds it.
 /// Nothing is worked around: a page that answers with a check is left to the user, and pictures drawn on a canvas are
 /// not taken. What happened is told on the status line and written to <c>Data\logs\pull.log</c> (counts, no addresses).
+/// </para>
 /// </summary>
-public partial class PullWindow
+internal sealed class PullLane : IDisposable
 {
+    private const int MaxDomainFilters = 4000;
+
+    private readonly CoreWebView2Environment _env;
+    private readonly List<string> _adFilters = [];
+    private IReadOnlySet<string> _others = new HashSet<string>();
+    private string? _runSite;
+    private bool _disposed;
+
+    private PullLane(int number, WebView2 web, CoreWebView2Environment env)
+    {
+        Number = number;
+        Web = web;
+        _env = env;
+    }
+
+    /// <summary>1 for the window's own page, 2 to 4 for the ones beside it (0: the one out of sight).</summary>
+    public int Number { get; }
+
+    public WebView2 Web { get; }
+
+    /// <summary>The pictures the page received (while browsing: the page shown's, for its cover).</summary>
+    public ImageCache Images { get; } = new(160L << 20);
+
+    /// <summary>
+    /// A run is on: where the page goes is watched. It stays on the site of the page it was sent to (where that page's
+    /// own address leads included), and on that page once it's open, until <see cref="Release"/>.
+    /// </summary>
+    public bool InRun { get; set; }
+
+    /// <summary>The lane's line on its tab, in a run of several (the window's).</summary>
+    public TextBlock? Caption { get; set; }
+
+    /// <summary>Waiting for the user: something covers the chapter's page (a notice, a question) until they answer it.</summary>
+    public bool Waiting { get; private set; }
+
+    public event Action? WaitingChanged;
+
+    private void SetWaiting(bool on)
+    {
+        if (Waiting == on) return;
+        Waiting = on;
+        WaitingChanged?.Invoke();
+    }
+
+    /// <summary>Sets up a page whose browser has started (EnsureCoreWebView2Async): private, muted, no downloads or pop-ups, ads as set.</summary>
+    public static async Task<PullLane> AttachAsync(int number, WebView2 web, CoreWebView2Environment env, bool main)
+    {
+        var lane = new PullLane(number, web, env);
+        var core = web.CoreWebView2;
+        core.Settings.IsStatusBarEnabled = main;
+        core.Settings.AreDevToolsEnabled = Debugger.IsAttached;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.IsMuted = true;
+        core.WebResourceRequested += lane.OnResourceRequested;
+        lane.ApplyAdFilters();
+        AdBlocker.Changed += lane.OnBlockListChanged;
+        // the window's own page: the window decides (a link opened in a new tab, on the same site, opens there); others never open one
+        if (!main) core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.NavigationStarting += lane.OnNavStarting;
+        core.NavigationCompleted += lane.OnNavCompleted;
+        core.DOMContentLoaded += lane.OnDomLoaded;
+        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.WebResourceResponseReceived += lane.OnResponse;
+        // pictures come from the site every time (and so can be read as they arrive)
+        await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+        await core.CallDevToolsProtocolMethodAsync("Network.setCacheDisabled", "{\"cacheDisabled\":true}");
+        // the browser's own copy of what a page loaded can be read (Page.getResourceContent) once this is on
+        await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+        return lane;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        AdBlocker.Changed -= OnBlockListChanged;
+        Images.Clear();
+        _pendingBodies.Clear();
+    }
+
+    /// <summary>Runs a script that returns JSON.stringify(...) and gives that string back (null when it can't run).</summary>
+    public async Task<string?> Script(string js)
+    {
+        if (_disposed || Web.CoreWebView2 is null) return null;
+        var raw = await Web.CoreWebView2.ExecuteScriptAsync(js);
+        // the result is that string, JSON-encoded once more
+        try { return JsonSerializer.Deserialize<string>(raw); }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Opens a page in a run (a chapter's, or a series page to look at) and waits for it; it's then held there until <see cref="Release"/>.</summary>
+    public async Task<Nav> OpenAsync(string url, CancellationToken ct)
+    {
+        _runSite = SiteOf(url);
+        try { return await NavigateAsync(url, ct); }
+        finally { _holdPage = true; }
+    }
+
+    /// <summary>Done with the page opened: it may move on again (within its site, while the run is on).</summary>
+    public void Release() => _holdPage = false;
+
+    private static string? SiteOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? AdBlockList.SiteOf(u.Host) : null;
+
+    private void OnNavStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; return; }
+        if (InRun)
+        {
+            var ours = e.IsRedirected && _navIds.Contains(e.NavigationId);
+            var u = Uri.TryCreate(e.Uri, UriKind.Absolute, out var x) ? x : null;
+            // where the page's own address leads (a site that moved, say) is fine; once the page is open, it stays (no
+            // moving on to ads, or to the next chapter by itself); before that, the page stays on its site
+            if (ours) { if (u is not null) _runSite = AdBlockList.SiteOf(u.Host); }
+            else if (_holdPage || (_runSite is not null && u is not null && AdBlockList.SiteOf(u.Host) != _runSite)) e.Cancel = true;
+            if (!e.Cancel) _navIds.Add(e.NavigationId);
+        }
+        // while browsing, only the page shown's pictures are kept (its cover)
+        else Images.Clear();
+    }
+
+    // ---- blocking (as in the player) -----------------------------------------------------------------------
+
+    /// <summary>The pull window's "Block ads" switch (at first as ad blocking is in Settings).</summary>
+    public static bool BlockAds => Prefs.Flag("pull.adblock", AdBlocker.Enabled);
+
+    private void OnResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        // pictures are what's saved: never blocked (a list naming a picture host would leave chapters empty)
+        if (!BlockAds || e.ResourceContext is CoreWebView2WebResourceContext.Image || !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var u)) return;
+        if (AdBlocker.List.Match(u.Host) is null) return;
+        // a list may name a whole site: never the site being read itself
+        if (Uri.TryCreate(Web.CoreWebView2.Source, UriKind.Absolute, out var page) && AdBlockList.SiteOf(page.Host) == AdBlockList.SiteOf(u.Host)) return;
+        e.Response = e.ResourceContext == CoreWebView2WebResourceContext.Script
+            ? _env.CreateWebResourceResponse(null, 200, "OK", "Content-Type: application/javascript")
+            : _env.CreateWebResourceResponse(null, 403, "Blocked", "");
+    }
+
+    /// <summary>Asks to see the requests to the hosts the block list names (all of them past 4000), when ads are blocked.</summary>
+    public void ApplyAdFilters()
+    {
+        if (_disposed || Web.CoreWebView2 is not { } core) return;
+        foreach (var f in _adFilters)
+            core.RemoveWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        _adFilters.Clear();
+        if (!BlockAds) return;
+        var list = AdBlocker.List;
+        if (list.Count > MaxDomainFilters) _adFilters.Add("*");
+        else
+            foreach (var d in list.Domains)
+            {
+                _adFilters.Add($"*://{d}/*");
+                _adFilters.Add($"*://*.{d}/*");
+            }
+        foreach (var f in _adFilters)
+            core.AddWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+    }
+
+    private void OnBlockListChanged() => Web.Dispatcher.BeginInvoke(ApplyAdFilters);
+
+    /// <summary>Received pictures by address, the oldest let go past a size limit.</summary>
+    public sealed class ImageCache(long max)
+    {
+        private readonly Dictionary<string, byte[]> _map = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _redirects = new(StringComparer.Ordinal);
+        private readonly Queue<string> _order = new();
+        private long _bytes;
+
+        public void Put(string url, byte[] data)
+        {
+            if (_map.TryGetValue(url, out var old)) _bytes -= old.Length;
+            else _order.Enqueue(url);
+            _map[url] = data;
+            _bytes += data.Length;
+            while (_bytes > max && _order.TryDequeue(out var first))
+                if (_map.Remove(first, out var d)) _bytes -= d.Length;
+        }
+
+        public void Redirect(string from, string to) => _redirects[from] = to;
+
+        public byte[]? Get(string url)
+        {
+            url = Strip(url);
+            for (var hop = 0; hop < 6; hop++)
+            {
+                if (_map.TryGetValue(url, out var d)) return d;
+                if (!_redirects.TryGetValue(url, out var next)) return null;
+                url = next;
+            }
+            return null;
+        }
+
+        public void Clear()
+        {
+            _map.Clear();
+            _redirects.Clear();
+            _order.Clear();
+            _bytes = 0;
+        }
+    }
+
+    // ---- getting a chapter ---------------------------------------------------------------------------------------
+
     /// <summary>How a chapter went: saved or not, a note for its row, what to log, and (when the run must stop) why, for the status line.</summary>
-    private sealed record Outcome(bool Saved, string Note, string Log, string? Halt = null);
+    public sealed record Outcome(bool Saved, string Note, string Log, string? Halt = null);
 
     /// <summary>For dev checks: take every picture from the browser's own copy, as if none had been seen arriving.</summary>
     internal static bool DevBrowserCopyOnly { get; set; }
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
-    private async Task<Outcome> CaptureAsync(PullItem item, long comicId, string series, Action<string> say, CancellationToken ct)
+    /// <summary>
+    /// Gets one chapter into <paramref name="folder"/> as a .cbz and adds it to the comic. <paramref name="others"/>: the
+    /// keys of the series' other chapter addresses (a reader that runs on into the next chapter stops there).
+    /// </summary>
+    public async Task<Outcome> CaptureAsync(PullItem item, long comicId, string series, string folder, IReadOnlySet<string> others,
+        Action<string> say, CancellationToken ct)
     {
+        _others = others;
         var log = new StringBuilder();
         string? last = null;
         var waited = false;
         for (var attempt = 0; attempt < 2; attempt++)
         {
             if (log.Length > 0) log.Append(" | again: ");
-            _images.Clear();
+            Images.Clear();
             say(attempt == 0 ? "opening the page…" : "opening the page again…");
-            Nav nav;
-            try { nav = await NavigateAsync(item.Url, ct); }
-            finally { _holdPage = true; }
+            var nav = await OpenAsync(item.Url, ct);
             log.Append(nav.Note);
             if (!nav.Ok)
             {
                 if (nav.Status == 429)
                     return new Outcome(false, "the site asked to slow down (429)", log.ToString(),
-                        "The site asks to slow down (it answered 429). Wait a few minutes, then press Get chapters again: the chapters not saved yet are still ticked.");
+                        "The site asks to slow down (it answered 429). Wait a few minutes, then press Get chapters again, with fewer at once if several were: " +
+                        "the chapters not saved yet are still ticked.");
                 if (nav.Status is 401 or 403 or 503)
                     return new Outcome(false, $"the site answered {nav.Status}", log.ToString(),
                         $"The site answered {nav.Status} for this chapter: it may want a check passed or a sign-in, or it limits how fast pages open. " +
@@ -85,11 +307,16 @@ public partial class PullWindow
                     say("something covers the page (a notice or a question?): answer it in the page on the left to go on, or press Stop…");
                     _holdPage = false; // answering it may load the page again
                     var gone = false;
-                    for (var i = 0; i < 240 && !gone; i++)
+                    SetWaiting(true);
+                    try
                     {
-                        await Task.Delay(500, ct);
-                        gone = await Call<Hints>("hints()") is { Covered: false };
+                        for (var i = 0; i < 240 && !gone; i++)
+                        {
+                            await Task.Delay(500, ct);
+                            gone = await Call<Hints>("hints()") is { Covered: false };
+                        }
                     }
+                    finally { SetWaiting(false); }
                     log.Append(gone ? " · the cover went" : " · the cover stayed");
                     if (!gone)
                         return new Outcome(false, "something covers the page", log.ToString(),
@@ -121,11 +348,11 @@ public partial class PullWindow
             }
             say($"saving {bytes.Pages.Count} pictures…");
             var number = item.Chapter.Number;
-            var path = Path.Combine(_folder, CbzWriter.FileName(series, number, item.Chapter.Title));
+            var path = Path.Combine(folder, CbzWriter.FileName(series, number, item.Chapter.Title));
             var existed = File.Exists(path);
             await Task.Run(() => CbzWriter.Write(path, bytes.Pages, new ComicInfo(series, ChapterNames.Format(number), item.Chapter.Title, Web: item.Url)), ct);
             if (ComicScan.One(path, series) is not { } chapter) return new Outcome(false, "the saved file couldn't be read back", log.ToString());
-            if (Lib.Chapters.Add(comicId, [chapter], item.Url).Count == 0 && existed) Lib.Chapters.Rewritten(comicId, chapter.Path, chapter.Pages);
+            if (App.Lib.Chapters.Add(comicId, [chapter], item.Url).Count == 0 && existed) App.Lib.Chapters.Rewritten(comicId, chapter.Path, chapter.Pages);
             return new Outcome(true, missing > 0 ? $"{bytes.Pages.Count} pictures, {missing} missing" : $"{bytes.Pages.Count} pictures", log.ToString());
         }
         return new Outcome(false, last ?? "no pictures found on the page", log.ToString());
@@ -140,7 +367,7 @@ public partial class PullWindow
 
     // ---- opening -------------------------------------------------------------------------------------------------
 
-    private sealed record Nav(bool Ok, int Status, string Note);
+    public sealed record Nav(bool Ok, int Status, string Note);
 
     /// <summary>What happened to the navigations of the page being opened (its own, its redirects, the ones it starts itself).</summary>
     private sealed class NavWatch
@@ -432,7 +659,7 @@ public partial class PullWindow
     private async Task<string> ScrollAsync(Action<string> say, CancellationToken ct)
     {
         var started = DateTime.UtcNow;
-        var others = _items.Select(i => ChapterLinks.Key(new Uri(i.Url))).ToHashSet();
+        var others = _others.ToHashSet();
         if (Uri.TryCreate(Web.CoreWebView2.Source, UriKind.Absolute, out var here)) others.Remove(ChapterLinks.Key(here));
         double lastH = -1;
         int lastLoaded = -1, quiet = 0, idle = 0, stuck = 0, steps = 0;
@@ -715,7 +942,7 @@ public partial class PullWindow
             byte[]? b;
             if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) { if ((b = DataUrl(src)) is not null) data++; }
             else if (src.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)) { if ((b = await BlobAsync(src)) is not null) blobs++; }
-            else if (!DevBrowserCopyOnly && (b = _images.Get(src)) is not null) received++;
+            else if (!DevBrowserCopyOnly && (b = Images.Get(src)) is not null) received++;
             else
             {
                 if (!frameTried) { (frame, why) = await FrameIdAsync(); frameTried = true; }
@@ -835,7 +1062,7 @@ public partial class PullWindow
             var status = e.Response.StatusCode;
             if (status is >= 300 and < 400)
             {
-                if (Header(e.Response.Headers, "Location") is { } loc && Uri.TryCreate(new Uri(url), loc, out var to)) _images.Redirect(url, Strip(to.AbsoluteUri));
+                if (Header(e.Response.Headers, "Location") is { } loc && Uri.TryCreate(new Uri(url), loc, out var to)) Images.Redirect(url, Strip(to.AbsoluteUri));
                 return;
             }
             if (status is not (200 or 203)) return;
@@ -852,7 +1079,7 @@ public partial class PullWindow
             using var ms = new MemoryStream();
             await body.CopyToAsync(ms);
             if (ms.Length < 256 || ImageSize.Extension(ms.GetBuffer().AsSpan(0, (int)Math.Min(ms.Length, 64))) is null) return;
-            _images.Put(url, ms.ToArray());
+            if (!_disposed) Images.Put(url, ms.ToArray());
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException or ArgumentException) { }
         finally
@@ -873,7 +1100,7 @@ public partial class PullWindow
     internal static string LogFile => Path.Combine(App.Paths.LogsDir, "pull.log");
 
     /// <summary>A line in Data\logs\pull.log: what happened, in counts (no addresses or names). Past 1 MB the older half goes.</summary>
-    private static void Log(string line)
+    internal static void Log(string line)
     {
         try
         {

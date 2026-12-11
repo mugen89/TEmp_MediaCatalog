@@ -65,7 +65,7 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
 - **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
   so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and ten zoom steps (the
   zoom bar, Ctrl + mouse wheel or Ctrl + plus / minus; Ctrl + 0 resets). Click a picture to view it full-window with
-  next/previous and a slideshow; drag pictures in from Explorer to add them. Animated GIFs play when you point at them, and in the viewer. The **Pictures / Screenshots** switch
+  next/previous and a slideshow; drag pictures in from Explorer to add them. Animated GIFs play when you point at them, and in the viewer; a GIF cover or backdrop plays all the while its catalog's (or comic's) page is open, and on its tile when you point at it. The **Pictures / Screenshots** switch
   shows the profile's screenshots in the Gallery too.
 - **Pictures are encrypted.** Gallery pictures, covers, backdrops, screenshots and link thumbnails are stored encrypted
   (AES-256), so only BasicMedia can open them: Explorer, photo viewers and Windows search see nothing. **Save a copy…**
@@ -147,27 +147,43 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   (*Chapter 12.5*, *Ep 3*…), and the cover is made from the first page when the comic has none.
   - **The reader** puts a chapter's pages one under another with no gap or line between them, at any display scale,
     the way webtoons are read. It remembers where you stopped, marks a chapter read at its end, and goes on to the
-    next with Space (or the button at the end). **←/→** previous or next chapter, **Ctrl+wheel** or **Ctrl+=/−** the
+    next (the button at the end, or going on past it). **Space** goes down a screen and **Shift+Space** up, as in a
+    browser (at the end of a chapter, Space goes on to the next). **←/→** previous or next chapter, **Ctrl+wheel** or **Ctrl+=/−** the
     width (**Ctrl+0** fits the window), **A** scrolls by itself (**↑/↓** set the speed), **Ctrl+L** the chapter list,
     **F11** or a double-click full screen, **Esc** back. Settings › Keyboard changes the keys.
   - **Continue reading** on the Read page: each comic's next chapter, or the one you are partway through.
   - **Chapters from a web page.** **Add comic › From a web page…** on the Read page (or a comic's **Chapters** menu)
     opens a private browser window. Open a series' page there and its chapter links are listed, the new ones ticked
-    for a comic you already have. **Get chapters** opens each ticked chapter in turn and loads its pictures: it
-    scrolls through the page (or the box the pages scroll in), and loads the pictures the page names in its HTML or
-    its scripts without showing them yet (lazy pages, readers that show one page at a time). The pictures of the
-    page's reading column are saved as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
+    for a comic you already have. **Get chapters** opens the ticked chapters and loads their pictures: it scrolls
+    through each page (or the box the pages scroll in), and loads the pictures the page names in its HTML or its
+    scripts without showing them yet (lazy pages, readers that show one page at a time). The pictures of the page's
+    reading column are saved as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
     (`Documents\BasicMedia Comics\<name>` unless you choose another).
+    - **Up to four chapters at once** (**At once**: 1 to 4, 4 at first). Each is got in a page of its own, at the
+      window's full size so it shows and loads as it would alone; the tabs above the page show one or another, and a
+      page that waits for you (a notice to answer) comes to the front with its tab marked. Each page takes the next
+      ticked chapter, with a pause between its chapters.
+    - **Up to five windows at once**, one comic each: getting chapters for another comic opens another window.
     - Each chapter's row says how many pictures it got, or why it couldn't be saved; `Data\logs\pull.log` keeps the
       details (counts only, no addresses).
-    - It goes one chapter at a time with a pause between chapters and stops when you say so. It blocks ads; the
-      **Block ads** switch at the top turns that off for sites that hide their pages when ads are blocked (pictures
-      are never blocked).
+    - It stops when you say so. It blocks ads; the **Block ads** switch at the top turns that off for sites that
+      hide their pages when ads are blocked (pictures are never blocked).
     - Nothing on the site is worked around. If a notice covers the page (an age question, say), it waits for you to
       answer it. If the site answers with a check (403, 503) or asks to slow down (429), it stops and says so: do
-      what the page asks, then press Get chapters again. Pictures a site draws on a canvas or shows as backgrounds
-      can't be saved.
-    - Once a comic has a web page, **Check for new** on its page opens it again.
+      what the page asks, then press Get chapters again (with fewer at once if it asked to slow down). Pictures a site
+      draws on a canvas or shows as backgrounds can't be saved.
+  - **Ongoing or completed.** A comic's state is set on its page (the button next to *Comic*) or from its tile's
+    menu, and is taken from its series' page when the page says it in words (*Status: Ongoing*, *Status Completed*).
+    A change on the site wins; a state set by hand stays until the site's changes. Tiles show the state, and the Read
+    page can show only ongoing comics, only completed ones or only those with new chapters.
+  - **New chapters, looked for every week.** While BasicMedia is open, the series' page of each ongoing comic is
+    looked at for chapters it doesn't have yet: once a week (Settings › Comics: once a day, or only when you ask), one
+    page at a time, in a private page out of sight. Only the page's chapter list is read: nothing is downloaded, and
+    nothing on the page is pressed or answered. A comic with new chapters shows **N NEW** on its tile and **Get N new
+    chapters** on its page, which opens its series' page and gets them. **Check for new** on a comic's page, **Look
+    for new chapters now** on its tile, or the ↻ button on the Read page (all ongoing comics) looks right away. A page
+    that can't be read so (a check, a sign-in, a notice) is left for you: the comic's page says so, and **Open its
+    page** shows it in the window.
 - **Import** from a BasicMedia web app export (`basicmedia-export-….zip`).
 - **Eleven themes:**
   - Dark: Matrix, Emerald, Forest, Toxic, Midnight, Graphite, Ember and OLED.

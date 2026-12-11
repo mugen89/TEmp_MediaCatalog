@@ -14,7 +14,8 @@
                   Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                   Margin="{Binding DataContext.ItemMargin, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                   MouseLeftButtonUp="Tile_Click" MouseRightButtonUp="Tile_Menu" ToolTip="{Binding Name}" ToolTipService.InitialShowDelay="900">
-                <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" />
+                <!-- a GIF cover plays while pointed at (all of them at once would weigh too much) -->
+                <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" Playing="{Binding IsMouseOver, ElementName=root}" />
                 <Border CornerRadius="12">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -26,19 +27,29 @@
                     </Border.Background>
                 </Border>
 
-                <!-- category (top-left) -->
-                <Border Style="{StaticResource Pill}" Margin="9" VerticalAlignment="Top" MaxWidth="150"
-                        Visibility="{Binding CategoryLabel, Converter={StaticResource Vis}}">
-                    <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
-                </Border>
-                <!-- completion + count (top-right) -->
-                <Border Style="{StaticResource Pill}" Margin="9" VerticalAlignment="Top" HorizontalAlignment="Right" ToolTip="{Binding CountTip}">
-                    <StackPanel Orientation="Horizontal">
-                        <c:Ring Width="12" Height="12" Thickness="2" Value="{Binding Completion}" Fill="{DynamicResource B.Accent}" Margin="0,0,5,0"
-                                Visibility="{Binding ShowRing, Converter={StaticResource Vis}}" />
-                        <TextBlock Text="{Binding CountText}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
-                    </StackPanel>
-                </Border>
+                <!-- category, and a comic's state (top-left) -->
+                <StackPanel Margin="9" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="150">
+                    <Border Style="{StaticResource Pill}" HorizontalAlignment="Left" Visibility="{Binding CategoryLabel, Converter={StaticResource Vis}}">
+                        <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                    </Border>
+                    <Border Style="{StaticResource Pill}" HorizontalAlignment="Left" Margin="0,4,0,0" Visibility="{Binding HasState, Converter={StaticResource Vis}}">
+                        <TextBlock Text="{Binding StateLabel}" FontSize="10" FontWeight="Bold" Foreground="White" />
+                    </Border>
+                </StackPanel>
+                <!-- completion + count, and a comic's new chapters (top-right) -->
+                <StackPanel Margin="9" VerticalAlignment="Top" HorizontalAlignment="Right">
+                    <Border Style="{StaticResource Pill}" HorizontalAlignment="Right" ToolTip="{Binding CountTip}">
+                        <StackPanel Orientation="Horizontal">
+                            <c:Ring Width="12" Height="12" Thickness="2" Value="{Binding Completion}" Fill="{DynamicResource B.Accent}" Margin="0,0,5,0"
+                                    Visibility="{Binding ShowRing, Converter={StaticResource Vis}}" />
+                            <TextBlock Text="{Binding CountText}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Pill}" HorizontalAlignment="Right" Margin="0,4,0,0" Background="{DynamicResource B.Accent}" ToolTip="{Binding NewTip}"
+                            Visibility="{Binding HasNew, Converter={StaticResource Vis}}">
+                        <TextBlock Text="{Binding NewText}" FontSize="10" FontWeight="Bold" Foreground="White" />
+                    </Border>
+                </StackPanel>
 
                 <!-- title, subtitle, rating, heart -->
                 <Grid VerticalAlignment="Bottom" Margin="12,0,8,10">
@@ -95,18 +106,24 @@
                         <ColumnDefinition Width="110" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <c:CoverView Width="56" Height="56" Radius="8" Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" />
+                    <c:CoverView Width="56" Height="56" Radius="8" Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}"
+                                 Playing="{Binding IsMouseOver, ElementName=bd}" />
                     <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" Style="{StaticResource H3}" />
                         <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
                     </StackPanel>
-                    <TextBlock Grid.Column="2" Text="{Binding Category}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Category}" Style="{StaticResource Dim}" />
+                        <TextBlock Text="{Binding StateText}" Style="{StaticResource Mute}" Visibility="{Binding HasState, Converter={StaticResource Vis}}" />
+                    </StackPanel>
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent" ToolTip="{Binding CountTip}">
                         <c:Ring Width="14" Height="14" Value="{Binding Completion}" Fill="{DynamicResource B.Accent}" Track="{DynamicResource B.Surface3}" Margin="0,0,6,0" />
                         <TextBlock Text="{Binding CountText}" Style="{StaticResource Dim}" />
                         <TextBlock Text="&#xEB9F;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.TextMute}" Margin="12,0,5,0"
                                    VerticalAlignment="Center" Visibility="{Binding HasImages, Converter={StaticResource Vis}}" />
                         <TextBlock Text="{Binding ImageCount}" Style="{StaticResource Dim}" Visibility="{Binding HasImages, Converter={StaticResource Vis}}" />
+                        <TextBlock Text="{Binding NewText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.Accent}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                   ToolTip="{Binding NewTip}" Visibility="{Binding HasNew, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <c:StarRating Grid.Column="4" Value="{Binding Rating, Mode=OneWay}" IsReadOnly="True" StarSize="11" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="5" Text="{Binding UpdatedAgo}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
@@ -178,6 +195,9 @@
                     <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ImageCountChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
                               SelectedValue="{Binding ImageCount}" ToolTip="How many images in the gallery"
                               Visibility="{Binding IsCatalogs, Converter={StaticResource Vis}}" />
+                    <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ComicStateChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                              SelectedValue="{Binding ComicState}" ToolTip="Ongoing or completed, or with new chapters on their site"
+                              Visibility="{Binding IsComics, Converter={StaticResource Vis}}" />
                     <Button Style="{StaticResource BtnGhost}" Content="Clear filters" c:Ui.Icon="&#xE894;" Command="{Binding ClearFiltersCommand}" Margin="0,0,6,6"
                             Visibility="{Binding HasFilters, Converter={StaticResource Vis}}" />
                 </WrapPanel>
@@ -263,7 +283,8 @@
                                 <StackPanel x:Name="root" Width="136" Margin="0,0,14,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="ContinueRead_Click"
                                             MouseRightButtonUp="ContinueRead_Menu" ToolTip="{Binding Label}">
                                     <Grid Height="204">
-                                        <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="10" />
+                                        <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="10"
+                                                     Playing="{Binding IsMouseOver, ElementName=root}" />
                                         <ProgressBar VerticalAlignment="Bottom" Height="3" Margin="8,0,8,4" Maximum="1" Value="{Binding Progress, Mode=OneWay}"
                                                      Visibility="{Binding Started, Converter={StaticResource Vis}}" />
                                         <Border CornerRadius="10" Style="{StaticResource LinkFrame}" />
@@ -335,6 +356,9 @@
                         Visibility="{Binding IsCatalogs, Converter={StaticResource Vis}}" />
                 <Button Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE710;" Margin="8,0,0,0" Content="{Binding NewLabel}" Command="{Binding NewCatalogCommand}"
                         Visibility="{Binding IsComics, Converter={StaticResource Vis}, ConverterParameter=not}" />
+                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72C;" Margin="8,0,0,0" Command="{Binding LookForNewCommand}"
+                        ToolTip="Look at the ongoing comics' sites for new chapters now (only their chapter lists are read: nothing is downloaded)"
+                        Visibility="{Binding IsComics, Converter={StaticResource Vis}}" />
                 <!-- comics: from a folder, from a web page, or an empty one -->
                 <Button x:Name="AddComicBtn" Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE710;" Margin="8,0,0,0" Content="Add comic" Click="AddComic_Click"
                         ToolTip="From a folder (chapters as folders of pictures or .cbz files), from a series' web page, or an empty comic"

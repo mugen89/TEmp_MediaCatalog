@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using BasicMedia.Core.Models;
 using BasicMedia.Desktop.Controls;
 using BasicMedia.Desktop.ViewModels;
 
@@ -168,8 +169,17 @@ public partial class HomeView : UserControl
         [
             vm.IsComics && t.ItemCount > 0 ? Menus.Item("Continue reading", "\uE736", () => vm.ReadComic(t)) : null,
             Menus.Item("Open", Glyph.Forward, () => vm.Open(t)),
+            vm.IsComics && t.HasNew ? Menus.Item(t.NewChapters == 1 ? "Get the new chapter" : $"Get {t.NewChapters} new chapters", Glyph.Download,
+                () => Reader.PullWindow.Open(t.Id, getNew: true)) : null,
+            vm.IsComics && t.Card.HasSource ? Menus.Item("Look for new chapters now", Glyph.Refresh, () => _ = vm.LookForNew(t)) : null,
             Menus.Item(t.Favorite ? "Remove from favorites" : "Add to favorites", t.Favorite ? Glyph.HeartFill : Glyph.Heart, () => vm.ToggleFavorite(t)),
             Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), t.Rating == i, () => vm.Rate(t, i)))),
+            vm.IsComics ? Menus.Sub("State", Glyph.Check,
+            [
+                Menus.Check("Ongoing", t.ComicStatus == ComicStates.Ongoing, () => vm.SetComicState(t, ComicStates.Ongoing)),
+                Menus.Check("Completed", t.ComicStatus == ComicStates.Completed, () => vm.SetComicState(t, ComicStates.Completed)),
+                Menus.Check("Not said", t.ComicStatus is null, () => vm.SetComicState(t, null)),
+            ]) : null,
             Menus.Sep(),
             Menus.Item("Edit…", Glyph.Edit, () => _ = vm.Edit(t)),
             Menus.Sep(),

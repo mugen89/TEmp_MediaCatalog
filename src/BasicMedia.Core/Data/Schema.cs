@@ -415,5 +415,18 @@ internal static class Schema
         ALTER TABLE catalogs ADD COLUMN source_url TEXT;
         ALTER TABLE catalogs ADD COLUMN comic_folder TEXT;
         """,
+
+        // ---- v7: a comic's state, and looking for its new chapters -------------------------------------------
+        """
+        -- comic_status: 'ongoing' or 'completed' (NULL: not known), as set on the comic's page or as its site says.
+        -- site_status: what its series page said last; a change there changes comic_status (a state set by hand stays
+        -- until then). The last look for new chapters on its series page: when, how many new it found, and why it
+        -- couldn't be done (NULL when it could).
+        ALTER TABLE catalogs ADD COLUMN comic_status TEXT;
+        ALTER TABLE catalogs ADD COLUMN site_status TEXT;
+        ALTER TABLE catalogs ADD COLUMN checked_at TEXT;
+        ALTER TABLE catalogs ADD COLUMN new_chapters INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE catalogs ADD COLUMN check_note TEXT;
+        """,
     ];
 }

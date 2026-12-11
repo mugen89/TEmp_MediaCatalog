@@ -67,6 +67,8 @@ public static class KeyMap
         new("rd.fit", Reader, "Fit the pages to the window (and back)", "Ctrl+D0"),
         new("rd.chapters", Reader, "Show or hide the chapters", "Ctrl+L"),
         new("rd.auto", Reader, "Scroll by itself (on / off)", "A"),
+        new("rd.down", Reader, "Down a screen (at the end of a chapter, the next one)", "Space"),
+        new("rd.up", Reader, "Up a screen", "Shift+Space"),
 
         new("pw.fullscreen", PlayerWin, "Fullscreen", "F11"),
         new("pw.next", PlayerWin, "Next clip", "Ctrl+Right"),
@@ -116,7 +118,7 @@ public static class KeyMap
         new("Picture viewer", "← / →, wheel", "Previous / next picture"),
         new("Picture viewer", "Space", "Slideshow"),
         new("Picture editor", "Drag", "Select an area to crop"),
-        new(Reader, "Space, Page Down, ↓", "Scroll down; at the end of a chapter, the next one"),
+        new(Reader, "Page Down, ↓", "Scroll down; at the end of a chapter, the next one"),
         new(Reader, "Home / End", "The top / the end of the chapter"),
         new(Reader, "Ctrl + wheel", "Page width"),
         new(Reader, "↑ / ↓ while it scrolls by itself", "Slower / faster"),

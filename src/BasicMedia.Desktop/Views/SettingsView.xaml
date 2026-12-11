@@ -124,6 +124,24 @@
                 </Grid>
             </Border>
 
+            <TextBlock Text="Comics" Style="{StaticResource Section}" />
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="Look for new chapters" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                        <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                   Text="While BasicMedia is open, each ongoing comic's series page is looked at for chapters it doesn't have yet, one page at a time and out of sight. Only the page's list of chapters is read: nothing is downloaded until you press Get. Completed comics aren't looked at." />
+                        <TextBlock Text="{Binding ComicCheckNote}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" Width="170" VerticalAlignment="Center" ItemsSource="{Binding ComicCheckChoices}" SelectedValuePath="Key"
+                              DisplayMemberPath="Value" SelectedValue="{Binding ComicCheck}" />
+                </Grid>
+            </Border>
+
             <TextBlock Text="Playback" Style="{StaticResource Section}" />
             <Border Style="{StaticResource Card}">
                 <StackPanel>

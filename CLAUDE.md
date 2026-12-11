@@ -38,7 +38,15 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   per awkward layout: lazy `data-src` pictures with no loader, a reader box with its own scroll, pictures sent as
   `binary/octet-stream`, blob: pictures, one page at a time with the list in a script, a reader that drops pictures
   as you scroll, a 503 page that reloads itself, a notice over the page, a page that never finishes loading, and a
-  canvas reader, background pictures and a 429 (which must fail or stop).
+  canvas reader, background pictures and a 429 (which must fail or stop). `BM_PULL_LANES=1`–`4` sets how many
+  chapters are got at once; the pull shot also saves `-lanes.png` a few seconds in, with its second page in front (the
+  pages behind it must still capture). `check` looks at the site's `/series/demo-quest` and `/series/edge-quest` (on
+  `--play`'s host) as the weekly look does and logs each comic's new count, state and note, then saves the comic's page
+  and the Read page (`-read`); `getnew` gets Demo Quest's new chapters as its Get button does. So the site should also
+  say each series' state in words (a table cell, a `Status: …` line), have a chapter that only comes out later, and a
+  switch that ends a series (new chapters found and got; the site's state change wins). `reader` also pages with Space
+  from the app and in the page (CDP `Input.dispatchKeyEvent`) and logs where it scrolled. `cover-gif` with
+  `--play <gif>` makes it a catalog's cover: it must play on the page and stay still on its tile until pointed at.
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
 - There is no test suite. Verify by building, running bmcli `check`, and dev-shots of the demo library.
@@ -73,6 +81,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     `ChapterRepo` (`Library.Chapters`): `Add` (INSERT OR IGNORE), `Known` (URL keys and numbers, for "new"),
     `SaveProgress`, `SetFinished` (unread starts over), `Remove`/`Restore` (Undo), `InProgress` (one card per comic:
     `NextToRead`).
+  - Schema v7 (comic states and new chapters): `catalogs.comic_status` ('ongoing', 'completed' or NULL,
+    `Models.ComicStates`), `site_status` (what the series' page said last), `checked_at`, `new_chapters` and
+    `check_note` (why the last look couldn't read the list). `CatalogRepo.SetCheck` changes `comic_status` only when
+    the site's state differs from `site_status` (a state set by hand stays until the site's changes), keeps
+    `new_chapters` when there is a note, and leaves `updated_at` alone. `DueChecks` (a series page, not completed, not
+    looked at since a time; the oldest first), `Checkable`, `SetNewChapters`, `SetComicStatus`.
   - `Models/About.cs` (pure, no database): `FieldTemplates` (the set templates, `NewKey`, `Norm`, `GuessType`),
     `Countries` (names and aliases), `FieldDates` (lenient date parsing with precision, `WithAge` for the
     `birthdate` kind) and `AboutSplitter` (a description's `Label: value` lines and `Heading:` sections as pieces;
@@ -175,7 +189,9 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     3, within 96 MB per animation; the last four stay in memory) and `FramePlayer` shows them in turn. `CoverView`
     plays while `Playing` is true (bound to a tile's `IsMouseOver`): the pictures of `Frames` in turn (a clip's
     screenshots, `ClipVM.ShotPaths`, starting after the one that is the still), else a GIF's own frames.
-    `ImageViewer` always plays a GIF.
+    `ImageViewer` always plays a GIF. Covers and backdrops: always on their catalog's page (the hero and the cover box;
+    the blurred copy behind a fitted hero only while it shows), on Home/Read tiles only while pointed at (every tile
+    playing would hold hundreds of MB of frames). A cover keeps its file's name, so `ImageLoader.IsGif` knows it.
 - `Player/`: `PlayerWindow` hosts WebView2.
   - `MediaServer` serves `player.html` (an embedded resource) on `https://bm.local` by interception; media goes through
     the `StreamServer`, never through interception (see WebView2 traps).
@@ -296,8 +312,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Saving: the place is saved every ~2 s while scrolling; `ReaderWindow.Saved` (pages reload) is raised only on a
     chapter switch, the end of a chapter, leaving the window and closing it.
   - Keys: the `Reader` group in `KeyMap` (`rd.*`). Character keys never reach WPF from WebView2, so the page posts
-    the bound ones (`KeyMap.PageCode`, browser `KeyboardEvent.code`) back to the host.
-  - `PullWindow` ("From a web page"; the chapter capture is `PullWindow.Capture.cs`): a visible **InPrivate**
+    the bound ones (`KeyMap.PageCode`, browser `KeyboardEvent.code`) back to the host. `rd.down`/`rd.up` (Space,
+    Shift+Space) run in the page itself (`page(dir)`: 7/8 of the view, smooth, presses within 450 ms add up; at the
+    end it posts next), so `PageKeys` sends each binding's action id. The bar's buttons are `Focusable="False"`: a
+    focused WPF button would take Space as a click.
+  - `PullWindow` ("From a web page"; the capture is `PullLane`, one per page; `SeriesPage` reads a series page's
+    links, title, cover candidates and its state in words): a visible **InPrivate**
     WebView2 (shared `WebEnv`; cache disabled and the Page domain enabled over CDP). Ads are blocked per the window's
     own **Block ads** switch (pref `pull.adblock`, by default as Settings' ad blocking); `Image` requests are never
     blocked. It finds chapter links with `ChapterLinks.Find`, then for each ticked chapter:
@@ -320,10 +340,25 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     - A fixed element over the middle of the page without big pictures (an age question) makes it wait up to 2 min
       for the user, then try the chapter again.
     - Rows show `State` and `Why`; `Data\logs\pull.log` gets a line per chapter (counts and causes, no addresses).
-      One chapter at a time with a 2.5 s pause; it stops after 3 failures in a row.
+      It stops after 3 failures in a row, or at once on a halt (429…).
+    - **Lanes:** up to 4 pages at once (pref `pull.lanes`): the window's WebView2 plus extra ones in `LanesHost`, all
+      full-size in one grid cell, InPrivate in the same session (cookies shared). The one shown is raised with
+      `SetWindowPos(HWND_TOP)` from its tab. Never hide or shrink a lane: hidden pages are throttled (lazy pictures
+      never come) and narrow ones get mobile layouts and small `srcset` pictures. The lanes take ticked chapters from
+      one queue (everything on the UI thread), each with a 2.5 s pause between its chapters; a lane waiting for the
+      user (`PullLane.Waiting`) comes to the front with its tab marked.
+    - Up to 5 windows (`PullWindow.Open`): one per comic; a comic's own window is brought back. `Open(id, getNew)`
+      gets the new chapters once its series page is listed. Listing the comic's own series page records a look
+      (`SetCheck`); a run ends with `SetNewChapters`.
     - **Keep it generic:** no site-specific adapters, no bot-check or Cloudflare workarounds, no attaching to the
       user's browser, no canvas/blob descrambling, no clicking through a site's notices. The user handles anything a
       site asks for in the visible page. Test it only against synthetic pages on 127.0.0.1.
+  - `ChapterChecker`: the look for new chapters (pref `comics.check`: week, day or off), online runs only. A timer (2
+    min after start, then every 30 min) takes up to 12 due comics of the open profile, one at a time 6 s apart, in an
+    off-screen InPrivate WebView2 (a `PullLane` numbered 0): it opens the series page, reads `SeriesPage.Script` up to
+    3 times (lists that fill in late), compares with `Chapters.Known` and calls `SetCheck`; `Checked(id)` refreshes the
+    comic's page and tiles. It reads links and text only: it never clicks, answers or downloads anything. The log
+    gets counts only. A page it can't read gets a `check_note`; the user opens it in the pull window.
   - `ViewModels/ComicTools` (imports, covers from the first page, folder pickers), `CatalogVM.Comic.cs` (the
     chapter list, `ChapterVM`, Read next), `HomeVM("comic")` (the Read page, `ContinueChapters`).
 - `Dev/`: `DemoSeeder` (`--seed-demo`) and `DevShot` (`--dev-shot`).

@@ -61,6 +61,8 @@ public static partial class DevShot
                     if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot is "reader" or "reader-panel" or "reader-seams") { log.Add(await ReaderShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot == "pull") { log.Add(await PullShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
+                    if (shot == "check") { log.Add(await CheckShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
+                    if (shot == "getnew") { log.Add(await GetNewShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -283,6 +285,7 @@ public static partial class DevShot
         "catalog-links" => ("catalog-general", "catalog-links"),
         "clip-hover" => ("catalog-general", "clip-hover"),
         "gallery-gif" => ("catalog-general", "gallery-gif"),
+        "cover-gif" => ("catalog-general", "cover-gif"),
         "about-card" or "about-edit" or "about-add" or "about-split" or "about-split-done" or "about-split-undo" or "about-menus" or "about-sets"
             or "about-new-set" or "about-split-all" or "about-split-all-done" or "about-split-all-undo" or "about-flow"
             or "about-tiles" or "about-open" or "about-list" or "about-table" or "about-uncut" or "about-small" or "about-large" or "about-view-menu"
@@ -842,6 +845,46 @@ public static partial class DevShot
                 var two = Fingerprint(cover);
                 return $"{anim?.Frames.Count ?? 0} frames over {anim?.Delays.Sum(d => d.TotalMilliseconds) ?? 0:0} ms, {anim?.Frames[0].PixelWidth}x{anim?.Frames[0].PixelHeight}; "
                        + $"still {still}, playing {one}, then {two} ({(still != one && one != two ? "plays" : "DOES NOT PLAY")})";
+            }
+            case "cover-gif" when page is CatalogVM c:
+            {
+                // a GIF (--play) made the cover: it plays on the page by itself, and on its Home tile only while pointed at
+                if (App.Args.Play is not { } gif || !ImageLoader.IsGif(gif) || !File.Exists(gif)) return null;
+                for (var i = 0; i < 80 && c.Catalog is null; i++) await Task.Delay(50);
+                if (App.Lib.Catalogs.AddImages(c.Id, [gif]).FirstOrDefault()?.Path is not { } src) return null;
+                c.SetCover(src);
+                await c.ActivateAsync();
+                await Task.Delay(900);
+                string Plays(CoverView v, string a, string b) => a != b ? "plays" : "STILL";
+                var notes = new List<string>();
+                if (Find<CoverView>(Application.Current.MainWindow, v => v.Source == src && v.IsVisible) is { } onPage)
+                {
+                    var one = Fingerprint(onPage);
+                    await Task.Delay(330);
+                    notes.Add($"on its page: {Plays(onPage, one, Fingerprint(onPage))} (playing {onPage.Playing})");
+                }
+                else notes.Add("on its page: no cover shown");
+                var id = c.Id;
+                shell.NavToCommand.Execute("home");
+                await Task.Delay(1200);
+                if (Find<CoverView>(Application.Current.MainWindow, v => v.Source == src && v.IsVisible) is { } tile)
+                {
+                    tile.BringIntoView();
+                    await Task.Delay(500);
+                    var one = Fingerprint(tile);
+                    await Task.Delay(330);
+                    notes.Add($"its tile, not pointed at: {Plays(tile, one, Fingerprint(tile))} (playing {tile.Playing})");
+                    tile.Playing = true; // as when pointed at
+                    await Task.Delay(700);
+                    one = Fingerprint(tile);
+                    await Task.Delay(330);
+                    notes.Add($"pointed at: {Plays(tile, one, Fingerprint(tile))}");
+                    tile.Playing = false;
+                }
+                else notes.Add("its tile is not on Home");
+                shell.Go(new CatalogVM(id));
+                await Task.Delay(900);
+                return string.Join("; ", notes);
             }
             case "catalog-shots" or "catalog-strips" when page is CatalogVM c:
             {

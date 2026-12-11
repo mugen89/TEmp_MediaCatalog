@@ -23,23 +23,23 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Margin="8,0,6,0" VerticalAlignment="Center">
-                    <Button x:Name="PrevBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE76B;" Click="Prev_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
-                    <Button x:Name="NextBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE76C;" Click="Next_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="PrevBtn" Focusable="False" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE76B;" Click="Prev_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="NextBtn" Focusable="False" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE76C;" Click="Next_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0" IsHitTestVisible="False">
                     <TextBlock x:Name="TitleText" Text="Reader" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.Text}" />
                     <TextBlock x:Name="SubText" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.TextMute}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="WidthBtn" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xE9A6;" Content="800 px" Padding="10,5" Margin="0,0,4,0"
+                    <Button x:Name="WidthBtn" Focusable="False" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xE9A6;" Content="800 px" Padding="10,5" Margin="0,0,4,0"
                             Click="Width_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
-                    <ToggleButton x:Name="AutoBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE768;" Click="Auto_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
-                    <ToggleButton x:Name="ListBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8FD;" Click="List_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
-                    <Button x:Name="FullBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE740;" Click="Fullscreen_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <ToggleButton x:Name="AutoBtn" Focusable="False" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE768;" Click="Auto_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <ToggleButton x:Name="ListBtn" Focusable="False" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8FD;" Click="List_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="FullBtn" Focusable="False" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE740;" Click="Fullscreen_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Border Width="1" Height="20" Margin="8,0" Background="{DynamicResource B.Border}" />
-                    <Button Style="{StaticResource CaptionBtn}" Content="&#xE921;" Click="Min_Click" />
-                    <Button x:Name="MaxBtn" Style="{StaticResource CaptionBtn}" Content="&#xE922;" Click="Max_Click" />
-                    <Button Style="{StaticResource CaptionClose}" Content="&#xE8BB;" Click="Close_Click" />
+                    <Button Style="{StaticResource CaptionBtn}" Focusable="False" Content="&#xE921;" Click="Min_Click" />
+                    <Button x:Name="MaxBtn" Focusable="False" Style="{StaticResource CaptionBtn}" Content="&#xE922;" Click="Max_Click" />
+                    <Button Style="{StaticResource CaptionClose}" Focusable="False" Content="&#xE8BB;" Click="Close_Click" />
                 </StackPanel>
                 <!-- how far into the chapter -->
                 <ProgressBar x:Name="ReadBar" Grid.ColumnSpan="3" VerticalAlignment="Bottom" Height="2" Maximum="1" Value="0" BorderThickness="0" Background="Transparent" />

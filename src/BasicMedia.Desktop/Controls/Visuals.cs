@@ -82,6 +82,7 @@ public sealed class CoverView : FrameworkElement
     private BitmapSource? _frame;
     private FramePlayer? _player;
     private CancellationTokenSource? _playCts;
+    private Size _playSize;
 
     public CoverView()
     {
@@ -100,6 +101,8 @@ public sealed class CoverView : FrameworkElement
         {
             if (_img is not null && (e.NewSize.Width > _loadedSize.Width * 1.35 || e.NewSize.Height > _loadedSize.Height * 1.35)) Reload(force: true);
             else if (_img is null && _loadedFor is null) Reload();
+            // a GIF playing in a box grown well past the one its frames were made for: made again, sharp
+            if (_player is not null && Frames is not { Count: > 0 } && (e.NewSize.Width > _playSize.Width * 1.35 || e.NewSize.Height > _playSize.Height * 1.35)) Replay();
         };
     }
 
@@ -141,6 +144,7 @@ public sealed class CoverView : FrameworkElement
         StopPlaying();
         if (!Playing || !IsLoaded || ImageLoader.Placeholders) return;
         var (w, h) = PixelSize();
+        _playSize = RenderSize;
         var cts = _playCts = new CancellationTokenSource();
         if (Frames is { Count: > 0 } frames)
         {

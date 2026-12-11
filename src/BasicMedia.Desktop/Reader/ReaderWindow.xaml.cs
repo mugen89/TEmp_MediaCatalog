@@ -474,7 +474,10 @@ public partial class ReaderWindow : Window
 
     // ---- keys ---------------------------------------------------------------------------------------
 
-    /// <summary>The reader's keys as the page sees them ("c|s|a|code" → action), so it can hand them over.</summary>
+    /// <summary>
+    /// The reader's keys as the page sees them ("c|s|a|code" → action), so it can hand them over. Down / up a screen
+    /// the page does itself (no round trip through here).
+    /// </summary>
     private object PageKeys()
     {
         _pageKeys = [];
@@ -483,9 +486,16 @@ public partial class ReaderWindow : Window
         {
             if (KeyMap.PageCode(KeyMap.Get(a.Id)) is not { } k) continue;
             _pageKeys[$"{(k.Ctrl ? "c" : "")}|{(k.Shift ? "s" : "")}|{(k.Alt ? "a" : "")}|{k.Code}"] = a.Id;
-            list.Add(new { ctrl = k.Ctrl, shift = k.Shift, alt = k.Alt, code = k.Code });
+            list.Add(new { id = a.Id, ctrl = k.Ctrl, shift = k.Shift, alt = k.Alt, code = k.Code });
         }
         return list;
+    }
+
+    /// <summary>A screen down (or up), as a browser pages: for those keys pressed while the window itself (its bar, the chapters) has the focus.</summary>
+    private void Page(int dir)
+    {
+        Post(new { type = "page", dir });
+        if (_webReady && Message.Visibility != Visibility.Visible) Web.Focus();
     }
 
     private void OnKeysChanged(object? sender, EventArgs e)
@@ -531,6 +541,8 @@ public partial class ReaderWindow : Window
             case "rd.fit": SetWidth(_width == 0 ? _lastFixed : 0); break;
             case "rd.chapters": if (Panel.Visibility == Visibility.Visible) ClosePanel(); else OpenPanel(); break;
             case "rd.auto": SetAuto(!_auto); break;
+            case "rd.down": Page(1); break;
+            case "rd.up": Page(-1); break;
         }
     }
 
@@ -694,6 +706,17 @@ public partial class ReaderWindow : Window
     internal void DevScroll(double y) => _ = Web.CoreWebView2.ExecuteScriptAsync($"window.scrollTo(0, {y.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
 
     internal void DevRun(string action) => Run(action);
+
+    /// <summary>For dev checks: a key pressed in the page as the browser gets it (DevTools input: the page's own handling runs).</summary>
+    internal async Task DevKeyAsync(string code, string key, int vk, bool shift)
+    {
+        if (!_webReady) return;
+        var mods = shift ? 8 : 0;
+        await Web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+            JsonSerializer.Serialize(new { type = "keyDown", modifiers = mods, code, key, windowsVirtualKeyCode = vk, text = key }));
+        await Web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+            JsonSerializer.Serialize(new { type = "keyUp", modifiers = mods, code, key, windowsVirtualKeyCode = vk }));
+    }
 
     /// <summary>For dev checks: where each page starts, in CSS pixels from the strip's top.</summary>
     internal async Task<string> DevTopsAsync() =>

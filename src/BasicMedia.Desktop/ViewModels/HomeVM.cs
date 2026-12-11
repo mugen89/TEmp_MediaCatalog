@@ -19,8 +19,21 @@ public sealed partial class CatalogTileVM : ObservableObject
         Card = card;
         _favorite = card.Favorite;
         _rating = card.Rating;
+        _comicStatus = card.ComicStatus;
+        _newChapters = card.NewChapters;
         Fallback = ThemeManager.FallbackGradient(card.Id);
     }
+
+    /// <summary>A comic's state (<see cref="ComicStates"/>; null: not said).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateText), nameof(StateLabel), nameof(HasState))] private string? _comicStatus;
+    /// <summary>A comic's chapters on its site that it doesn't have, at the last look.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasNew), nameof(NewText), nameof(NewTip))] private int _newChapters;
+    public string StateText => ComicStates.Label(ComicStatus);
+    public string StateLabel => StateText.ToUpperInvariant();
+    public bool HasState => StateText.Length > 0;
+    public bool HasNew => NewChapters > 0;
+    public string NewText => $"{NewChapters} NEW";
+    public string NewTip => NewChapters == 1 ? "1 new chapter on its site" : $"{NewChapters} new chapters on its site";
 
     public long Id => Card.Id;
     public string Name => Card.Name;
@@ -121,6 +134,11 @@ public sealed partial class HomeVM : PageVM
     [ObservableProperty] private string _clipCount = "any";
     /// <summary>How many gallery images a catalog has: "any", or a range key of <see cref="CountOptions"/>.</summary>
     [ObservableProperty] private string _imageCount = "any";
+    /// <summary>Comics: "any", "ongoing", "completed" or "new" (with new chapters on their site).</summary>
+    [ObservableProperty] private string _comicState = "any";
+    public IEnumerable<KeyValuePair<string, string>> ComicStateChoices =>
+        [new("any", "Ongoing or completed"), new("ongoing", "Ongoing"), new("completed", "Completed"), new("new", "With new chapters")];
+    [ObservableProperty] private bool _lookingForNew;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles))]
     private string _tileStyle = "poster";
     public bool IsTiles => TileStyle != "list";
@@ -193,6 +211,8 @@ public sealed partial class HomeVM : PageVM
         {
             Reader.ReaderWindow.Saved -= OnReaderSaved;
             Reader.ReaderWindow.Saved += OnReaderSaved;
+            Reader.ChapterChecker.Checked -= OnChecked;
+            Reader.ChapterChecker.Checked += OnChecked;
         }
         _loading = false;
         OnPropertyChanged(nameof(ShowCategoryChips));
@@ -209,6 +229,7 @@ public sealed partial class HomeVM : PageVM
     partial void OnCategoryIdChanged(long? value) => Apply(save: true);
     partial void OnClipCountChanged(string value) => Apply(save: true);
     partial void OnImageCountChanged(string value) => Apply(save: true);
+    partial void OnComicStateChanged(string value) => Apply(save: true);
 
     [RelayCommand]
     private void PickCategory(ChipVM chip)
@@ -230,14 +251,14 @@ public sealed partial class HomeVM : PageVM
     private void ClearFilters()
     {
         _loading = true;
-        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; ClipCount = "any"; ImageCount = "any"; _tags.Clear();
+        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; ClipCount = "any"; ImageCount = "any"; ComicState = "any"; _tags.Clear();
         foreach (var t in TagChips) t.IsChecked = false;
         _loading = false;
         Apply(save: true);
     }
 
     public bool HasFilters => !string.IsNullOrWhiteSpace(Search) || FavoritesOnly || MinRating > 0 || CategoryId is not null || _tags.Count > 0
-                              || ClipCount != "any" || ImageCount != "any";
+                              || ClipCount != "any" || ImageCount != "any" || (IsComics && ComicState != "any");
 
     private void Apply(bool save = false)
     {
@@ -249,6 +270,14 @@ public sealed partial class HomeVM : PageVM
         if (MinRating > 0) q = q.Where(t => t.Rating >= MinRating);
         if (ClipCount != "any") q = q.Where(t => InRange(ClipCount, t.ItemCount));
         if (ImageCount != "any") q = q.Where(t => InRange(ImageCount, t.ImageCount));
+        if (IsComics)
+            q = ComicState switch
+            {
+                "ongoing" => q.Where(t => t.ComicStatus == ComicStates.Ongoing),
+                "completed" => q.Where(t => t.ComicStatus == ComicStates.Completed),
+                "new" => q.Where(t => t.NewChapters > 0),
+                _ => q,
+            };
         if (_tags.Count > 0) q = q.Where(t => _tags.All(tag => t.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)));
         var s = Search.Trim();
         if (s.Length > 0)
@@ -301,6 +330,7 @@ public sealed partial class HomeVM : PageVM
             MinRating = int.TryParse(S("minRating"), out var r) ? r : 0;
             ClipCount = CountOptions.Any(o => o.Key == S("clips")) ? S("clips")! : "any";
             ImageCount = CountOptions.Any(o => o.Key == S("images")) ? S("images")! : "any";
+            ComicState = S("state") is "ongoing" or "completed" or "new" ? S("state")! : "any";
             var cat = S("category");
             if (long.TryParse(cat, out var id)) CategoryId = id;
             else if (!string.IsNullOrEmpty(cat) && Shell.Profile is { } p)
@@ -321,6 +351,7 @@ public sealed partial class HomeVM : PageVM
         prefs[P("minRating")] = MinRating.ToString();
         prefs[P("clips")] = ClipCount;
         prefs[P("images")] = ImageCount;
+        if (IsComics) prefs[P("state")] = ComicState;
         prefs[P("category")] = CategoryId?.ToString() ?? "";
         p.Prefs = Json.Write(prefs);
         Lib.Profiles.SavePrefs(p.Id, p.Prefs);
@@ -413,7 +444,51 @@ public sealed partial class HomeVM : PageVM
 
     // ---- comics ---------------------------------------------------------------------------------------
 
-    public override void Deactivate() => Reader.ReaderWindow.Saved -= OnReaderSaved;
+    public override void Deactivate()
+    {
+        Reader.ReaderWindow.Saved -= OnReaderSaved;
+        Reader.ChapterChecker.Checked -= OnChecked;
+    }
+
+    /// <summary>A comic was looked at for new chapters (or its state set): its tile follows.</summary>
+    private void OnChecked(long id)
+    {
+        if (_all.FirstOrDefault(t => t.Id == id) is not { } t || Lib.Catalogs.Get(id) is not { } c) return;
+        t.ComicStatus = c.ComicStatus;
+        t.NewChapters = c.NewChapters;
+        t.Card.HasSource = !string.IsNullOrWhiteSpace(c.SourceUrl);
+        if (ComicState != "any") Apply();
+    }
+
+    public void SetComicState(CatalogTileVM t, string? state)
+    {
+        Lib.Catalogs.SetComicStatus(t.Id, state);
+        Reader.ChapterChecker.Notify(t.Id);
+    }
+
+    /// <summary>Looks at every ongoing comic's site for new chapters now (only their lists are read).</summary>
+    [RelayCommand]
+    private async Task LookForNew()
+    {
+        if (LookingForNew) return;
+        LookingForNew = true;
+        try
+        {
+            var (looked, fresh) = await Reader.ChapterChecker.CheckNowAsync();
+            if (looked < 0) Shell.Toast("Already looking for new chapters", "info");
+            else if (looked == 0) Shell.Toast("No ongoing comic here has a series page to look at", "info");
+            else if (fresh == 0) Shell.Toast(looked == 1 ? "Looked at 1 comic's site: nothing new" : $"Looked at {looked} comics' sites: nothing new", "ok");
+        }
+        finally { LookingForNew = false; }
+    }
+
+    /// <summary>Looks at one comic's site for new chapters now.</summary>
+    public async Task LookForNew(CatalogTileVM t)
+    {
+        var (looked, fresh) = await Reader.ChapterChecker.CheckNowAsync([t.Id]);
+        if (looked < 0) Shell.Toast("Other comics are being looked at right now: try again in a minute", "info");
+        else if (looked > 0 && fresh == 0) Shell.Toast(t.NewChapters > 0 ? $"“{t.Name}”: {t.NewText.ToLowerInvariant()} on its site" : $"“{t.Name}”: nothing new on its site", "ok");
+    }
 
     private bool _reloadQueued;
 

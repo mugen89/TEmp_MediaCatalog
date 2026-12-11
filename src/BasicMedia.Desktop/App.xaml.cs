@@ -111,6 +111,7 @@ public partial class App : Application
         }
         shell.Show();
         ShellVM.Instance.Start();
+        Reader.ChapterChecker.Start();
         UpdatesVM.Instance.AfterStartup();
         _ = Args.Update ? UpdatesVM.Instance.InstallLatestAsync() : UpdatesVM.Instance.StartupCheckAsync();
     }

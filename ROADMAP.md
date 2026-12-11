@@ -11,6 +11,16 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New in 0.10.0
+
+- Chapters from a web page come up to four at once (each in a page of its own at full size, shown by tabs), and up
+  to five of these windows can be open at once, one comic each.
+- Comics are ongoing or completed: set by hand, or taken from the series' page when it says so in words.
+- New chapters are looked for every week (or day) on each ongoing comic's series page, out of sight, reading only its
+  chapter list: tiles show **N NEW**, the Read page can show only those, and **Get N new chapters** gets them.
+- In the reader, Space goes down a screen and Shift+Space up, as in a browser.
+- GIF covers and backdrops play on their catalog's page, and on tiles when you point at them.
+
 ## New in 0.9.1
 
 - Chapters from a web page work on many more sites: they load the pictures a page names in its HTML or scripts (lazy
@@ -322,7 +332,7 @@ A possible order:
 ## Comics and reading
 
 - **Page by page** (M). One or two pages at a time, right to left for manga, as a choice next to the long strip.
-- **Check every comic for new chapters** (M). Open each comic's web page in turn and list what is new, to tick and get.
+
 - **Clean up read chapters** (S). Move the files of chapters you have read to the Recycle Bin.
 - **Chapter thumbnails** (S). A chapter's first page in the chapter list.
 - **Reading stats** (S). Chapters read per week, time spent, comics finished.

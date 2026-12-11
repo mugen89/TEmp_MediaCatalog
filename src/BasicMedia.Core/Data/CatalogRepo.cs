@@ -40,7 +40,8 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
                         ELSE (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id) END AS item_count,
                    CASE WHEN k.kind = 'comic' THEN (SELECT COUNT(*) FROM chapters ch WHERE ch.catalog_id = k.id AND ch.finished = 1)
                         ELSE (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) END AS watched_count,
-                   (SELECT COUNT(*) FROM gallery_images gi WHERE gi.catalog_id = k.id) AS image_count
+                   (SELECT COUNT(*) FROM gallery_images gi WHERE gi.catalog_id = k.id) AS image_count,
+                   k.comic_status, k.new_chapters, (COALESCE(k.source_url, '') <> '') AS has_source
             FROM catalogs k LEFT JOIN categories g ON g.id = k.category_id
             WHERE k.profile_id = @profileId AND k.kind = @kind
             ORDER BY k.updated_at DESC
@@ -117,7 +118,7 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     [
         "name", "description", "category_id", "cover_path", "backdrop_path", "backdrop_opts", "fields", "rating",
         "favorite", "spotlight_item_id", "page_style", "exclude_from_rankings", "view_prefs", "kind", "profile_id", "field_set_id",
-        "own_fields", "source_url", "comic_folder",
+        "own_fields", "source_url", "comic_folder", "comic_status",
     ];
 
     /// <summary>The About of catalogs: description, piece values, own pieces and set (for splitting descriptions, and undo).</summary>
@@ -146,6 +147,62 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
         using var c = db.Open();
         var touch = column == "view_prefs" ? "" : ", updated_at=@now";
         c.Execute($"UPDATE catalogs SET {column}=@value{touch} WHERE id=@id", new { id, value, now = Db.Now() });
+    }
+
+    // ---- comics: their state, and looking for their new chapters ----------------------------------------
+
+    /// <summary>A comic's state, set by hand (<see cref="ComicStates"/>; null: not known).</summary>
+    public void SetComicStatus(long id, string? status) => Set(id, "comic_status", ComicStates.Normalize(status));
+
+    /// <summary>
+    /// What a look at a comic's series page found: how many of its chapters the comic doesn't have, why the look
+    /// couldn't be done (null when it could; the count from before stays), and the state the page gave (null when it
+    /// gave none). A state the page changes becomes the comic's; one set by hand stays until then. Not a change to the
+    /// comic itself: its "updated" stays.
+    /// </summary>
+    public void SetCheck(long id, int newChapters, string? note, string? siteStatus)
+    {
+        siteStatus = ComicStates.Normalize(siteStatus);
+        using var c = db.Open();
+        c.Execute("""
+            UPDATE catalogs SET checked_at=@now, check_note=@note,
+              new_chapters = CASE WHEN @note IS NULL THEN @newChapters ELSE new_chapters END,
+              comic_status = CASE WHEN @siteStatus IS NOT NULL AND COALESCE(site_status, '') <> @siteStatus THEN @siteStatus ELSE comic_status END,
+              site_status = COALESCE(@siteStatus, site_status)
+            WHERE id=@id
+            """, new { id, newChapters = Math.Max(0, newChapters), note, siteStatus, now = Db.Now() });
+    }
+
+    /// <summary>How many chapters on its series page a comic doesn't have (after getting some of them).</summary>
+    public void SetNewChapters(long id, int count)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE catalogs SET new_chapters=@count WHERE id=@id", new { id, count = Math.Max(0, count) });
+    }
+
+    /// <summary>
+    /// A profile's comics whose series page is due a look for new chapters: those with a series page, not completed,
+    /// not looked at since <paramref name="before"/> (ISO time); the longest unlooked-at first.
+    /// </summary>
+    public List<(long Id, string Url)> DueChecks(long profileId, string before, int limit)
+    {
+        using var c = db.Open();
+        return c.Query<(long, string)>("""
+            SELECT id, source_url FROM catalogs
+            WHERE profile_id=@profileId AND kind='comic' AND COALESCE(source_url, '') <> '' AND COALESCE(comic_status, '') <> 'completed'
+              AND (checked_at IS NULL OR checked_at < @before)
+            ORDER BY COALESCE(checked_at, '') LIMIT @limit
+            """, new { profileId, before, limit }).ToList();
+    }
+
+    /// <summary>A profile's comics that can be looked at for new chapters (with a series page, not completed).</summary>
+    public int Checkable(long profileId)
+    {
+        using var c = db.Open();
+        return c.ExecuteScalar<int>("""
+            SELECT COUNT(*) FROM catalogs
+            WHERE profile_id=@profileId AND kind='comic' AND COALESCE(source_url, '') <> '' AND COALESCE(comic_status, '') <> 'completed'
+            """, new { profileId });
     }
 
     public void Touch(long id)

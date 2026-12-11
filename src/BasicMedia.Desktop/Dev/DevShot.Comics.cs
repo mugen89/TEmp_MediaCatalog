@@ -161,6 +161,27 @@ public static partial class DevShot
             await Task.Delay(500);
         }
         var note = await rw.DevCaptureAsync(file);
+        if (shot == "reader")
+        {
+            // a screen at a time: Space from the app (its bar had the focus), then Space and Shift + Space pressed in the page
+            var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            async Task<double> Y()
+            {
+                try { return JsonSerializer.Deserialize<Probe>(JsonSerializer.Deserialize<string>(await rw.DevProbeAsync()) ?? "null", opts)?.Scroll ?? -1; }
+                catch (JsonException) { return -1; }
+            }
+            var y0 = await Y();
+            rw.DevRun("rd.down");
+            await Task.Delay(900);
+            var y1 = await Y();
+            await rw.DevKeyAsync("Space", " ", 32, shift: false);
+            await Task.Delay(900);
+            var y2 = await Y();
+            await rw.DevKeyAsync("Space", " ", 32, shift: true);
+            await Task.Delay(900);
+            var y3 = await Y();
+            notes.Add($"paging: at {y0:0}, Space from the app {y1:0}, Space in the page {y2:0}, Shift + Space {y3:0}");
+        }
         if (shot == "reader-seams")
         {
             // reading to the end marks the chapter read; the place is saved on the way
@@ -235,7 +256,9 @@ public static partial class DevShot
         Directory.CreateDirectory(outRoot);
         Prefs.Set("pull.root", outRoot);
         // BM_PULL_COPYONLY=1: every picture from the browser's own copy (the fallback when a picture's bytes weren't seen arriving)
-        PullWindow.DevBrowserCopyOnly = Environment.GetEnvironmentVariable("BM_PULL_COPYONLY") == "1";
+        PullLane.DevBrowserCopyOnly = Environment.GetEnvironmentVariable("BM_PULL_COPYONLY") == "1";
+        // BM_PULL_LANES=1 to 4: chapters got at once (as last picked; 4 at first)
+        if (int.TryParse(Environment.GetEnvironmentVariable("BM_PULL_LANES"), out var lanes)) PullWindow.DevLanes(lanes);
         PullWindow.Open(null);
         await Task.Delay(1500);
         if (PullWindow.Instance is not { } pw) return "fail pull: no window";
@@ -245,7 +268,13 @@ public static partial class DevShot
         var listShot = Path.ChangeExtension(file, null) + "-list.png";
         await pw.DevCaptureAsync(listShot);
         pw.DevPickAll();
-        await pw.DevRunAsync();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = pw.DevRunAsync();
+        // several at once: the window a little into the run, its second page brought to the front (the others go on behind it)
+        await Task.Delay(6000);
+        var mid = run.IsCompleted ? "over by then" : await pw.DevCaptureAsync(Path.ChangeExtension(file, null) + "-lanes.png", lane: 2);
+        await run;
+        var took = clock.Elapsed.TotalSeconds;
         await Task.Delay(800);
         var note = await pw.DevCaptureAsync(file);
         var rows = string.Join(" || ", pw.DevRows);
@@ -260,7 +289,85 @@ public static partial class DevShot
             info = $"{b.Info()?.Series} / {b.Info()?.Number} / {b.Info()?.Web}";
         }
         pw.Close();
-        return $"ok   {file} | found {found} | {note} | comic: {comic?.Name}, source set {comic?.SourceUrl is not null}, cover {comic?.CoverPath is not null}, " +
-               $"{chapters.Count} chapters ({string.Join(",", chapters.Select(c => c.NumberText))}), pages {pages}, {files} .cbz | first's info: {info} | rows: {rows}";
+        return $"ok   {file} | found {found} | took {took:0}s | mid-run: {mid} | {note} | comic: {comic?.Name}, source set {comic?.SourceUrl is not null}, cover {comic?.CoverPath is not null}, " +
+               $"{chapters.Count} chapters ({string.Join(",", chapters.Select(c => c.NumberText))}), pages {pages}, {files} .cbz, new {comic?.NewChapters}, state {comic?.ComicStatus ?? "-"} | " +
+               $"first's info: {info} | rows: {rows}";
+    }
+
+    /// <summary>
+    /// check: the two series of --play's test site looked at for new chapters, as the weekly look does: "Demo Quest"
+    /// (the comic the pull shot made, else a new empty one) and "Edge Quest" (empty). Then Demo Quest's page and the
+    /// Read page (saved as -read). Only the series pages are read: nothing is saved but what the look found.
+    /// </summary>
+    private static async Task<string> CheckShot(Window window, string file, string theme, StartupArgs args)
+    {
+        if (args.Play is not { Length: > 0 } url || !url.StartsWith("http://127.0.0.1", StringComparison.Ordinal)) return "skip check: give --play http://127.0.0.1:<port>/<series page>";
+        var shell = ShellVM.Instance;
+        if ((shell.Profile ?? App.Lib.Profiles.All().FirstOrDefault()) is not { } p) return "skip check: no profile";
+        if (shell.Profile is null) await shell.OpenProfileAsync(p, askPin: false);
+        ThemeManager.Apply(theme);
+        var lib = App.Lib;
+        var site = new Uri(url);
+        var ids = new List<long>();
+        foreach (var (name, path) in new[] { ("Demo Quest", "/series/demo-quest"), ("Edge Quest", "/series/edge-quest") })
+        {
+            var id = ComicTools.FindOrCreate(p.Id, name);
+            if (lib.Catalogs.Get(id)?.SourceUrl is not { Length: > 0 }) lib.Catalogs.Set(id, "source_url", new Uri(site, path).AbsoluteUri);
+            ids.Add(id);
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var (looked, fresh) = await ChapterChecker.CheckNowAsync(ids);
+        var notes = new List<string> { $"looked at {looked} in {clock.Elapsed.TotalSeconds:0.0}s, {fresh} with more new than before" };
+        foreach (var id in ids)
+            if (lib.Catalogs.Get(id) is { } c)
+                notes.Add($"{c.Name}: {lib.Chapters.ForCatalog(id).Count} chapters here, {c.NewChapters} new, state {c.ComicStatus ?? "-"} (site says {c.SiteStatus ?? "-"}), " +
+                          $"note {c.CheckNote ?? "-"}, looked at {c.CheckedAt is not null}");
+        var weekAgo = (DateTime.UtcNow - TimeSpan.FromDays(7)).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+        notes.Add($"due for the weekly look: {lib.Catalogs.DueChecks(p.Id, weekAgo, 50).Count}, can be looked at: {lib.Catalogs.Checkable(p.Id)}");
+        var vm = new CatalogVM(ids[0]);
+        shell.Go(vm);
+        for (var i = 0; i < 100 && vm.Catalog is null; i++) await Task.Delay(50);
+        await Settle(window);
+        await Task.Delay(500);
+        notes.Add($"page: {vm.ComicStateLabel} · {vm.CheckLine} · get button {(vm.HasNewChapters ? vm.GetNewText : "-")}");
+        Save(window, file);
+        shell.NavToCommand.Execute("read");
+        await Settle(window);
+        if (shell.Page is HomeVM home)
+            notes.Add("tiles: " + string.Join(", ", home.Tiles.Select(t => $"{t.Name} [{t.StateText}{(t.HasNew ? $", {t.NewText}" : "")}]")));
+        Save(window, Path.ChangeExtension(file, null) + "-read.png");
+        return $"ok   {file} | {string.Join(" | ", notes)}";
+    }
+
+    /// <summary>
+    /// getnew: Demo Quest's new chapters got as its Get button does: its series page opens in the window, which gets
+    /// them once it lists them (switch the test site's 13th chapter on, and run check, first).
+    /// </summary>
+    private static async Task<string> GetNewShot(string file, string theme, StartupArgs args)
+    {
+        var shell = ShellVM.Instance;
+        if ((shell.Profile ?? App.Lib.Profiles.All().FirstOrDefault()) is not { } p) return "skip getnew: no profile";
+        if (shell.Profile is null) await shell.OpenProfileAsync(p, askPin: false);
+        ThemeManager.Apply(theme);
+        var lib = App.Lib;
+        if (lib.Catalogs.Cards(p.Id, CatalogKinds.Comic).FirstOrDefault(c => c.Name == "Demo Quest") is not { } card) return "skip getnew: run pull first";
+        var outRoot = Path.Combine(App.Paths.DataDir, "pulled");
+        Directory.CreateDirectory(outRoot);
+        Prefs.Set("pull.root", outRoot);
+        var before = lib.Chapters.ForCatalog(card.Id).Count;
+        var newBefore = lib.Catalogs.Get(card.Id)?.NewChapters;
+        PullWindow.Open(card.Id, getNew: true);
+        if (PullWindow.Instance is not { } pw) return "fail getnew: no window";
+        var started = false;
+        for (var i = 0; i < 150 && !(started = pw.DevRunning); i++) await Task.Delay(100);
+        for (var i = 0; i < 1800 && pw.DevRunning; i++) await Task.Delay(100);
+        await Task.Delay(1500);
+        var note = await pw.DevCaptureAsync(file);
+        var c = lib.Catalogs.Get(card.Id)!;
+        var after = lib.Chapters.ForCatalog(card.Id);
+        var rows = string.Join(" || ", pw.DevRows.Where(r => !r.Contains(": have (", StringComparison.Ordinal)));
+        pw.Close();
+        return $"ok   {file} | new before {newBefore}, run started {started} | {note} | chapters {before} → {after.Count} ({string.Join(",", after.Select(x => x.NumberText))}), " +
+               $"new now {c.NewChapters} | rows not had before: {rows}";
     }
 }

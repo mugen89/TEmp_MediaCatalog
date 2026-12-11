@@ -1,11 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,6 +16,7 @@ using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.ViewModels;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace BasicMedia.Desktop.Reader;
 
@@ -36,64 +35,107 @@ public sealed partial class PullItem : ObservableObject
 
 /// <summary>
 /// Gets chapters from a series' web page, on any site, in a visible private browser. The chapter links on the page
-/// (on the same site, named like a chapter) are listed to tick. Each ticked chapter's page is then opened in turn, its
+/// (on the same site, named like a chapter) are listed to tick. Each ticked chapter's page is then opened, its
 /// pictures loaded (scrolling through it, and from the addresses its HTML names), and the pictures of its reading
-/// column, as the browser received them, are saved as a .cbz file (with a ComicInfo.xml) in the comic's folder
-/// (see PullWindow.Capture.cs). Nothing is worked around: what the page shows or names is what is saved, one chapter at
-/// a time with a pause between, and the user can stop at any moment. A site that asks for something (a sign-in, a
-/// check, a notice) gets it from the user, in the page.
+/// column, as the browser received them, are saved as a .cbz file (with a ComicInfo.xml) in the comic's folder (see
+/// <see cref="PullLane"/>). Up to four chapters are got at once, each in its own full-size page of the window (shown
+/// one at a time, by their tabs), taking the ticked chapters in turn; up to five of these windows can be open, one comic
+/// each. Nothing is worked around: what a page shows or names is what is saved, with a pause between a page's chapters,
+/// and the user can stop at any moment. A site that asks for something (a sign-in, a check, a notice) gets it from the
+/// user, in the page; a site that asks to slow down stops the run.
 /// </summary>
 public partial class PullWindow : Window
 {
-    private const int MaxDomainFilters = 4000;
+    /// <summary>Windows open at once (one comic each).</summary>
+    public const int MaxWindows = 5;
+    /// <summary>Chapters got at once in one window.</summary>
+    public const int MaxLanes = 4;
     private static readonly TimeSpan Pause = TimeSpan.FromSeconds(2.5);
-    private static PullWindow? _instance;
+    private static readonly List<PullWindow> Open_ = [];
 
     private CoreWebView2Environment? _env;
     private Task? _init;
+    private PullLane? _main;
     private bool _webReady;
-    private readonly List<string> _adFilters = [];
+    private readonly List<PullLane> _extra = [];
+    private readonly List<(PullLane Lane, ToggleButton Tab)> _tabs = [];
+    /// <summary>The page in front (the address bar shows its address).</summary>
+    private PullLane? _shown;
 
     private long? _comicId;
-    private string? _seriesUrl, _coverUrl;
+    private string? _seriesUrl, _coverUrl, _siteStatus;
     private List<string> _coverCandidates = [];
-    private bool _folderPicked, _nameTouched, _settingName;
+    private bool _folderPicked, _nameTouched, _settingName, _autoGet;
     private string _folder = "";
     private readonly ObservableCollection<PullItem> _items = [];
     private CancellationTokenSource? _run;
-    private string? _runSite;
-    private readonly ImageCache _images = new(256L << 20);
     private bool _closed;
     private int _lastClicked = -1;
 
-    /// <summary>Opens the window for comic <paramref name="comicId"/> (its series page, its new chapters), or for a new comic.</summary>
-    public static void Open(long? comicId)
+    /// <summary>
+    /// Opens the window for comic <paramref name="comicId"/> (its series page, its new chapters ticked), or for a new
+    /// comic: the comic's own window when it has one, else a new one (up to five), else one not busy.
+    /// <paramref name="getNew"/>: the new chapters are got as soon as the series page lists them.
+    /// </summary>
+    public static void Open(long? comicId, bool getNew = false)
     {
-        if (_instance is null)
+        var w = comicId is { } id ? Open_.FirstOrDefault(x => x._comicId == id) : null;
+        if (w is { _run: not null })
         {
-            _instance = new PullWindow();
-            _instance.Closed += (_, _) => _instance = null;
+            w.Front();
+            return; // busy with that comic: as it is
+        }
+        if (w is null && comicId is null) w = Open_.FirstOrDefault(x => x._run is null && x._comicId is null);
+        if (w is null && Open_.Count >= MaxWindows)
+        {
+            w = Open_.FirstOrDefault(x => x._run is null);
+            if (w is null)
+            {
+                ShellVM.Instance.Toast($"{MaxWindows} windows are getting chapters already: another can start once one of them is done (or stopped)", "info");
+                Open_[0].Front();
+                return;
+            }
+        }
+        if (w is null)
+        {
+            w = new PullWindow();
+            var last = Open_.LastOrDefault(x => x.IsLoaded);
+            Open_.Add(w);
+            w.Closed += (_, _) => Open_.Remove(w);
             if (App.Args.DevShot is not null)
             {
-                _instance.WindowStartupLocation = WindowStartupLocation.Manual;
-                _instance.Left = -32000;
-                _instance.Top = 0;
-                _instance.ShowActivated = false;
-                _instance.ShowInTaskbar = false;
+                w.WindowStartupLocation = WindowStartupLocation.Manual;
+                w.Left = -32000;
+                w.Top = 0;
+                w.ShowActivated = false;
+                w.ShowInTaskbar = false;
             }
-            _instance.Show();
+            else if (last is not null)
+            {
+                // a little down and right of the last one, so both show
+                var at = last.WindowState == WindowState.Normal ? new Rect(last.Left, last.Top, last.Width, last.Height) : last.RestoreBounds;
+                var area = SystemParameters.WorkArea;
+                w.WindowStartupLocation = WindowStartupLocation.Manual;
+                w.Left = at.Left + 36 + w.Width > area.Right ? area.Left + 24 : at.Left + 36;
+                w.Top = at.Top + 36 + w.Height > area.Bottom ? area.Top + 24 : at.Top + 36;
+            }
+            w.Show();
         }
-        else if (_instance._run is not null)
-        {
-            _instance.Activate();
-            return; // busy: it keeps its comic
-        }
-        if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
-        _instance.Activate();
-        _ = _instance.Start(comicId);
+        w.Front();
+        _ = w.Start(comicId, getNew);
     }
 
-    internal static PullWindow? Instance => _instance;
+    /// <summary>The window opened last (dev screenshots).</summary>
+    internal static PullWindow? Instance => Open_.LastOrDefault();
+
+    /// <summary>Windows getting chapters right now.</summary>
+    public static int Running => Open_.Count(w => w._run is not null);
+
+    private void Front()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (App.Args.DevShot is null) Activate();
+    }
 
     public PullWindow()
     {
@@ -105,13 +147,14 @@ public partial class PullWindow : Window
             Root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(b.Left + 1, b.Top + 1, b.Right + 1, b.Bottom + 1) : new Thickness(1);
             MaxBtn.Content = WindowState == WindowState.Maximized ? Glyph.Restore : Glyph.Maximize;
         };
-        AdsBtn.IsChecked = BlockAds;
+        AdsBtn.IsChecked = PullLane.BlockAds;
+        SetLanesChoice(LanesWanted);
         Closing += (_, _) => _run?.Cancel();
         Closed += (_, _) =>
         {
             _closed = true;
-            AdBlocker.Changed -= OnBlockListChanged;
-            _images.Clear();
+            foreach (var l in _extra) l.Dispose();
+            _main?.Dispose();
         };
         UpdateButtons();
     }
@@ -122,11 +165,13 @@ public partial class PullWindow : Window
     private static string RootFolder => Prefs.Get("pull.root") is { Length: > 0 } r && Directory.Exists(r)
         ? r : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "BasicMedia Comics");
 
-    private async Task Start(long? comicId)
+    private async Task Start(long? comicId, bool getNew)
     {
         _comicId = comicId;
+        _autoGet = getNew && comicId is not null;
         _items.Clear();
         _seriesUrl = null;
+        _siteStatus = null;
         _folderPicked = false;
         _nameTouched = false;
         OpenBtn.Visibility = Visibility.Collapsed;
@@ -156,7 +201,11 @@ public partial class PullWindow : Window
             ShowMessage("The browser could not start", e.Message);
             return;
         }
-        if (comic?.SourceUrl is { Length: > 0 } url) Go(url);
+        if (comic?.SourceUrl is { Length: > 0 } url)
+        {
+            Go(url);
+            if (_autoGet) FoundText.Text = "Opening the series' page to get its new chapters…";
+        }
         else Address.Focus();
         UpdateButtons();
     }
@@ -170,42 +219,20 @@ public partial class PullWindow : Window
         var env = await WebEnv.GetAsync();
         _env = env;
         // private: no history, cookies or cached pictures are kept once the window closes
-        var options = env.CreateCoreWebView2ControllerOptions();
-        options.IsInPrivateModeEnabled = true;
-        await Web.EnsureCoreWebView2Async(env, options);
+        await Web.EnsureCoreWebView2Async(env, PrivateOptions(env));
         var core = Web.CoreWebView2;
-        core.Settings.IsStatusBarEnabled = true;
-        core.Settings.AreDevToolsEnabled = Debugger.IsAttached;
-        core.Settings.IsGeneralAutofillEnabled = false;
-        core.Settings.IsPasswordAutosaveEnabled = false;
-        core.IsMuted = true;
-        core.WebResourceRequested += OnResourceRequested;
-        ApplyAdFilters();
-        AdBlocker.Changed += OnBlockListChanged;
+        _main = await PullLane.AttachAsync(1, Web, env, main: true);
         core.NewWindowRequested += (_, e) =>
         {
             // no pop-ups: a link the user opens in a new tab on the same site opens here instead
             e.Handled = true;
             if (_run is null && e.IsUserInitiated && SameSite(e.Uri, core.Source)) core.Navigate(e.Uri);
         };
-        core.NavigationStarting += (_, e) =>
+        core.SourceChanged += (_, _) =>
         {
-            if (!e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; return; }
-            if (_run is not null)
-            {
-                var ours = e.IsRedirected && _navIds.Contains(e.NavigationId);
-                var u = Uri.TryCreate(e.Uri, UriKind.Absolute, out var x) ? x : null;
-                // where the chapter's own address leads (a site that moved, say) is fine; once its page is open, it stays
-                // (no moving on to ads, or to the next chapter by itself); before that, the page stays on the chapter's site
-                if (ours) { if (u is not null) _runSite = AdBlockList.SiteOf(u.Host); }
-                else if (_holdPage || (_runSite is not null && u is not null && AdBlockList.SiteOf(u.Host) != _runSite)) e.Cancel = true;
-                if (!e.Cancel) _navIds.Add(e.NavigationId);
-            }
-            // while browsing, only the page shown's pictures are kept (its cover)
-            else _images.Clear();
+            if (_main is not null && (_shown ?? _main) == _main) ShowAddress(_main);
+            UpdateNav();
         };
-        core.SourceChanged += (_, _) => { if (!Address.IsKeyboardFocusWithin) Address.Text = core.Source == "about:blank" ? "" : core.Source; UpdateNav(); };
         core.HistoryChanged += (_, _) => UpdateNav();
         core.NavigationCompleted += async (_, e) =>
         {
@@ -214,17 +241,15 @@ public partial class PullWindow : Window
             await Task.Delay(700); // lists that fill in after the page loads
             if (_run is null) await FindChaptersAsync(quiet: true);
         };
-        core.NavigationCompleted += OnNavCompleted;
-        core.DOMContentLoaded += OnDomLoaded;
-        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
-        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-        core.WebResourceResponseReceived += OnResponse;
-        // pictures come from the site every time (and so can be read as they arrive)
-        await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
-        await core.CallDevToolsProtocolMethodAsync("Network.setCacheDisabled", "{\"cacheDisabled\":true}");
-        // the browser's own copy of what a page loaded can be read (Page.getResourceContent) once this is on
-        await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
         _webReady = true;
+    }
+
+    /// <summary>A private page; all the private pages of the app's browser share one session while any is open.</summary>
+    private static CoreWebView2ControllerOptions PrivateOptions(CoreWebView2Environment env)
+    {
+        var options = env.CreateCoreWebView2ControllerOptions();
+        options.IsInPrivateModeEnabled = true;
+        return options;
     }
 
     private static bool SameSite(string? a, string? b) =>
@@ -233,7 +258,12 @@ public partial class PullWindow : Window
     private void Go(string text)
     {
         var t = text.Trim();
-        if (t.Length == 0 || !_webReady) return;
+        if (t.Length == 0) return;
+        if (!_webReady)
+        {
+            _ = GoWhenReadyAsync(t); // the browser is still starting: once it has
+            return;
+        }
         if (!t.Contains("://", StringComparison.Ordinal)) t = "https://" + t;
         if (!Uri.TryCreate(t, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
         {
@@ -244,6 +274,13 @@ public partial class PullWindow : Window
         Web.Visibility = Visibility.Visible;
         Address.Text = u.AbsoluteUri;
         Web.CoreWebView2.Navigate(u.AbsoluteUri);
+    }
+
+    private async Task GoWhenReadyAsync(string text)
+    {
+        try { await EnsureWebAsync(); }
+        catch (Exception e) when (e is COMException or InvalidOperationException or WebView2RuntimeNotFoundException) { return; } // Start says so
+        if (_webReady && !_closed) Go(text);
     }
 
     private void UpdateNav()
@@ -276,57 +313,26 @@ public partial class PullWindow : Window
         Message.Visibility = Visibility.Visible;
     }
 
-    private async Task<string?> Script(string js)
-    {
-        if (!_webReady) return null;
-        var raw = await Web.CoreWebView2.ExecuteScriptAsync(js);
-        // the scripts return JSON.stringify(...): the result is that string, JSON-encoded once more
-        try { return JsonSerializer.Deserialize<string>(raw); }
-        catch (JsonException) { return null; }
-    }
-
     // ---- finding the chapters ---------------------------------------------------------------------------
-
-    private const string LinksScript = """
-        (() => {
-          const links = [];
-          for (const a of document.querySelectorAll('a[href]')) {
-            const t = (a.innerText || a.textContent || a.getAttribute('title') || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-            links.push({ href: a.href, text: t.slice(0, 300) });
-          }
-          const meta = n => { const m = document.querySelector('meta[property="' + n + '"], meta[name="' + n + '"]'); return m ? m.content : null; };
-          const covers = [...document.images].filter(i => i.complete && i.naturalWidth >= 150 && i.naturalHeight / i.naturalWidth > 1.15 && i.naturalHeight / i.naturalWidth < 1.9)
-            .sort((x, y) => y.naturalWidth * y.naturalHeight - x.naturalWidth * x.naturalHeight).slice(0, 6).map(i => i.currentSrc || i.src);
-          return JSON.stringify({ url: location.href, title: document.title, ogTitle: meta('og:title'), ogImage: meta('og:image'), covers: covers, links: links });
-        })()
-        """;
-
-    private sealed record ScanLink([property: JsonPropertyName("href")] string Href, [property: JsonPropertyName("text")] string? Text);
-    private sealed record Scan(
-        [property: JsonPropertyName("url")] string Url,
-        [property: JsonPropertyName("title")] string? Title,
-        [property: JsonPropertyName("ogTitle")] string? OgTitle,
-        [property: JsonPropertyName("ogImage")] string? OgImage,
-        [property: JsonPropertyName("covers")] List<string>? Covers,
-        [property: JsonPropertyName("links")] List<ScanLink>? Links);
 
     private void Find_Click(object sender, RoutedEventArgs e) => _ = FindChaptersAsync(quiet: false);
 
     /// <summary>Lists the chapter links of the page shown. A page with one or no chapter link (a chapter's own page) leaves the list as it is.</summary>
     private async Task FindChaptersAsync(bool quiet)
     {
-        if (_run is not null) return;
-        Scan? scan;
-        try { scan = await Script(LinksScript) is { } json ? JsonSerializer.Deserialize<Scan>(json) : null; }
-        catch (Exception e) when (e is JsonException or COMException or InvalidOperationException) { scan = null; }
+        if (_run is not null || _main is null) return;
+        SeriesPage.Scan? scan;
+        try { scan = SeriesPage.Parse(await _main.Script(SeriesPage.Script)); }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { scan = null; }
         if (scan is null) return;
-        var found = ChapterLinks.Find(scan.Url, (scan.Links ?? []).Select(l => new PageLink(l.Href, l.Text ?? "")));
+        var found = scan.Chapters();
         if (found.Count < 2 && _items.Count > 0)
         {
             if (!quiet) FoundText.Text = "This page links to no chapter list; the list below is from the series' page.";
             return;
         }
         _seriesUrl = found.Count >= 2 ? scan.Url : null;
+        _siteStatus = found.Count >= 2 ? scan.State : null;
         _coverUrl = scan.OgImage;
         _coverCandidates = scan.Covers ?? [];
         var known = _comicId is { } id ? Lib.Chapters.Known(id) : (Urls: new HashSet<string>(), Numbers: new HashSet<double>());
@@ -336,22 +342,39 @@ public partial class PullWindow : Window
         foreach (var c in found)
         {
             var key = ChapterLinks.Key(new Uri(c.Url));
-            var isNew = !known.Urls.Contains(key) && (c.Number is not { } n || !known.Numbers.Contains(n));
+            var isNew = SeriesPage.IsNew(c, known);
             var old = was.GetValueOrDefault(key);
             var state = old is { State: "saved" or "failed" } ? old.State : _comicId is null ? "" : isNew ? "new" : "have";
             _items.Add(new PullItem { Chapter = c, IsNew = isNew, Picked = old?.Picked ?? (_comicId is not null && isNew), State = state, Why = old?.Why ?? "" });
         }
         if (!_nameTouched && _comicId is null && found.Count >= 2) SetName(SeriesName(scan));
+        var fresh = _items.Count(i => i.IsNew);
         FoundText.Text = found.Count == 0
             ? "No chapter links here. Open the series' page: the one that lists its chapters."
             : _comicId is null
                 ? $"{found.Count} chapters. Tick the ones to get."
-                : $"{found.Count} chapters, {_items.Count(i => i.IsNew)} of them new.";
+                : $"{found.Count} chapters, {fresh} of them new.";
+        // the comic's own series page: that was a look for its new chapters (and at the state it gives)
+        if (_comicId is { } cid && found.Count >= 2 && Lib.Catalogs.Get(cid) is { SourceUrl: { Length: > 0 } source } && SameSeries(source, scan.Url))
+        {
+            Lib.Catalogs.SetCheck(cid, fresh, null, scan.State);
+            ChapterChecker.Notify(cid);
+        }
         UpdateButtons();
+        if (_autoGet && found.Count >= 2)
+        {
+            _autoGet = false;
+            if (_items.Any(i => i.Picked) && GetBtn.IsEnabled) _ = RunAsync();
+            else FoundText.Text = $"{found.Count} chapters, none of them new: nothing to get.";
+        }
     }
 
+    private static bool SameSeries(string a, string b) =>
+        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b, UriKind.Absolute, out var y)
+        && string.Equals(ChapterLinks.Key(x), ChapterLinks.Key(y), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A series' name from the page's title: its first part ("Name - Site" → "Name").</summary>
-    private static string SeriesName(Scan s)
+    private static string SeriesName(SeriesPage.Scan s)
     {
         var t = (s.OgTitle is { Length: > 0 } o ? o : s.Title ?? "").Trim();
         foreach (var sep in new[] { " | ", " - ", " – ", " — ", " :: ", " · " })
@@ -398,7 +421,7 @@ public partial class PullWindow : Window
         {
             GetBtn.Content = "Stop";
             GetBtn.IsEnabled = true;
-            Ui.SetIcon(GetBtn, "");
+            Ui.SetIcon(GetBtn, "");
         }
         else
         {
@@ -408,7 +431,31 @@ public partial class PullWindow : Window
         }
         Address.IsEnabled = _run is null;
         List.IsEnabled = _run is null;
+        LanesChoice.IsEnabled = _run is null;
         UpdateNav();
+    }
+
+    // ---- how many at once ---------------------------------------------------------------------------------
+
+    /// <summary>Chapters got at once (1 to 4; 4 at first), as last picked.</summary>
+    private static int LanesWanted
+    {
+        get => int.TryParse(Prefs.Get("pull.lanes"), out var n) ? Math.Clamp(n, 1, MaxLanes) : MaxLanes;
+        set => Prefs.Set("pull.lanes", Math.Clamp(value, 1, MaxLanes).ToString());
+    }
+
+    private void SetLanesChoice(int n)
+    {
+        Lanes1.IsChecked = n == 1;
+        Lanes2.IsChecked = n == 2;
+        Lanes3.IsChecked = n == 3;
+        Lanes4.IsChecked = n == 4;
+    }
+
+    private void Lanes_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string t } && int.TryParse(t, out var n)) LanesWanted = n;
+        SetLanesChoice(LanesWanted);
     }
 
     // ---- the comic and its folder -------------------------------------------------------------------------
@@ -425,6 +472,8 @@ public partial class PullWindow : Window
     private void SeriesBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (!_settingName) _nameTouched = true;
+        var name = SeriesBox.Text.Trim();
+        Title = name.Length > 0 ? $"{name} — Chapters from a web page" : "Chapters from a web page — BasicMedia";
         UpdateFolder();
         UpdateNote();
         UpdateButtons();
@@ -474,7 +523,7 @@ public partial class PullWindow : Window
     {
         var picked = _items.Where(i => i.Picked).ToList();
         var series = SeriesBox.Text.Trim();
-        if (picked.Count == 0 || series.Length == 0 || !_webReady) return;
+        if (picked.Count == 0 || series.Length == 0 || _main is null || _run is not null) return;
         var profile = ShellVM.Instance.Profile?.Id ?? 0;
         try { Directory.CreateDirectory(_folder); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -485,7 +534,11 @@ public partial class PullWindow : Window
         var comicId = _comicId ??= ComicTools.FindOrCreate(profile, series);
         var comic = Lib.Catalogs.Get(comicId);
         if (comic is null) return;
-        if (_seriesUrl is not null) Lib.Catalogs.Set(comicId, "source_url", _seriesUrl);
+        if (_seriesUrl is not null)
+        {
+            Lib.Catalogs.Set(comicId, "source_url", _seriesUrl);
+            Lib.Catalogs.SetCheck(comicId, _items.Count(i => i.IsNew), null, _siteStatus);
+        }
         if (string.IsNullOrEmpty(comic.ComicFolder)) Lib.Catalogs.Set(comicId, "comic_folder", _folder);
         SeriesBox.IsReadOnly = true;
         NewBtn.Visibility = Visibility.Visible;
@@ -494,81 +547,110 @@ public partial class PullWindow : Window
 
         _run = new CancellationTokenSource();
         var ct = _run.Token;
+        _autoGet = false;
         UpdateButtons();
         Bar.Value = 0;
         Bar.Visibility = Visibility.Visible;
         OpenBtn.Visibility = Visibility.Collapsed;
         foreach (var i in picked) i.Why = "";
-        Log($"run: {picked.Count} chapters; ads {(BlockAds ? "blocked" : "not blocked")}; browser {_env?.BrowserVersionString}");
-        int saved = 0, failed = 0, streak = 0;
+        var want = Math.Min(LanesWanted, picked.Count);
+        if (want > 1) StatusText.Text = $"Opening {want} pages…";
+        var lanes = await OpenLanesAsync(want);
+        var n = lanes.Count;
+        Log($"run: {picked.Count} chapters, {n} at once; ads {(PullLane.BlockAds ? "blocked" : "not blocked")}; browser {_env?.BrowserVersionString}");
+        var others = _items.Select(i => ChapterLinks.Key(new Uri(i.Url))).ToHashSet();
+        var queue = new Queue<PullItem>(picked);
+        int saved = 0, failed = 0, streak = 0, done = 0;
         var stopped = false;
+        var coverBusy = hadCover;
         string? final = null; // what the status line ends with, when not the summary
-        try
+
+        void Overall()
         {
-            for (var k = 0; k < picked.Count; k++)
+            if (n > 1) StatusText.Text = $"{done} of {picked.Count} done: {saved} saved{(failed > 0 ? $", {failed} failed" : "")} · {n} at once";
+        }
+
+        void Halt(string why)
+        {
+            final ??= why;
+            stopped = true;
+            _run?.Cancel();
+        }
+
+        // each lane takes the next ticked chapter until none is left
+        async Task LaneAsync(PullLane lane)
+        {
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var item = picked[k];
-                item.State = "…";
-                List.ScrollIntoView(item);
-                var head = $"{item.Label} · {k + 1} of {picked.Count}";
-                StatusText.Text = head;
-                _runSite = Uri.TryCreate(item.Url, UriKind.Absolute, out var u) ? AdBlockList.SiteOf(u.Host) : null;
-                Outcome outcome;
-                try { outcome = await CaptureAsync(item, comicId, series, say => StatusText.Text = $"{head}: {say}", ct); }
-                finally { _holdPage = false; }
-                Log($"chapter {k + 1} of {picked.Count} (number {ChapterNames.Format(item.Chapter.Number)}): {(outcome.Saved ? "saved" : "not saved")}, {outcome.Note} | {outcome.Log}");
-                item.Why = outcome.Note;
-                if (outcome.Saved)
+                while (!ct.IsCancellationRequested && queue.TryDequeue(out var item))
                 {
-                    saved++;
-                    streak = 0;
-                    item.State = "saved";
-                    item.Picked = false;
-                    if (!hadCover) hadCover = await ComicTools.CoverFromFirstPageAsync(comicId);
-                    ReaderWindow.NotifyChanged(comicId);
-                }
-                else
-                {
-                    failed++;
-                    item.State = "failed";
-                    StatusText.Text = $"{item.Label}: {outcome.Note}";
-                    if (outcome.Halt is { } halt)
+                    var k = picked.IndexOf(item);
+                    item.State = "…";
+                    List.ScrollIntoView(item);
+                    var head = $"{item.Label} · {k + 1} of {picked.Count}";
+                    Action<string> say = n > 1 ? s => Say(lane, $"{item.Label}: {s}") : s => StatusText.Text = $"{head}: {s}";
+                    if (n > 1) Say(lane, $"{item.Label}…");
+                    else StatusText.Text = head;
+                    PullLane.Outcome outcome;
+                    try { outcome = await lane.CaptureAsync(item, comicId, series, _folder, others, say, ct); }
+                    finally { lane.Release(); }
+                    Log($"lane {lane.Number}: chapter {k + 1} of {picked.Count} (number {ChapterNames.Format(item.Chapter.Number)}): " +
+                        $"{(outcome.Saved ? "saved" : "not saved")}, {outcome.Note} | {outcome.Log}");
+                    item.Why = outcome.Note;
+                    done++;
+                    if (outcome.Saved)
                     {
-                        final = halt;
-                        stopped = true;
-                        break;
+                        saved++;
+                        streak = 0;
+                        item.State = "saved";
+                        item.Picked = false;
+                        if (!coverBusy)
+                        {
+                            coverBusy = true; // one lane at a time
+                            coverBusy = await ComicTools.CoverFromFirstPageAsync(comicId);
+                        }
+                        ReaderWindow.NotifyChanged(comicId);
                     }
-                    if (++streak >= 3)
+                    else
                     {
-                        final = $"Three chapters in a row couldn't be saved (the last: {outcome.Note}). If the site asks you to do something " +
-                                "(sign in, confirm, pass a check), do it in the page, then try again. If its pictures don't show with ads blocked, untick Block ads.";
-                        stopped = true;
-                        break;
+                        failed++;
+                        item.State = "failed";
+                        if (n == 1) StatusText.Text = $"{item.Label}: {outcome.Note}";
+                        if (outcome.Halt is { } halt) { Halt(halt); break; }
+                        if (++streak >= 3)
+                        {
+                            Halt($"Three chapters in a row couldn't be saved (the last: {outcome.Note}). If the site asks you to do something " +
+                                 "(sign in, confirm, pass a check), do it in the page, then try again. If its pictures don't show with ads blocked, untick Block ads.");
+                            break;
+                        }
                     }
+                    Bar.Value = (double)done / picked.Count;
+                    Overall();
+                    if (n > 1) Say(lane, $"{item.Label}: {(outcome.Saved ? "saved" : "not saved")}");
+                    if (queue.Count > 0) await Task.Delay(Pause, ct);
                 }
-                Bar.Value = (k + 1.0) / picked.Count;
-                if (k + 1 < picked.Count) await Task.Delay(Pause, ct);
+            }
+            catch (OperationCanceledException) { stopped = true; }
+            catch (Exception) when (_closed) { stopped = true; } // the browser went with the window
+            catch (Exception ex)
+            {
+                App.Log(ex);
+                Halt($"That stopped: {ex.Message}");
             }
         }
-        catch (OperationCanceledException) { stopped = true; }
-        catch (Exception) when (_closed) { stopped = true; } // the browser went with the window
-        catch (Exception ex)
-        {
-            App.Log(ex);
-            final = $"That stopped: {ex.Message}";
-            stopped = true;
-        }
+
+        try { await Task.WhenAll(lanes.Select(LaneAsync)); }
         finally
         {
             _run.Dispose();
             _run = null;
-            _runSite = null;
-            _holdPage = false;
-            _images.Clear();
+            CloseLanes();
+            _main.Images.Clear();
             UpdateButtons();
         }
         foreach (var i in picked.Where(i => i.State == "…")) i.State = "";
+        Lib.Catalogs.SetNewChapters(comicId, _items.Count(i => i.IsNew && i.State != "saved"));
+        ChapterChecker.Notify(comicId);
         var summary = $"Saved {saved} {(saved == 1 ? "chapter" : "chapters")}{(failed > 0 ? $", {failed} failed" : "")}";
         Log($"run end: {summary.ToLowerInvariant()}{(stopped ? ", stopped" : "")}");
         if (_closed)
@@ -582,12 +664,15 @@ public partial class PullWindow : Window
         if (_seriesUrl is not null && Web.CoreWebView2.Source != _seriesUrl) Web.CoreWebView2.Navigate(_seriesUrl);
     }
 
+    private static void Log(string line) => PullLane.Log(line);
+
     /// <summary>The cover from the series page: its og:image, else its largest portrait picture (as the browser received them).</summary>
     private bool CoverFromPage(long comicId)
     {
+        if (_main is null) return false;
         foreach (var url in new[] { _coverUrl }.Concat(_coverCandidates))
         {
-            if (url is null || _images.Get(url) is not { } bytes || ComicTools.CoverJpeg(bytes) is not { } jpeg) continue;
+            if (url is null || _main.Images.Get(url) is not { } bytes || ComicTools.CoverJpeg(bytes) is not { } jpeg) continue;
             var img = Lib.Catalogs.AddImageBytes(comicId, jpeg.Jpeg, "cover.jpg", jpeg.W, jpeg.H);
             Lib.Catalogs.Set(comicId, "cover_path", img.Path);
             return true;
@@ -595,91 +680,128 @@ public partial class PullWindow : Window
         return false;
     }
 
-    /// <summary>Received pictures by address, the oldest let go past a size limit.</summary>
-    private sealed class ImageCache(long max)
+    // ---- several at once: a page for each, full size, shown one at a time by its tab ---------------------------------
+
+    /// <summary>
+    /// The window's page and, for <paramref name="n"/> of 2 to 4, pages beside it (fewer if one can't start). They lie
+    /// one over the other at full size, so each page lays out as it does alone and the pictures it asks for are the
+    /// ones it would ask for alone; the tabs above bring one to the front. All are drawn all along.
+    /// </summary>
+    private async Task<List<PullLane>> OpenLanesAsync(int n)
     {
-        private readonly Dictionary<string, byte[]> _map = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, string> _redirects = new(StringComparer.Ordinal);
-        private readonly Queue<string> _order = new();
-        private long _bytes;
-
-        public void Put(string url, byte[] data)
+        var lanes = new List<PullLane> { _main! };
+        _main!.InRun = true;
+        for (var i = 2; i <= n && _env is not null && !_closed; i++)
         {
-            if (_map.TryGetValue(url, out var old)) _bytes -= old.Length;
-            else _order.Enqueue(url);
-            _map[url] = data;
-            _bytes += data.Length;
-            while (_bytes > max && _order.TryDequeue(out var first))
-                if (_map.Remove(first, out var d)) _bytes -= d.Length;
-        }
-
-        public void Redirect(string from, string to) => _redirects[from] = to;
-
-        public byte[]? Get(string url)
-        {
-            url = Strip(url);
-            for (var hop = 0; hop < 6; hop++)
+            var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.White };
+            LanesHost.Children.Add(web);
+            try
             {
-                if (_map.TryGetValue(url, out var d)) return d;
-                if (!_redirects.TryGetValue(url, out var next)) return null;
-                url = next;
+                await web.EnsureCoreWebView2Async(_env, PrivateOptions(_env));
+                var lane = await PullLane.AttachAsync(i, web, _env, main: false);
+                lane.InRun = true;
+                web.CoreWebView2.SourceChanged += (_, _) => { if (_shown == lane) ShowAddress(lane); };
+                _extra.Add(lane);
+                lanes.Add(lane);
             }
-            return null;
-        }
-
-        public void Clear()
-        {
-            _map.Clear();
-            _redirects.Clear();
-            _order.Clear();
-            _bytes = 0;
-        }
-    }
-
-    // ---- blocking (as in the player) -----------------------------------------------------------------------
-
-    /// <summary>The window's own "Block ads" switch (at first as ad blocking is in Settings).</summary>
-    private static bool BlockAds => Prefs.Flag("pull.adblock", AdBlocker.Enabled);
-
-    private void OnResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
-    {
-        // pictures are what's saved: never blocked (a list naming a picture host would leave chapters empty)
-        if (!BlockAds || e.ResourceContext is CoreWebView2WebResourceContext.Image || !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var u)) return;
-        if (AdBlocker.List.Match(u.Host) is null) return;
-        // a list may name a whole site: never the site being read itself
-        if (Uri.TryCreate(Web.CoreWebView2.Source, UriKind.Absolute, out var page) && AdBlockList.SiteOf(page.Host) == AdBlockList.SiteOf(u.Host)) return;
-        e.Response = e.ResourceContext == CoreWebView2WebResourceContext.Script
-            ? _env!.CreateWebResourceResponse(null, 200, "OK", "Content-Type: application/javascript")
-            : _env!.CreateWebResourceResponse(null, 403, "Blocked", "");
-    }
-
-    private void ApplyAdFilters()
-    {
-        if (_env is null) return;
-        var core = Web.CoreWebView2;
-        foreach (var f in _adFilters)
-            core.RemoveWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-        _adFilters.Clear();
-        if (!BlockAds) return;
-        var list = AdBlocker.List;
-        if (list.Count > MaxDomainFilters) _adFilters.Add("*");
-        else
-            foreach (var d in list.Domains)
+            catch (Exception e) when (e is COMException or InvalidOperationException or ArgumentException or WebView2RuntimeNotFoundException)
             {
-                _adFilters.Add($"*://{d}/*");
-                _adFilters.Add($"*://*.{d}/*");
+                App.Log(e);
+                LanesHost.Children.Remove(web);
+                web.Dispose();
+                break;
             }
-        foreach (var f in _adFilters)
-            core.AddWebResourceRequestedFilter(f, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        }
+        if (lanes.Count > 1)
+        {
+            foreach (var lane in lanes)
+            {
+                var text = new TextBlock { Text = $"{lane.Number}", TextTrimming = TextTrimming.CharacterEllipsis };
+                var tab = new ToggleButton { Content = text, Margin = new Thickness(0, 0, 6, 0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+                tab.SetResourceReference(StyleProperty, "Chip");
+                tab.ToolTip = "Show this page (answer a notice in it, say)";
+                var l = lane;
+                tab.Click += (_, _) => ShowLane(l, focus: true);
+                lane.Caption = text;
+                lane.WaitingChanged += () => OnWaiting(l);
+                LaneTabs.Children.Add(tab);
+                _tabs.Add((lane, tab));
+            }
+            LaneTabs.Columns = lanes.Count;
+            LaneStrip.Visibility = Visibility.Visible;
+            ShowLane(_main, focus: false);
+        }
+        return lanes;
     }
 
-    private void OnBlockListChanged() => Dispatcher.BeginInvoke(ApplyAdFilters);
+    private void CloseLanes()
+    {
+        _main!.InRun = false;
+        _main.Release();
+        foreach (var l in _extra)
+        {
+            l.InRun = false;
+            l.Dispose();
+            try { l.Web.Dispose(); }
+            catch (Exception e) when (e is COMException or InvalidOperationException) { }
+            LanesHost.Children.Remove(l.Web);
+        }
+        _extra.Clear();
+        foreach (var (lane, _) in _tabs) lane.Caption = null;
+        _tabs.Clear();
+        LaneTabs.Children.Clear();
+        LaneStrip.Visibility = Visibility.Collapsed;
+        ShowLane(_main, focus: false);
+    }
+
+    private void ShowAddress(PullLane lane)
+    {
+        if (Address.IsKeyboardFocusWithin || lane.Web.CoreWebView2 is not { } core) return;
+        Address.Text = core.Source == "about:blank" ? "" : core.Source;
+    }
+
+    /// <summary>A lane's line on its tab.</summary>
+    private static void Say(PullLane lane, string text)
+    {
+        if (lane.Caption is { } c) c.Text = $"{lane.Number} · {text}";
+    }
+
+    /// <summary>Brings a lane's page to the front (its window over the others'), and ticks its tab.</summary>
+    private void ShowLane(PullLane lane, bool focus)
+    {
+        if (lane.Web.Handle != IntPtr.Zero)
+            SetWindowPos(lane.Web.Handle, IntPtr.Zero, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+        _shown = lane;
+        ShowAddress(lane);
+        foreach (var (l, tab) in _tabs)
+        {
+            tab.IsChecked = l == lane;
+            if (l.Waiting) tab.SetResourceReference(ForegroundProperty, "B.Warn");
+            else tab.ClearValue(ForegroundProperty);
+        }
+        if (focus) lane.Web.Focus();
+    }
+
+    /// <summary>A lane waits for the user (something covers its page): its tab says so, and its page comes to the front unless the one shown waits too.</summary>
+    private void OnWaiting(PullLane lane)
+    {
+        var shown = _tabs.FirstOrDefault(t => t.Tab.IsChecked == true).Lane;
+        ShowLane(lane.Waiting && shown is not { Waiting: true } ? lane : shown ?? lane, focus: false);
+    }
+
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    // ---- blocking ads -----------------------------------------------------------------------------------------
 
     /// <summary>Ads blocked or not, here; the page is loaded again to show the difference.</summary>
     private void Ads_Click(object sender, RoutedEventArgs e)
     {
         Prefs.Set("pull.adblock", AdsBtn.IsChecked == true);
-        ApplyAdFilters();
+        _main?.ApplyAdFilters();
+        foreach (var l in _extra) l.ApplyAdFilters();
         if (_webReady && _run is null && Web.Visibility == Visibility.Visible && Web.CoreWebView2.Source is { } src && src != "about:blank") Web.CoreWebView2.Reload();
     }
 
@@ -689,15 +811,20 @@ public partial class PullWindow : Window
     internal int DevFound => _items.Count;
     internal void DevPickAll() { foreach (var i in _items) i.Picked = true; UpdateButtons(); }
     internal Task DevRunAsync() => RunAsync();
+    internal static void DevLanes(int n) => LanesWanted = n;
+    internal bool DevRunning => _run is not null;
     internal string DevStatus => $"{FoundText.Text} | {StatusText.Text} | folder set: {!string.IsNullOrEmpty(_folder)}";
     internal IEnumerable<string> DevRows => _items.Select(i => $"{i.Label}: {i.State} ({i.Why})");
     internal long? DevComic => _comicId;
 
-    internal async Task<string> DevCaptureAsync(string file)
+    /// <summary>The window as shown, with the page in front (each lane's page, with <paramref name="lane"/>).</summary>
+    internal async Task<string> DevCaptureAsync(string file, int lane = 1)
     {
         if (!_webReady) return "fail pull: the web view did not start";
+        var shown = _tabs.Count > 0 ? _tabs.FirstOrDefault(t => t.Lane.Number == lane).Lane ?? _main! : _main!;
+        if (_tabs.Count > 0) ShowLane(shown, focus: false);
         using var page = new MemoryStream();
-        if (Web.Visibility == Visibility.Visible) await Web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
+        if (shown.Web.Visibility == Visibility.Visible) await shown.Web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
         var root = (FrameworkElement)Content;
         int w = (int)Math.Ceiling(root.ActualWidth), h = (int)Math.Ceiling(root.ActualHeight);
         var chrome = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
@@ -711,8 +838,8 @@ public partial class PullWindow : Window
             {
                 page.Position = 0;
                 var img = BitmapFrame.Create(page, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                var at = Web.TranslatePoint(new Point(0, 0), root);
-                dc.DrawImage(img, new Rect(at.X, at.Y, Web.ActualWidth, Web.ActualHeight));
+                var at = shown.Web.TranslatePoint(new Point(0, 0), root);
+                dc.DrawImage(img, new Rect(at.X, at.Y, shown.Web.ActualWidth, shown.Web.ActualHeight));
             }
         }
         var final = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
