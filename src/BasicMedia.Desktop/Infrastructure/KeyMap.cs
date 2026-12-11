@@ -67,6 +67,7 @@ public static class KeyMap
         new("rd.fit", Reader, "Fit the pages to the window (and back)", "Ctrl+D0"),
         new("rd.chapters", Reader, "Show or hide the chapters", "Ctrl+L"),
         new("rd.auto", Reader, "Scroll by itself (on / off)", "A"),
+        new("rd.dim", Reader, "Dimmer pages (a step each press, then back to full)", "B"),
         new("rd.down", Reader, "Down a screen (at the end of a chapter, the next one)", "Space"),
         new("rd.up", Reader, "Up a screen", "Shift+Space"),
 

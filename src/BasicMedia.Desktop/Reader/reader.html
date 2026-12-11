@@ -22,6 +22,10 @@
           border-radius: 10px; padding: 8px 14px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; }
   #hint.on { opacity: 1; }
   #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #a1a1aa; }
+  /* fullscreen hides the window's bar: which page, in a corner */
+  #count { position: fixed; right: 14px; bottom: 12px; display: none; font-size: 12px; color: #c4c4cc; background: rgba(11, 11, 13, .6);
+           border-radius: 8px; padding: 3px 9px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  body.fs #count { display: block; }
 </style>
 </head>
 <body>
@@ -29,6 +33,7 @@
 <div id="strip"></div>
 <div id="end" class="bar"></div>
 <div id="hint"></div>
+<div id="count"></div>
 <div id="empty">Nothing to show</div>
 <script>
 'use strict';
@@ -41,6 +46,7 @@ const strip = document.getElementById('strip');
 const topBar = document.getElementById('top');
 const endBar = document.getElementById('end');
 const hint = document.getElementById('hint');
+const countEl = document.getElementById('count');
 const TOP_H = 150, END_H = 260;
 
 let chapter = null;   // { id, title, pages: [{src, w, h}], hasPrev, hasNext, prevTitle, nextTitle }
@@ -51,6 +57,9 @@ let widthPref = 800;  // CSS pixels; 0 = the window's width
 let bound = new Map(); // keys the app handles: "c|s|a|code" → its action
 let ended = false, lastPost = 0, posTimer = 0, loadSeq = 0;
 let auto = false, autoSpeed = 1, autoLast = 0;
+let ticking = false;  // one scrolling loop at a time
+let autoNext = 0;     // the countdown to the next chapter, at the end of one while scrolling by itself
+let fs = false;       // fullscreen: the page counter shows
 let observer = null;
 
 function keyId(ctrl, shift, alt, code) { return (ctrl ? 'c' : '') + '|' + (shift ? 's' : '') + '|' + (alt ? 'a' : '') + '|' + code; }
@@ -148,7 +157,9 @@ function load(m) {
   const seq = ++loadSeq;
   chapter = m.chapter;
   ended = false;
+  stopCountdown();
   if (typeof m.width === 'number') widthPref = m.width;
+  if (typeof m.dim === 'number') setDim(m.dim, m.warm);
   if (m.accent) document.documentElement.style.setProperty('--accent', m.accent);
   if (m.keys) setKeys(m.keys);
   if (observer) observer.disconnect();
@@ -171,6 +182,22 @@ function load(m) {
   }, { rootMargin: '200% 0px 300% 0px' });
   for (const el of els) observer.observe(el);
   setTimeout(() => report(true), 50);
+  updateCount();
+  if (m.note) showHint(m.note, 2600);
+}
+
+// ---- dimmer pages, and a warmer tint ----
+function setDim(level, warm) {
+  const f = [];
+  if (level > 0 && level < 0.995) f.push('brightness(' + level + ')');
+  if (warm) f.push('sepia(.3)');
+  strip.style.filter = f.join(' ');
+}
+
+// ---- fullscreen: which page, in a corner ----
+function updateCount() {
+  if (!fs || !chapter) return;
+  countEl.textContent = chapter.pages.length ? (where().page + 1) + ' / ' + chapter.pages.length : '';
 }
 
 // a page comes near the view: the picture replaces its placeholder, in the same box
@@ -251,28 +278,61 @@ function page(dir) {
   window.scrollTo({ top: pageTarget, behavior: 'smooth' });
 }
 
-// ---- scrolling by itself ----
+// ---- scrolling by itself; at the end of a chapter it goes on to the next one after a short countdown ----
 function setAuto(on, speed) {
+  const was = auto;
   auto = on;
   if (typeof speed === 'number') autoSpeed = speed;
   autoLast = 0;
-  if (auto) requestAnimationFrame(tick);
-  showHint(auto ? 'Scrolling by itself · ↑ ↓ for speed · ' + autoSpeed.toFixed(1) + '×' : 'Auto-scroll off');
+  if (!auto) stopCountdown();
+  if (auto && !ticking && !autoNext) { ticking = true; requestAnimationFrame(tick); }
+  // said when it changes (a chapter going on while it scrolls says nothing)
+  if (was !== on) showHint(auto ? 'Scrolling by itself · ↑ ↓ for speed · ' + autoSpeed.toFixed(1) + '×' : 'Auto-scroll off');
 }
 
 function tick(t) {
-  if (!auto) return;
+  if (!auto) { ticking = false; return; }
   if (autoLast) {
     const dt = Math.min(0.1, (t - autoLast) / 1000);
     window.scrollBy(0, 90 * autoSpeed * dt);
-    if (atEnd()) { auto = false; post({ type: 'auto', on: false }); showHint('End of the chapter'); return; }
+    if (atEnd()) {
+      ticking = false;
+      if (chapter && chapter.hasNext) countdown();
+      else { auto = false; post({ type: 'auto', on: false }); showHint('That was the last chapter here', 2200); }
+      return;
+    }
   }
   autoLast = t;
   requestAnimationFrame(tick);
 }
 
+function countdown() {
+  stopCountdown();
+  let n = 3;
+  const say = () => showHint('Next chapter in ' + n + ' s · scroll up or press ' + (autoKey() || 'the auto-scroll key') + ' to stay', 1300);
+  say();
+  autoNext = setInterval(() => {
+    if (!auto) { stopCountdown(); return; }
+    if (--n <= 0) { stopCountdown(); post({ type: 'next' }); return; }
+    say();
+  }, 1000);
+}
+
+function stopCountdown() {
+  if (autoNext) { clearInterval(autoNext); autoNext = 0; }
+}
+
+// the key that turns scrolling by itself off, as the person set it (a letter, mostly)
+function autoKey() {
+  for (const [k, id] of bound) if (id === 'rd.auto') {
+    const code = k.split('|')[3] || '';
+    return code.startsWith('Key') ? code.slice(3) : code.startsWith('Digit') ? code.slice(5) : code;
+  }
+  return '';
+}
+
 // ---- input ----
-window.addEventListener('scroll', () => report(false), { passive: true });
+window.addEventListener('scroll', () => { report(false); if (fs) updateCount(); }, { passive: true });
 window.addEventListener('resize', () => { const keep = where(); layout(keep); });
 matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)').addEventListener('change', () => { const keep = where(); layout(keep); });
 
@@ -307,7 +367,7 @@ window.addEventListener('keydown', e => {
 }, true);
 
 window.addEventListener('wheel', e => {
-  if (!e.ctrlKey) { if (auto && e.deltaY < 0) { auto = false; post({ type: 'auto', on: false }); showHint('Auto-scroll off'); } return; }
+  if (!e.ctrlKey) { if (auto && e.deltaY < 0) { setAuto(false); post({ type: 'auto', on: false }); } return; }
   e.preventDefault();
   const vw = document.documentElement.clientWidth;
   const cur = widthPref > 0 ? Math.min(widthPref, vw) : vw;
@@ -333,6 +393,8 @@ if (host) host.addEventListener('message', ev => {
   else if (m.type === 'goto') goTo(m);
   else if (m.type === 'page') page(m.dir > 0 ? 1 : -1);
   else if (m.type === 'where') post({ type: 'pos', id: chapter ? chapter.id : 0, page: where().page, offset: where().offset, final: true });
+  else if (m.type === 'dim') { setDim(m.level, m.warm); if (m.say) showHint(m.say); }
+  else if (m.type === 'fs') { fs = !!m.on; document.body.classList.toggle('fs', fs); updateCount(); }
 });
 window.__bmTops = () => tops.slice();
 // for dev checks: gaps between pages, edges off whole device pixels, where reading is
@@ -350,7 +412,9 @@ window.__bmProbe = () => {
     if (els[i].tagName === 'IMG') loaded++;
   }
   return { dpr: dpr, col: colW, pages: els.length, loaded: loaded, gaps: gaps, offPixel: frac, worst: Math.round(worst * 1000) / 1000,
-           where: where(), scroll: sy, height: document.body.scrollHeight, stripTop: stripTop, stripH: stripH, view: window.innerHeight };
+           where: where(), scroll: sy, height: document.body.scrollHeight, stripTop: stripTop, stripH: stripH, view: window.innerHeight,
+           auto: auto, ticking: ticking, countdown: !!autoNext, filter: strip.style.filter, fs: fs, count: countEl.textContent,
+           hint: hint.textContent, hintOn: hint.classList.contains('on') };
 };
 post({ type: 'ready' });
 </script>

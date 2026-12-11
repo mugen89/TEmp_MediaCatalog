@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
              xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
-             xmlns:v="clr-namespace:BasicMedia.Desktop.Views">
+             xmlns:v="clr-namespace:BasicMedia.Desktop.Views"
+             PreviewKeyDown="View_KeyDown">
     <UserControl.Resources>
         <v:RowTemplateSelector x:Key="RowSelector" />
 
@@ -70,6 +71,14 @@
                     </Button>
                 </Grid>
                 <Border x:Name="hover" CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource B.Accent}" Opacity="0" IsHitTestVisible="False" />
+                <!-- picked (Read page: Ctrl + click) -->
+                <Border x:Name="sel" CornerRadius="12" BorderThickness="3" BorderBrush="{DynamicResource B.Accent}" Background="#33000000"
+                        Visibility="Collapsed" IsHitTestVisible="False">
+                    <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource B.Accent}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </Border>
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Favorite}" Value="True">
@@ -79,6 +88,9 @@
                 <Trigger SourceName="root" Property="IsMouseOver" Value="True">
                     <Setter TargetName="hover" Property="Opacity" Value="1" />
                 </Trigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="sel" Property="Visibility" Value="Visible" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -140,6 +152,9 @@
                 <Trigger SourceName="bd" Property="IsMouseOver" Value="True">
                     <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.Hover}" />
                 </Trigger>
+                <DataTrigger Binding="{Binding Tile.IsSelected}" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -367,5 +382,24 @@
         </Grid>
 
         <ItemsControl x:Name="List" Grid.Row="1" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" />
+
+        <!-- the Read page: what to do with the picked comics -->
+        <Border Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
+                Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
+                Visibility="{Binding SelectedCount, Converter={StaticResource Vis}}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.45" Color="{DynamicResource C.Shadow}" />
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Margin="6,0,14,0" Foreground="{DynamicResource B.Text}">
+                    <Run Text="{Binding SelectedCount, Mode=OneWay}" /><Run Text=" selected" />
+                </TextBlock>
+                <Button Content="Mark read" c:Ui.Icon="&#xE73E;" Click="ComicsRead_Click" ToolTip="Mark every chapter of the picked comics read" />
+                <Button Content="Mark unread" Style="{StaticResource BtnGhost}" Click="ComicsUnread_Click" Margin="6,0,0,0"
+                        ToolTip="Mark every chapter of the picked comics unread: they start over" />
+                <Button Content="All" Style="{StaticResource BtnGhost}" Click="ComicsAll_Click" Margin="6,0,0,0" ToolTip="Pick every comic shown (Ctrl + A)" />
+                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Click="ComicsClear_Click" Margin="6,0,0,0" />
+            </StackPanel>
+        </Border>
     </Grid>
 </UserControl>

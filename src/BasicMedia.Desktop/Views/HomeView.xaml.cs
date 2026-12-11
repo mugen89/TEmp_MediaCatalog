@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using BasicMedia.Core.Models;
 using BasicMedia.Desktop.Controls;
+using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.ViewModels;
 
 namespace BasicMedia.Desktop.Views;
@@ -103,9 +104,35 @@ public partial class HomeView : UserControl
 
     // ---- input ------------------------------------------------------------------------------------
 
+    /// <summary>A tile opens its page. On the Read page Ctrl + click picks it, Shift + click a run, and any click while some are picked.</summary>
     private void Tile_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: CatalogTileVM t }) _vm?.Open(t);
+        if (sender is not FrameworkElement { DataContext: CatalogTileVM t } || _vm is not { } vm) return;
+        if (vm.IsComics)
+        {
+            var mods = Keyboard.Modifiers;
+            if (mods.HasFlag(ModifierKeys.Shift)) { vm.SelectRange(t); return; }
+            if (mods.HasFlag(ModifierKeys.Control) || vm.SelectedCount > 0) { vm.ToggleTile(t); return; }
+        }
+        vm.Open(t);
+    }
+
+    // ---- the Read page's picked comics ------------------------------------------------------------------
+
+    private void ComicsRead_Click(object sender, RoutedEventArgs e) => _ = _vm?.MarkSelected(true);
+    private void ComicsUnread_Click(object sender, RoutedEventArgs e) => _ = _vm?.MarkSelected(false);
+    private void ComicsAll_Click(object sender, RoutedEventArgs e) => _vm?.SelectAllCommand.Execute(null);
+    private void ComicsClear_Click(object sender, RoutedEventArgs e) => _vm?.ClearSelectionCommand.Execute(null);
+
+    private void View_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_vm is not { IsComics: true } vm || Dialogs.OpenCount > 0) return;
+        if (e.Key == Key.Escape && vm.SelectedCount > 0) { vm.ClearSelectionCommand.Execute(null); e.Handled = true; }
+        else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox && vm.Tiles.Count > 0)
+        {
+            vm.SelectAllCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
     private void Heart_Click(object sender, RoutedEventArgs e)
@@ -165,6 +192,20 @@ public partial class HomeView : UserControl
     {
         if (sender is not FrameworkElement { DataContext: CatalogTileVM t } fe || _vm is not { } vm) return;
         e.Handled = true;
+        var picked = vm.IsComics ? vm.SelectedTiles() : [];
+        if (t.IsSelected && picked.Count > 1)
+        {
+            // the picked comics, together
+            var n = picked.Count;
+            Menus.Show(fe,
+            [
+                Menus.Item($"Mark every chapter of {n} comics read", Glyph.Check, () => _ = vm.MarkSelected(true)),
+                Menus.Item($"Mark every chapter of {n} comics unread", Glyph.Remove, () => _ = vm.MarkSelected(false)),
+                Menus.Sep(),
+                Menus.Item("Clear the selection", null, () => vm.ClearSelectionCommand.Execute(null), gesture: "Esc"),
+            ]);
+            return;
+        }
         Menus.Show(fe,
         [
             vm.IsComics && t.ItemCount > 0 ? Menus.Item("Continue reading", "\uE736", () => vm.ReadComic(t)) : null,
@@ -180,6 +221,10 @@ public partial class HomeView : UserControl
                 Menus.Check("Completed", t.ComicStatus == ComicStates.Completed, () => vm.SetComicState(t, ComicStates.Completed)),
                 Menus.Check("Not said", t.ComicStatus is null, () => vm.SetComicState(t, null)),
             ]) : null,
+            vm.IsComics && t.ItemCount > 0 ? Menus.Sep() : null,
+            vm.IsComics && t.ItemCount > 0 && t.WatchedCount < t.ItemCount ? Menus.Item("Mark every chapter read", Glyph.Check, () => _ = vm.MarkComics([t], true)) : null,
+            vm.IsComics && t.ItemCount > 0 ? Menus.Item("Mark every chapter unread", Glyph.Remove, () => _ = vm.MarkComics([t], false)) : null,
+            vm.IsComics ? Menus.Item(t.IsSelected ? "Unpick" : "Pick (to mark several at once)", "\uE762", () => vm.ToggleTile(t), gesture: "Ctrl+Click") : null,
             Menus.Sep(),
             Menus.Item("Edit…", Glyph.Edit, () => _ = vm.Edit(t)),
             Menus.Sep(),

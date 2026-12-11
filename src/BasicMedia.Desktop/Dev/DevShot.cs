@@ -31,7 +31,8 @@ public static partial class DevShot
                                      "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-save,settings-missing,dump-delete,dump-deleted," +
                                      "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear," +
                                      "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
-                                     "read-home,read-comic,reader,reader-panel,reader-seams";
+                                     "read-home,read-comic,reader,reader-panel,reader-seams," +
+                                     "read-comic-tiles,read-comic-picked,read-comic-marked,read-home-select,read-home-marked,reader-dim,reader-auto";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -59,7 +60,7 @@ public static partial class DevShot
                     if (shot is "player" or "player-queue") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-queue")); continue; }
                     if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
                     if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
-                    if (shot is "reader" or "reader-panel" or "reader-seams") { log.Add(await ReaderShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
+                    if (shot is "reader" or "reader-panel" or "reader-seams" or "reader-dim" or "reader-auto") { log.Add(await ReaderShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot == "pull") { log.Add(await PullShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "check") { log.Add(await CheckShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "getnew") { log.Add(await GetNewShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
@@ -293,7 +294,7 @@ public static partial class DevShot
             or "about-tiles" or "about-open" or "about-list" or "about-table" or "about-uncut" or "about-small" or "about-large" or "about-view-menu"
             => ("catalog-general", shot),
         "web-keys" => ("web", "web-keys"),
-        "read-home" or "read-comic" => ("read", shot),
+        "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked" => ("read", shot),
         "folders-keys" => ("folders", "folders-keys"),
         "dump-keys" => ("dump", "dump-keys"),
         _ => (shot, null),
@@ -310,7 +311,7 @@ public static partial class DevShot
         static AssignTargetVM? FirstTarget(AssignPanelVM a) => a.Rows.OfType<AssignTargetVM>().FirstOrDefault(t => !t.AllIn);
         switch (extra)
         {
-            case "read-home" or "read-comic":
+            case "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked":
                 return await DevComics(extra);
             case "file-image" when page is GalleryVM g && g.View.FirstOrDefault(v => !v.IsAssigned) is { } img:
             {

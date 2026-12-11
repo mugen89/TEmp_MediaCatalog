@@ -159,9 +159,20 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
     the way webtoons are read. It remembers where you stopped, marks a chapter read at its end, and goes on to the
     next (the button at the end, or going on past it). **Space** goes down a screen and **Shift+Space** up, as in a
     browser (at the end of a chapter, Space goes on to the next). **←/→** previous or next chapter, **Ctrl+wheel** or **Ctrl+=/−** the
-    width (**Ctrl+0** fits the window), **A** scrolls by itself (**↑/↓** set the speed), **Ctrl+L** the chapter list,
-    **F11** or a double-click full screen, **Esc** back. Settings › Keyboard changes the keys.
+    width (**Ctrl+0** fits the window; each comic keeps its own), **A** scrolls by itself (**↑/↓** set the speed; at a
+    chapter's end it goes on to the next after a 3-second countdown, unless you scroll up or press A), **B** dims the
+    pages a step at a time (the ☀ button also has a warmer tint for the night), **Ctrl+L** the chapter list, **F11** or a
+    double-click full screen (the page number shows in a corner), **Esc** back. Coming back to a chapter you left
+    halfway says where you are. Settings › Keyboard changes the keys.
   - **Continue reading** on the Read page: each comic's next chapter, or the one you are partway through.
+  - **Chapters as lines or tiles.** A comic's page lists its chapters a line each, or as tiles of their first pages
+    (small, medium or large); the choice is kept. **The bookmark**: the chapter you read last has a ribbon and says
+    where you stopped (*page 8 of 40 · 2 h ago*), and so does the Continue card.
+  - **Mark several at once.** **Select** (or Ctrl+click a chapter, Shift+click for a run, Ctrl+A for all) picks
+    chapters; the bar then marks them read or unread, opens the first, or takes them off the comic, and Undo puts
+    their marks and places back. A chapter's menu also has **Mark read up to here** and **Mark unread from here on**.
+    On the Read page, Ctrl+click (Shift+click, Ctrl+A) picks comics to mark every chapter of them read or unread, and
+    a comic's tile menu does it for one.
   - **Chapters from a web page.** **Add comic › From a web page…** on the Read page (or a comic's **Chapters** menu)
     opens a private browser window. Open a series' page there and its chapter links are listed, the new ones ticked
     for a comic you already have. **Get chapters** opens the ticked chapters and loads their pictures: it scrolls

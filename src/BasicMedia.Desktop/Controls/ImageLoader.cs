@@ -20,6 +20,7 @@ public static class ImageLoader
 {
     private static readonly SemaphoreSlim Gate = new(4);
     private static readonly SemaphoreSlim NetGate = new(4);
+    private static readonly SemaphoreSlim PageGate = new(2); // a chapter's first page can be a tall strip: two at a time
     private static readonly object Sync = new();
     private static readonly LinkedList<(string Key, BitmapSource Bmp, long Bytes)> Lru = new();
     private static readonly Dictionary<string, LinkedListNode<(string Key, BitmapSource Bmp, long Bytes)>> Index = new();
@@ -63,6 +64,15 @@ public static class ImageLoader
     /// <summary>The source for Windows' thumbnail of <paramref name="file"/> (nothing is decoded or saved by the app).</summary>
     public static string Thumb(string file) => ThumbPrefix + file;
 
+    /// <summary>Marks a source as the first page of a comic's chapter (a folder of pictures, or a .cbz/.zip).</summary>
+    public const string PagePrefix = "page:";
+
+    /// <summary>
+    /// The source for the first page of the chapter at <paramref name="chapterPath"/>: read and shrunk in memory, its top
+    /// kept (a webtoon's strip is tall), never saved anywhere.
+    /// </summary>
+    public static string FirstPage(string chapterPath) => PagePrefix + chapterPath;
+
     private static string Key(string src, int w, int h, bool fit = false) => $"{src}|{Bucket(w)}x{Bucket(h)}{(fit ? "|fit" : "")}";
     private static int Bucket(int v) => v <= 0 ? 0 : (int)(Math.Ceiling(v / 64.0) * 64);
 
@@ -89,7 +99,7 @@ public static class ImageLoader
 
     /// <summary>Whether a source is a GIF picture (by its name), so it may be animated.</summary>
     public static bool IsGif(string? src) =>
-        src is { Length: > 0 } && !src.StartsWith(ThumbPrefix, StringComparison.Ordinal)
+        src is { Length: > 0 } && !src.StartsWith(ThumbPrefix, StringComparison.Ordinal) && !src.StartsWith(PagePrefix, StringComparison.Ordinal)
         && Path.GetExtension(src.Split('?', '#')[0]).Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
     // the last few animations, in memory only (they are big: every frame is a whole picture)
@@ -156,6 +166,18 @@ public static class ImageLoader
                 if (thumb is not null) Add(key, thumb);
                 return thumb;
             }
+            if (src.StartsWith(PagePrefix, StringComparison.Ordinal))
+            {
+                await PageGate.WaitAsync(ct);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var page = await Task.Run(() => DecodeFirstPage(src[PagePrefix.Length..], w, h), ct);
+                    if (page is not null) Add(key, page);
+                    return page;
+                }
+                finally { PageGate.Release(); }
+            }
             if (IsUrl(src)) file = await DownloadAsync(src, ct);
             else file = ResolveFile(src);
             if (file is null || !File.Exists(file)) return null;
@@ -221,6 +243,56 @@ public static class ImageLoader
         bi.EndInit();
         bi.Freeze();
         return bi;
+    }
+
+    /// <summary>
+    /// A chapter's first page, just big enough to cover a <paramref name="w"/> × <paramref name="h"/> box. A page taller
+    /// than the box (a webtoon's strip) keeps only its top, copied out so the rest isn't held in memory.
+    /// </summary>
+    private static BitmapSource? DecodeFirstPage(string chapterPath, int w, int h)
+    {
+        if (!File.Exists(chapterPath) && !Directory.Exists(chapterPath)) return null;
+        byte[] data;
+        try
+        {
+            using var book = Core.Comics.ComicBook.Open(chapterPath);
+            if (book.Count == 0) return null;
+            data = book.Read(0);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+        using var ms = new MemoryStream(data, writable: false);
+        int pw, ph;
+        try
+        {
+            var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+            pw = frame.PixelWidth;
+            ph = frame.PixelHeight;
+        }
+        catch { return null; }
+        if (pw <= 0 || ph <= 0) return null;
+        ms.Position = 0;
+        var bi = new BitmapImage();
+        bi.BeginInit();
+        bi.CacheOption = BitmapCacheOption.OnLoad;
+        bi.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+        bi.StreamSource = ms;
+        if (w > 0 && h > 0)
+        {
+            var scale = Math.Max((double)w / pw, (double)h / ph);
+            if (scale < 1) bi.DecodePixelWidth = Math.Max(1, (int)Math.Ceiling(pw * scale));
+        }
+        bi.EndInit();
+        bi.Freeze();
+        if (w <= 0 || h <= 0) return bi;
+        var keep = (int)Math.Ceiling(bi.PixelWidth * (double)h / w);
+        if (bi.PixelHeight <= keep * 1.05) return bi;
+        var top = new CroppedBitmap(bi, new System.Windows.Int32Rect(0, 0, bi.PixelWidth, keep));
+        var stride = top.PixelWidth * ((top.Format.BitsPerPixel + 7) / 8);
+        var pixels = new byte[stride * top.PixelHeight];
+        top.CopyPixels(pixels, stride, 0);
+        var copy = BitmapSource.Create(top.PixelWidth, top.PixelHeight, top.DpiX, top.DpiY, top.Format, top.Palette, pixels, stride);
+        copy.Freeze();
+        return copy;
     }
 
     private static void Add(string key, BitmapSource bmp)

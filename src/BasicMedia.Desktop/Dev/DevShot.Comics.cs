@@ -25,7 +25,9 @@ public static partial class DevShot
     {
         var lib = App.Lib;
         var have = lib.Catalogs.Cards(profileId, CatalogKinds.Comic);
-        if (have.Count >= 3) return have.Select(c => c.Id).ToList();
+        // always in this order (the Read page's order changes as they're read)
+        string[] names = ["Demo Tower", "Moonlit Harbor", "Quiet Garden"];
+        if (names.All(n => have.Any(c => c.Name == n))) return names.Select(n => have.First(c => c.Name == n).Id).ToList();
         var root = Path.Combine(App.Paths.DataDir, "demo-comics");
         // a webtoon: folders of tall pages, heights that don't divide evenly at any scale
         var tower = Path.Combine(root, "Demo Tower");
@@ -104,23 +106,83 @@ public static partial class DevShot
     private static byte[] Page(int w, int h, int seed, string label) => Encode(new PngBitmapEncoder(), DrawPage(w, h, seed, label), w, h);
     private static byte[] Jpeg(int w, int h, int seed, string label) => Encode(new JpegBitmapEncoder { QualityLevel = 85 }, DrawPage(w, h, seed, label), w, h);
 
-    /// <summary>read-home and read-comic: the demo comics, on the Read page or the webtoon's page.</summary>
+    /// <summary>
+    /// read-home and read-comic: the demo comics, on the Read page or the webtoon's page. read-comic-tiles: the webtoon's
+    /// chapters as tiles, two picked (a click, then a Shift + click); read-comic-picked: the same as lines. read-comic-marked: the harbor's unread chapters
+    /// picked and marked read, Undo pressed (they're put back), then marked again. read-home-select: two comics picked on
+    /// the Read page. read-home-marked: every chapter of the unread comic marked read from there, Undo, marked again.
+    /// The marking shots start from the seeded state, so each theme's run shows the same.
+    /// </summary>
     private static async Task<string?> DevComics(string extra)
     {
         var shell = ShellVM.Instance;
         if (shell.Profile is not { } p) return null;
         var ids = await SeedComics(p.Id);
-        if (extra == "read-comic")
+        var lib = App.Lib;
+        if (extra is "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked")
         {
-            var vm = new CatalogVM(ids[0]);
+            if (extra == "read-comic-marked") lib.Chapters.SetFinished(lib.Chapters.ForCatalog(ids[1]).Skip(2).Select(c => c.Id).ToList(), false);
+            var vm = new CatalogVM(extra == "read-comic-marked" ? ids[1] : ids[0]);
             shell.Go(vm);
             for (var i = 0; i < 100 && vm.ChapterTotal == 0; i++) await Task.Delay(50);
-            return $"chapters {vm.ChapterTotal} · {vm.CountText} · {vm.ProgressText} · next: {vm.ReadNext?.Label} · button: {vm.PrimaryPlayText}";
+            vm.ChapterView = extra == "read-comic-tiles" ? "tiles" : "list";
+            await Task.Delay(300);
+            string Line() => $"chapters {vm.ChapterTotal} · {vm.CountText} · {vm.ProgressText} · next: {vm.ReadNext?.Label} · button: {vm.PrimaryPlayText} · " +
+                             $"under it: {vm.ReadNextSub} · bookmark: {vm.LastRead?.DisplayTitle} ({vm.LastRead?.PlaceText})";
+            if (extra == "read-comic") return Line();
+            if (extra is "read-comic-tiles" or "read-comic-picked")
+            {
+                var all = vm.AllChapters;
+                vm.ToggleChapter(all[0]);
+                vm.SelectChapterRange(all[1]); // Shift + click: the run from the one clicked before
+                await Task.Delay(1500); // the first pages come in
+                return $"{Line()} · picked {vm.ChapterSelectedCount} (picking {vm.ChapterSelectMode}) · tiles: {string.Join(" | ", all.Select(c => $"{c.DisplayTitle}: {c.TileSub}"))}";
+            }
+            foreach (var c in vm.AllChapters.Where(c => !c.Finished).ToList()) vm.ToggleChapter(c);
+            var picked = vm.ChapterSelectedCount;
+            await vm.MarkSelected(true);
+            var marked = vm.ProgressText;
+            var toast = shell.Toasts.LastOrDefault();
+            if (toast?.Action is { } undo) await undo();
+            var undone = vm.ProgressText;
+            // the menu's ranges; after the first the list has loaded again, so the others get chapters as they were before
+            // (a menu opened just before the reader saved its place): they must still find theirs
+            var was = vm.AllChapters.ToList();
+            await vm.MarkReadUpTo(was[2]);
+            var upTo = vm.ProgressText;
+            await vm.MarkUnreadFrom(was[1]);
+            var from = vm.ProgressText;
+            await vm.MarkReadUpTo(was[2]);
+            var upToAgain = vm.ProgressText;
+            foreach (var c in vm.AllChapters.Where(c => !c.Finished).ToList()) vm.ToggleChapter(c);
+            await vm.MarkSelected(true);
+            return $"picked {picked}, marked read: {marked} · toast: {toast?.Text} [{toast?.ActionText}] · after Undo: {undone} · " +
+                   $"read up to the third: {upTo} (want 3 of 4) · unread from the second, an older copy: {from} (want 1 of 4) · " +
+                   $"read up to the third, an older copy: {upToAgain} (want 3 of 4) · marked again: {vm.ProgressText} · picked now {vm.ChapterSelectedCount} · {Line()}";
         }
         if (shell.Page is HomeVM home)
         {
+            if (extra == "read-home-marked") lib.Chapters.SetFinishedForComics([ids[2]], false);
             await home.ActivateAsync();
-            return $"{home.Summary} · continue: {string.Join(", ", home.ContinueChapters.Select(c => $"{c.ComicName}/{c.Label}/{c.State}"))}";
+            var line = $"{home.Summary} · continue: {string.Join(", ", home.ContinueChapters.Select(c => $"{c.ComicName}/{c.Label}/{c.State}"))}";
+            if (extra == "read-home") return line;
+            CatalogTileVM? Tile(long id) => home.Tiles.FirstOrDefault(t => t.Id == id);
+            if (Tile(ids[1]) is not { } moon || Tile(ids[2]) is not { } quiet) return $"{line} · the demo comics aren't shown";
+            if (extra == "read-home-select")
+            {
+                home.ToggleTile(quiet);
+                home.SelectRange(moon); // Shift + click: the run from the one clicked before
+                return $"{line} · picked {home.SelectedCount}: {string.Join(", ", home.SelectedTiles().Select(t => t.Name))}";
+            }
+            string Count() => Tile(ids[2]) is { } t ? $"{t.WatchedCount}/{t.ItemCount}" : "?";
+            home.ToggleTile(quiet);
+            await home.MarkSelected(true);
+            var marked = Count();
+            var toast = shell.Toasts.LastOrDefault();
+            if (toast?.Action is { } undo) await undo();
+            var undone = Count();
+            await home.MarkComics([Tile(ids[2])!], true);
+            return $"{line} · marked read: {marked} · toast: {toast?.Text} [{toast?.ActionText}] · after Undo: {undone} · marked again: {Count()} · picked now {home.SelectedCount}";
         }
         return "";
     }
@@ -139,10 +201,47 @@ public static partial class DevShot
         ThemeManager.Apply(theme);
         var ids = await SeedComics(p.Id);
         var chapters = App.Lib.Chapters.ForCatalog(ids[0]);
+        if (shot is "reader-dim" or "reader-auto")
+        {
+            // from the seeded place: chapter 2 half read, chapter 3 untouched
+            App.Lib.Chapters.SetFinished([chapters[1].Id, chapters[2].Id], false);
+            App.Lib.Chapters.SaveProgress(chapters[1].Id, 1, 0.5, finished: false);
+        }
         ReaderWindow.Open(ids[0], shot == "reader-seams" ? chapters[0].Id : null, fromStart: shot == "reader-seams");
         await Task.Delay(2500);
         if (ReaderWindow.Instance is not { } rw) return $"fail {shot}: no reader";
         var notes = new List<string>();
+        // the chapter shown and its pictures in (a slow start would otherwise move the place after a check scrolled)
+        var probeOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        for (var i = 0; i < 50; i++)
+        {
+            Probe? pr = null;
+            try { pr = JsonSerializer.Deserialize<Probe>(JsonSerializer.Deserialize<string>(await rw.DevProbeAsync()) ?? "null", probeOpts); }
+            catch (JsonException) { }
+            if (pr is { Pages: > 0, Loaded: > 0 }) break;
+            await Task.Delay(200);
+        }
+        if (shot == "reader-dim")
+        {
+            // back in a half-read chapter: the note says where. Then a step dimmer twice (the key), warmer, and the corner counter as in fullscreen
+            notes.Add($"opened: {await rw.DevProbeAsync()}");
+            rw.DevRun("rd.dim");
+            rw.DevRun("rd.dim");
+            rw.DevDim(70, true);
+            rw.DevPageFullscreen(true);
+            await Task.Delay(700);
+            notes.Add($"dimmed: {await rw.DevProbeAsync()} · width {rw.DevWidth}");
+        }
+        if (shot == "reader-auto")
+        {
+            // scrolling by itself to a chapter's end: a 3 s countdown, then the next chapter, still scrolling, at the same speed
+            // (going back a chapter while it scrolls mustn't start a second loop: that would double it)
+            rw.DevScroll(1e9);
+            await Task.Delay(900);
+            rw.DevRun("rd.auto");
+            await Task.Delay(1300);
+            notes.Add($"at the end of {rw.DevChapter}: {await rw.DevProbeAsync()}");
+        }
         if (shot == "reader-panel") { rw.DevRun("rd.chapters"); await Task.Delay(600); }
         if (shot == "reader-seams")
         {
@@ -161,6 +260,36 @@ public static partial class DevShot
             await Task.Delay(500);
         }
         var note = await rw.DevCaptureAsync(file);
+        if (shot == "reader-dim")
+        {
+            rw.DevDim(100, false);
+            rw.DevPageFullscreen(false);
+            await Task.Delay(300);
+            notes.Add($"back: {await rw.DevProbeAsync()}");
+        }
+        if (shot == "reader-auto")
+        {
+            var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            async Task<double> Y()
+            {
+                try { return JsonSerializer.Deserialize<Probe>(JsonSerializer.Deserialize<string>(await rw.DevProbeAsync()) ?? "null", opts)?.Scroll ?? -1; }
+                catch (JsonException) { return -1; }
+            }
+            await Task.Delay(3500);
+            notes.Add($"then: {rw.DevChapter}, scrolling {rw.DevAuto}");
+            var a0 = await Y();
+            await Task.Delay(1000);
+            var a1 = await Y();
+            rw.DevRun("rd.prev");
+            await Task.Delay(1200);
+            var b0 = await Y();
+            await Task.Delay(1000);
+            var b1 = await Y();
+            notes.Add($"speed: {a1 - a0:0} px/s, after going back a chapter while scrolling ({rw.DevChapter}, scrolling {rw.DevAuto}) {b1 - b0:0} px/s");
+            rw.DevRun("rd.auto");
+            await Task.Delay(300);
+            notes.Add($"off: {await rw.DevProbeAsync()}");
+        }
         if (shot == "reader")
         {
             // a screen at a time: Space from the app (its bar had the focus), then Space and Shift + Space pressed in the page

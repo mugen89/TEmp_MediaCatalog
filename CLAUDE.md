@@ -30,8 +30,15 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   window is saved and `shots.txt` logs the plan, notes, blocked count, focus state and the page's `<video>` state. Test
   web playback against synthetic pages served from 127.0.0.1, never real sites.
   Reading (`Dev/DevShot.Comics.cs`): `read-home`, `read-comic`, `reader`, `reader-panel` and `reader-seams` draw
-  synthetic comics under `--data` (`demo-comics/`); `reader-seams` checks every page boundary at page zoom 1–1.75 and
-  two widths (dark rows in the capture, `__bmProbe` gaps and edges off whole device pixels: all must be 0). `pull` with
+  synthetic comics under `--data` (`demo-comics/`, always Demo Tower, Moonlit Harbor, Quiet Garden in that order);
+  `reader-seams` checks every page boundary at page zoom 1–1.75 and
+  two widths (dark rows in the capture, `__bmProbe` gaps and edges off whole device pixels: all must be 0).
+  `read-comic-tiles` / `read-comic-picked` pick two chapters (tiles / lines); `read-comic-marked` and
+  `read-home-marked` mark read, press the toast's Undo (logged: it must restore the counts), then mark again;
+  `read-home-select` picks two comics. `reader-dim` logs the resume note, the filter and the corner counter (via the
+  page's `fs` message: real fullscreen would move the off-screen window onto the monitor); `reader-auto` scrolls by
+  itself into the countdown, must land on the next chapter still scrolling, and logs px/s before and after going back
+  a chapter mid-scroll (equal: one loop). The marking and reader checks reset their comic first. `pull` with
   `--play http://127.0.0.1:<port>/<series page>` gets every chapter of a synthetic site and logs what was saved and
   each chapter's row (`DevRows`); the run's details are in `<data>\logs\pull.log`. With `BM_PULL_COPYONLY=1` in the
   environment every picture comes from the browser's own copy (the fallback). The synthetic site should have a chapter
@@ -322,7 +329,17 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     or `height:auto`: fractional edges show as hairlines at 125–175% scaling. Placeholders keep each page's height
     until its picture loads (IntersectionObserver), and the place is kept as page + offset within it.
   - Saving: the place is saved every ~2 s while scrolling; `ReaderWindow.Saved` (pages reload) is raised only on a
-    chapter switch, the end of a chapter, leaving the window and closing it.
+    chapter switch, the end of a chapter, leaving the window and closing it. Only `SaveProgress` sets `read_at`, so the
+    **bookmark** (the chapter with the latest `read_at`; a tie goes to the later chapter) never moves on a read/unread
+    mark. Undo of a mark is `RestoreReading` with the chapters as they were (`ForComics` for whole comics).
+  - Page messages beyond load/pos: `dim` (a CSS filter on `#strip`; prefs `reader.dim`, `reader.warm`), `fs` (the
+    corner page counter), `note` in `load` (the resume hint). Width is kept per comic (`reader.width.<id>`, falling
+    back to `reader.width`). Auto-scroll runs one rAF loop (`ticking`: `ShowChapter` re-posts `auto` on every load);
+    at a chapter's end with a next one it counts down (`autoNext`, 3 s) and posts `next`; going up, A or any paging
+    key turns it off and cancels the countdown.
+  - Chapter tiles on a comic's page: `ImageLoader.FirstPage(path)` (`page:` source) decodes the first page in memory
+    only (never the disk cache), shrunk to the tile and cropped to its top. Picks (chapters, and comics on the Read
+    page) survive reloads by id and are dropped when a filter hides them.
   - Keys: the `Reader` group in `KeyMap` (`rd.*`). Character keys never reach WPF from WebView2, so the page posts
     the bound ones (`KeyMap.PageCode`, browser `KeyboardEvent.code`) back to the host. `rd.down`/`rd.up` (Space,
     Shift+Space) run in the page itself (`page(dir)`: 7/8 of the view, smooth, presses within 450 ms add up; at the

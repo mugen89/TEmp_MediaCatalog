@@ -33,6 +33,7 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="WidthBtn" Focusable="False" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xE9A6;" Content="800 px" Padding="10,5" Margin="0,0,4,0"
                             Click="Width_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="DimBtn" Focusable="False" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE706;" Click="Dim_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="AutoBtn" Focusable="False" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE768;" Click="Auto_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="ListBtn" Focusable="False" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8FD;" Click="List_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Button x:Name="FullBtn" Focusable="False" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE740;" Click="Fullscreen_Click" WindowChrome.IsHitTestVisibleInChrome="True" />

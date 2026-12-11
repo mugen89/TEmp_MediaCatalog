@@ -66,6 +66,8 @@ public sealed partial class CatalogTileVM : ObservableObject
 
     [ObservableProperty] private bool _favorite;
     [ObservableProperty] private int _rating;
+    /// <summary>Picked on the Read page (Ctrl + click), to mark several comics read or unread together.</summary>
+    [ObservableProperty] private bool _isSelected;
 }
 
 public sealed partial class ChipVM : ObservableObject
@@ -190,7 +192,9 @@ public sealed partial class HomeVM : PageVM
         var kind = Kind;
         var (cards, cats, cont, reading) = await Task.Run(() => (Lib.Catalogs.Cards(pid, kind), Lib.Categories.ForProfile(pid),
             kind == "catalog" ? Lib.Clips.Smart(pid, "continue", 16) : [], kind == CatalogKinds.Comic ? Lib.Chapters.InProgress(pid, 16) : []));
-        _all = cards.Select(c => new CatalogTileVM(c)).ToList();
+        // what was picked stays picked (the reader saving its place reloads the page behind it)
+        var picked = _all.Where(t => t.IsSelected).Select(t => t.Id).ToHashSet();
+        _all = cards.Select(c => new CatalogTileVM(c) { IsSelected = picked.Contains(c.Id) }).ToList();
 
         CategoryChips.Clear();
         CategoryChips.Add(new ChipVM { Label = "All", Key = null, Count = _all.Count });
@@ -307,8 +311,95 @@ public sealed partial class HomeVM : PageVM
 
         var noun = Kind switch { "playlist" => "playlist", "comic" => "comic", _ => "catalog" };
         Summary = list.Count == _all.Count ? $"{_all.Count} {noun}{(_all.Count == 1 ? "" : "s")}" : $"{list.Count} of {_all.Count} {noun}s";
+        // a picked comic the filters hide is dropped: the bar's count is what can be seen
+        var seen = list.ToHashSet();
+        foreach (var t in _all) if (t.IsSelected && !seen.Contains(t)) t.IsSelected = false;
+        UpdateSelection();
         OnPropertyChanged(nameof(HasFilters));
         if (save) SavePrefs();
+    }
+
+    // ---- picking several comics (the Read page) -------------------------------------------------------
+
+    [ObservableProperty] private int _selectedCount;
+    private long? _anchorId; // the tile a Shift + click picks from
+
+    /// <summary>The tiles in the order they're shown (by group when grouped).</summary>
+    private List<CatalogTileVM> Shown() => Grouped ? Groups.SelectMany(g => g.Tiles).ToList() : Tiles.ToList();
+
+    private void UpdateSelection() => SelectedCount = _all.Count(t => t.IsSelected);
+
+    /// <summary>The picked comics, in the order they're shown.</summary>
+    public List<CatalogTileVM> SelectedTiles() => Shown().Where(t => t.IsSelected).ToList();
+
+    /// <summary>Ctrl + click: picks or drops one comic.</summary>
+    public void ToggleTile(CatalogTileVM t)
+    {
+        t.IsSelected = !t.IsSelected;
+        _anchorId = t.Id;
+        UpdateSelection();
+    }
+
+    /// <summary>Shift + click: picks every comic shown from the last one clicked to this one.</summary>
+    public void SelectRange(CatalogTileVM t)
+    {
+        var shown = Shown();
+        var to = shown.IndexOf(t);
+        if (to < 0) return;
+        var from = _anchorId is { } a ? shown.FindIndex(x => x.Id == a) : -1;
+        if (from < 0) from = to;
+        for (var i = Math.Min(from, to); i <= Math.Max(from, to); i++) shown[i].IsSelected = true;
+        _anchorId ??= t.Id;
+        UpdateSelection();
+    }
+
+    [RelayCommand]
+    private void SelectAll()
+    {
+        foreach (var t in Shown()) t.IsSelected = true;
+        UpdateSelection();
+    }
+
+    [RelayCommand]
+    private void ClearSelection()
+    {
+        foreach (var t in _all) t.IsSelected = false;
+        _anchorId = null;
+        UpdateSelection();
+    }
+
+    /// <summary>The selection bar's Mark read / Mark unread: every chapter of the picked comics.</summary>
+    public async Task MarkSelected(bool read)
+    {
+        var picked = SelectedTiles();
+        if (picked.Count == 0) return;
+        ClearSelection();
+        await MarkComics(picked, read);
+    }
+
+    /// <summary>
+    /// Marks every chapter of these comics read, or unread (they start over). Undo puts each chapter back as it was,
+    /// its place in it too.
+    /// </summary>
+    public async Task MarkComics(IReadOnlyList<CatalogTileVM> tiles, bool read)
+    {
+        if (tiles.Count == 0) return;
+        var ids = tiles.Select(t => t.Id).ToList();
+        var before = await Task.Run(() => Lib.Chapters.ForComics(ids));
+        var changing = before.Where(c => read ? !c.Finished : c.Finished || c.ReadPage > 0 || c.ReadOffset > 0).ToList();
+        var what = tiles.Count == 1 ? $"“{tiles[0].Name}”" : $"{tiles.Count} comics";
+        if (changing.Count == 0)
+        {
+            Shell.Toast(before.Count == 0 ? $"{what}: no chapters yet" : read ? $"{what}: every chapter is read already" : $"{what}: no chapter is read or started", "info");
+            return;
+        }
+        await Task.Run(() => Lib.Chapters.SetFinishedForComics(ids, read));
+        await ActivateAsync();
+        Shell.Toast($"{what}: {changing.Count} {(changing.Count == 1 ? "chapter" : "chapters")} marked {(read ? "read" : "unread")}", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => Lib.Chapters.RestoreReading(changing));
+            await ActivateAsync();
+        });
     }
 
     // ---- prefs (per profile, kept in profiles.prefs) ---------------------------------------------

@@ -74,7 +74,7 @@ public partial class CatalogView : UserControl
     private void OnVm(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CatalogVM.PageStyle) or nameof(CatalogVM.ClipView) or nameof(CatalogVM.ClipSize)
-            or nameof(CatalogVM.Season) or nameof(CatalogVM.Catalog))
+            or nameof(CatalogVM.Season) or nameof(CatalogVM.Catalog) or nameof(CatalogVM.ChapterView) or nameof(CatalogVM.ChapterSize))
             _rebuild.Run();
     }
 
@@ -96,7 +96,14 @@ public partial class CatalogView : UserControl
         {
             // a comic: its chapters, then its pictures and notes
             rows.Add(_comicbar!);
-            foreach (var c in vm.Chapters) rows.Add(new ChapterRow(c));
+            if (vm.ChapterTiles)
+            {
+                // a chapter's tile is the top of its first page: 3 wide by 4 high
+                var (cols, w) = Rows.Fit(avail, vm.ChapterTileWidth, Gap);
+                var th = Math.Round(w * 4 / 3);
+                foreach (var chunk in Rows.Chunk(vm.Chapters, cols)) rows.Add(new ChapterTileRow(chunk, w, th, Gap));
+            }
+            else foreach (var c in vm.Chapters) rows.Add(new ChapterRow(c));
             if (vm.Chapters.Count == 0)
                 rows.Add(vm.ChapterTotal == 0
                     ? new EmptyRow("No chapters yet", "Add a folder of chapters (folders of pictures or .cbz files), drop them here, or get them from a web page with Add.")
@@ -339,15 +346,38 @@ public partial class CatalogView : UserControl
 
     private void ReadNext_Click(object sender, MouseButtonEventArgs e) => _vm?.Read();
 
+    /// <summary>A chapter's line or tile: opens it in the reader; Ctrl + click (or any click while picking) picks it, Shift + click a run.</summary>
     private void Chapter_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ChapterVM c }) _vm?.Read(c);
+        if (sender is not FrameworkElement { DataContext: ChapterVM c } || _vm is not { } vm) return;
+        var mods = Keyboard.Modifiers;
+        if (mods.HasFlag(ModifierKeys.Shift)) { vm.SelectChapterRange(c); return; }
+        if (vm.ChapterSelectMode || mods.HasFlag(ModifierKeys.Control)) { vm.ToggleChapter(c); return; }
+        vm.Read(c);
     }
 
     private void Chapter_Menu(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: ChapterVM c } fe || _vm is not { } vm) return;
         e.Handled = true;
+        var picked = vm.SelectedChapters();
+        if (c.IsSelected && picked.Count > 1)
+        {
+            // the picked chapters, together
+            var n = picked.Count;
+            Menus.Show(fe,
+            [
+                Menus.Item($"Mark {n} chapters read", Glyph.Check, () => _ = vm.MarkSelected(true)),
+                Menus.Item($"Mark {n} chapters unread", Glyph.Remove, () => _ = vm.MarkSelected(false)),
+                Menus.Item("Read the first of them", "\uE736", vm.ReadSelected),
+                Menus.Sep(),
+                Menus.Item($"Take {n} chapters off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveSelected()),
+                Menus.Sep(),
+                Menus.Item("Clear the selection", null, () => vm.ClearChapterSelectionCommand.Execute(null), gesture: "Esc"),
+            ]);
+            return;
+        }
+        var last = vm.AllChapters.Count > 0 && vm.AllChapters[^1].Id == c.Id;
         Menus.Show(fe,
         [
             Menus.Item(c.Started ? "Continue reading" : "Read", "\uE736", () => vm.Read(c), enabled: !c.IsMissing),
@@ -357,6 +387,8 @@ public partial class CatalogView : UserControl
                 ? Menus.Item("Mark unread", Glyph.Remove, () => _ = vm.MarkRead([c], false))
                 : Menus.Item("Mark read", Glyph.Check, () => _ = vm.MarkRead([c], true)),
             Menus.Item("Mark read up to here", Glyph.Check, () => _ = vm.MarkReadUpTo(c)),
+            last ? null : Menus.Item("Mark unread from here on", Glyph.Remove, () => _ = vm.MarkUnreadFrom(c)),
+            Menus.Item(c.IsSelected ? "Unpick" : "Pick (to mark several at once)", "\uE762", () => vm.ToggleChapter(c), gesture: "Ctrl+Click"),
             Menus.Sep(),
             Menus.Item("Number and title…", Glyph.Edit, () => _ = vm.RenameChapter(c)),
             Menus.Item("Show in Explorer", Glyph.Folder, () => vm.ShowChapterInExplorer(c), enabled: !c.IsMissing),
@@ -655,9 +687,28 @@ public partial class CatalogView : UserControl
         vm.SelectMode = false;
     }
 
+    // ---- a comic's picked chapters ---------------------------------------------------------------------
+
+    private void ChaptersRead_Click(object sender, RoutedEventArgs e) => _ = _vm?.MarkSelected(true);
+    private void ChaptersUnread_Click(object sender, RoutedEventArgs e) => _ = _vm?.MarkSelected(false);
+    private void ChaptersOpen_Click(object sender, RoutedEventArgs e) => _vm?.ReadSelected();
+    private void ChaptersAll_Click(object sender, RoutedEventArgs e) => _vm?.SelectAllChaptersCommand.Execute(null);
+    private void ChaptersRemove_Click(object sender, RoutedEventArgs e) => _ = _vm?.RemoveSelected();
+    private void ChaptersClear_Click(object sender, RoutedEventArgs e) => _vm?.ClearChapterSelectionCommand.Execute(null);
+
     private void View_KeyDown(object sender, KeyEventArgs e)
     {
         if (_vm is not { } vm || Dialogs.OpenCount > 0) return;
+        if (vm.IsComic)
+        {
+            if (e.Key == Key.Escape && (vm.ChapterSelectedCount > 0 || vm.ChapterSelectMode)) { vm.ClearChapterSelectionCommand.Execute(null); e.Handled = true; }
+            else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
+            {
+                vm.SelectAllChaptersCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
         if (e.Key == Key.Escape && (vm.SelectedCount > 0 || vm.SelectMode)) { ClearSelection(); e.Handled = true; }
         else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
         {

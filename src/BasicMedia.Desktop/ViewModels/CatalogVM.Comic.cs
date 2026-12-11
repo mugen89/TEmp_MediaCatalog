@@ -52,6 +52,45 @@ public sealed partial class ChapterVM : ObservableObject
 
     /// <summary>The chapter to read next (the page's Continue button opens it).</summary>
     [ObservableProperty] private bool _isNext;
+
+    /// <summary>Picked, for something done to several chapters at once.</summary>
+    [ObservableProperty] private bool _isSelected;
+
+    /// <summary>The chapter read last: the bookmark, where reading stopped.</summary>
+    [ObservableProperty] private bool _isLastRead;
+
+    /// <summary>The first page, for the chapter's tile (read and shrunk in memory, never saved).</summary>
+    public string Thumb => Controls.ImageLoader.FirstPage(Chapter.Path);
+
+    /// <summary>Where reading stopped in it: "page 8 of 40 · 2 h ago", "read yesterday", "opened 3 days ago", or "".</summary>
+    public string PlaceText
+    {
+        get
+        {
+            var when = Chapter.ReadAt is { } at ? Iso.Ago(at) : null;
+            if (Finished) return when is null ? "read" : $"read {when}";
+            if (!Started) return when is null ? "" : $"opened {when}";
+            var where = Chapter.Pages > 0 ? $"page {Math.Min(Chapter.Pages, Chapter.ReadPage + 1)} of {Chapter.Pages}" : $"{Math.Round(Progress * 100)} % read";
+            return when is null ? where : $"{where} · {when}";
+        }
+    }
+
+    /// <summary>The bookmark's tooltip.</summary>
+    public string BookmarkTip => $"Your bookmark: you last read {DisplayTitle} ({PlaceText})";
+
+    /// <summary>The line under a tile's title: "24 pages", "24 pages · 38 %", or why it can't be read.</summary>
+    public string TileSub
+    {
+        get
+        {
+            if (IsMissing) return "Not found where it was";
+            var parts = new List<string>();
+            if (Chapter.Pages > 0) parts.Add($"{Chapter.Pages} {(Chapter.Pages == 1 ? "page" : "pages")}");
+            if (Started) parts.Add($"{Math.Round(Progress * 100)} %");
+            else if (Finished) parts.Add("read");
+            return string.Join(" · ", parts);
+        }
+    }
 }
 
 /// <summary>A comic's page: its chapters instead of clips, read in the reader.</summary>
@@ -66,11 +105,130 @@ public sealed partial class CatalogVM
     public int ChapterTotal => _allChapters.Count;
     public IReadOnlyList<ChapterVM> AllChapters => _allChapters;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowReadNext), nameof(ReadNextCaption), nameof(PrimaryPlayText))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowReadNext), nameof(ReadNextCaption), nameof(PrimaryPlayText), nameof(ReadNextSub))]
     private ChapterVM? _readNext;
+
+    /// <summary>The chapter read last (the bookmark): where reading stopped.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ReadNextSub))] private ChapterVM? _lastRead;
+
+    /// <summary>
+    /// The Continue card's line: where reading stopped in the chapter to read next, else which chapter was read last
+    /// ("Last read: Chapter 4, read yesterday"), else the chapter's own details.
+    /// </summary>
+    public string ReadNextSub => ReadNext is not { } next ? ""
+        : next.Started ? $"Your bookmark: {next.PlaceText}"
+        : AllRead ? LastRead is { } l ? $"Every chapter is read · the last: {l.DisplayTitle}, {l.PlaceText}" : "Every chapter is read"
+        : LastRead is { } last && !ReferenceEquals(last, next) ? $"Last read: {last.DisplayTitle}, {last.PlaceText}"
+        : next.Sub;
+
+    /// <summary>Every chapter here is read: the card offers the first again.</summary>
+    private bool AllRead => _allChapters.Count > 0 && _allChapters.All(c => c.Finished);
+
+    // ---- how the chapters show: a line each, or tiles of their first pages (for every comic) ----------------
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ChapterTiles), nameof(ChapterList))]
+    private string _chapterView = Prefs.Get("comic.view") == "tiles" ? "tiles" : "list";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ChapterTileWidth))]
+    private string _chapterSize = Prefs.Get("comic.tileSize") is "sm" or "lg" ? Prefs.Get("comic.tileSize")! : "md";
+    partial void OnChapterViewChanged(string value) => Prefs.Set("comic.view", value);
+    partial void OnChapterSizeChanged(string value) => Prefs.Set("comic.tileSize", value);
+    public bool ChapterTiles => ChapterView == "tiles";
+    public bool ChapterList => !ChapterTiles;
+    /// <summary>The smallest a chapter tile gets (the row's tiles share what's left over).</summary>
+    public double ChapterTileWidth => ChapterSize switch { "sm" => 124, "lg" => 206, _ => 160 };
+    public static readonly (string Value, string Label)[] ChapterSizeOptions = [("sm", "Small"), ("md", "Medium"), ("lg", "Large")];
+    public IEnumerable<KeyValuePair<string, string>> ChapterSizeChoices => ChapterSizeOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+
+    // ---- picking several chapters ----------------------------------------------------------------------
+
+    /// <summary>Clicks pick chapters instead of opening them.</summary>
+    [ObservableProperty] private bool _chapterSelectMode;
+    [ObservableProperty] private int _chapterSelectedCount;
+    private long? _anchorId; // the chapter a Shift + click picks from
+
+    partial void OnChapterSelectModeChanged(bool value)
+    {
+        if (value) return;
+        foreach (var c in _allChapters) c.IsSelected = false;
+        _anchorId = null;
+        UpdateChapterSelection();
+    }
+
+    public void UpdateChapterSelection() => ChapterSelectedCount = _allChapters.Count(c => c.IsSelected);
+
+    /// <summary>The picked chapters, in chapter order.</summary>
+    public List<ChapterVM> SelectedChapters() => _allChapters.Where(c => c.IsSelected).ToList();
+
+    /// <summary>Ctrl + click (or a click while picking): picks or drops one chapter.</summary>
+    public void ToggleChapter(ChapterVM c)
+    {
+        c.IsSelected = !c.IsSelected;
+        _anchorId = c.Id;
+        if (c.IsSelected) ChapterSelectMode = true;
+        UpdateChapterSelection();
+    }
+
+    /// <summary>Shift + click: picks every chapter shown from the last one clicked to this one.</summary>
+    public void SelectChapterRange(ChapterVM c)
+    {
+        var shown = Chapters.ToList();
+        var to = shown.IndexOf(c);
+        if (to < 0) return;
+        var from = _anchorId is { } a ? shown.FindIndex(x => x.Id == a) : -1;
+        if (from < 0) from = to;
+        for (var i = Math.Min(from, to); i <= Math.Max(from, to); i++) shown[i].IsSelected = true;
+        _anchorId ??= c.Id;
+        ChapterSelectMode = true;
+        UpdateChapterSelection();
+    }
+
+    [RelayCommand]
+    private void SelectAllChapters()
+    {
+        foreach (var c in Chapters) c.IsSelected = true;
+        ChapterSelectMode = true;
+        UpdateChapterSelection();
+    }
+
+    [RelayCommand]
+    private void ClearChapterSelection()
+    {
+        foreach (var c in _allChapters) c.IsSelected = false;
+        ChapterSelectMode = false;
+        UpdateChapterSelection();
+    }
+
+    /// <summary>The selection bar's Mark read / Mark unread.</summary>
+    public async Task MarkSelected(bool read)
+    {
+        var picked = SelectedChapters();
+        if (picked.Count == 0) return;
+        ClearChapterSelection();
+        await MarkRead(picked, read);
+    }
+
+    /// <summary>The selection bar's Take off the comic.</summary>
+    public async Task RemoveSelected()
+    {
+        var picked = SelectedChapters();
+        if (picked.Count == 0) return;
+        ClearChapterSelection();
+        await RemoveChapters(picked);
+    }
+
+    /// <summary>The selection bar's Read: the first picked chapter, where it was left.</summary>
+    public void ReadSelected()
+    {
+        if (SelectedChapters().FirstOrDefault(c => !c.IsMissing) is not { } first) return;
+        ClearChapterSelection();
+        Read(first);
+    }
+
     public bool ShowReadNext => IsComic && ReadNext is not null;
-    public string ReadNextCaption => ReadNext is null ? "" : ReadNext.Started ? "CONTINUE READING" : _allChapters.Any(c => c.Finished) ? "UP NEXT" : "START READING";
-    private string ComicPlayText => ReadNext is null ? "Read" : ReadNext.Started ? "Continue" : _allChapters.Any(c => c.Finished) ? $"Read ch. {ReadNext.NumberText}" : "Start reading";
+    public string ReadNextCaption => ReadNext is null ? "" : ReadNext.Started ? "CONTINUE READING" : AllRead ? "ALL READ · FROM THE START"
+        : _allChapters.Any(c => c.Finished) ? "UP NEXT" : "START READING";
+    private string ComicPlayText => ReadNext is null ? "Read" : ReadNext.Started ? "Continue" : AllRead ? "Read again"
+        : _allChapters.Any(c => c.Finished) ? $"Read ch. {ReadNext.NumberText}" : "Start reading";
 
     [ObservableProperty] private string _chapterSearch = "";
     [ObservableProperty] private bool _hideRead = Prefs.Flag("comic.hideRead", false);
@@ -89,10 +247,19 @@ public sealed partial class CatalogVM
         var list = await Task.Run(() => Lib.Chapters.ForCatalog(id)
             .Select(c => new ChapterVM(c, !File.Exists(c.Path) && !Directory.Exists(c.Path))).ToList());
         if (Id != id) return;
+        // what was picked stays picked (the reader saving its place reloads the list behind it)
+        var picked = _allChapters.Where(c => c.IsSelected).Select(c => c.Id).ToHashSet();
+        foreach (var c in list) c.IsSelected = picked.Contains(c.Id);
         _allChapters = list;
         var next = ChapterRepo.NextToRead(list.Select(c => c.Chapter).ToList());
         foreach (var c in list) c.IsNext = next is not null && c.Id == next.Id;
+        // the bookmark: the chapter whose place was saved last (a tie goes to the later chapter; marking read or unread moves nothing)
+        var last = list.Where(c => c.Chapter.ReadAt is not null).OrderBy(c => c.Chapter.ReadAt, StringComparer.Ordinal).LastOrDefault();
+        foreach (var c in list) c.IsLastRead = ReferenceEquals(c, last);
+        LastRead = last;
         ReadNext = list.FirstOrDefault(c => c.IsNext);
+        OnPropertyChanged(nameof(ReadNextSub));
+        UpdateChapterSelection();
         RecountChapters();
         FilterChapters();
         OnPropertyChanged(nameof(ChapterTotal));
@@ -121,8 +288,16 @@ public sealed partial class CatalogVM
         if (HideRead) q = q.Where(c => !c.Finished || c.IsNext);
         if (s.Length > 0) q = q.Where(c => c.Label.Contains(s, StringComparison.CurrentCultureIgnoreCase) || c.NumberText == s);
         if (NewestFirst) q = q.Reverse();
+        var shown = q.ToList();
         Chapters.Clear();
-        foreach (var c in q) Chapters.Add(c);
+        foreach (var c in shown) Chapters.Add(c);
+        // a picked chapter the filter hides is dropped: the bar's count is what can be seen
+        if (_allChapters.Any(c => c.IsSelected))
+        {
+            var seen = shown.ToHashSet();
+            foreach (var c in _allChapters) if (c.IsSelected && !seen.Contains(c)) c.IsSelected = false;
+            UpdateChapterSelection();
+        }
     }
 
     private void OnReaderSaved(long comicId)
@@ -244,19 +419,42 @@ public sealed partial class CatalogVM
         ReaderWindow.Open(Id, c.Id, fromStart);
     }
 
+    /// <summary>
+    /// Marks chapters read (or unread: they start over). Several at once can be undone: their marks and places come back.
+    /// </summary>
     public async Task MarkRead(IReadOnlyCollection<ChapterVM> chapters, bool read)
     {
-        if (chapters.Count == 0) return;
-        var ids = chapters.Select(c => c.Id).ToList();
+        var change = chapters.Where(c => c.Finished != read || (!read && c.Started)).ToList();
+        if (change.Count == 0)
+        {
+            if (chapters.Count > 1) Shell.Toast(read ? "Those chapters are read already" : "None of those chapters is read or started", "info");
+            return;
+        }
+        var ids = change.Select(c => c.Id).ToList();
+        var before = change.Select(c => new Chapter { Id = c.Id, Finished = c.Finished, ReadPage = c.Chapter.ReadPage, ReadOffset = c.Chapter.ReadOffset }).ToList();
         await Task.Run(() => Lib.Chapters.SetFinished(ids, read));
         await LoadChaptersAsync();
+        if (change.Count < 2) return;
+        Shell.Toast($"{change.Count} chapters marked {(read ? "read" : "unread")}", "ok", "Undo", async () =>
+        {
+            await Task.Run(() => Lib.Chapters.RestoreReading(before));
+            await LoadChaptersAsync();
+        });
     }
 
     /// <summary>Marks every chapter up to <paramref name="chapter"/> (in chapter order) read.</summary>
     public Task MarkReadUpTo(ChapterVM chapter)
     {
-        var upTo = _allChapters.TakeWhile(c => c != chapter).Append(chapter).Where(c => !c.Finished).ToList();
-        return MarkRead(upTo, true);
+        // by id: the list may have been loaded again since the menu opened (the reader saving its place)
+        var i = _allChapters.FindIndex(c => c.Id == chapter.Id);
+        return i < 0 ? Task.CompletedTask : MarkRead(_allChapters.Take(i + 1).Where(c => !c.Finished).ToList(), true);
+    }
+
+    /// <summary>Marks <paramref name="chapter"/> and every chapter after it unread (to read them again).</summary>
+    public Task MarkUnreadFrom(ChapterVM chapter)
+    {
+        var i = _allChapters.FindIndex(c => c.Id == chapter.Id);
+        return i < 0 ? Task.CompletedTask : MarkRead(_allChapters.Skip(i).ToList(), false);
     }
 
     public async Task RenameChapter(ChapterVM c)

@@ -681,7 +681,7 @@
                                     <TextBlock Text="{Binding ReadNextCaption}" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" Margin="0"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding ReadNext.Label}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding ReadNext.Sub}" Style="{StaticResource Mute}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding ReadNextSub}" Style="{StaticResource Mute}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="64">
                                     <TextBlock Text="{Binding ReadNext.StateText}" Style="{StaticResource Dim}" HorizontalAlignment="Right" />
@@ -1028,11 +1028,23 @@
                              Text="{Binding ChapterSearch, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
                     <ToggleButton Style="{StaticResource Chip}" Content="Hide read" c:Ui.Icon="&#xE71C;" IsChecked="{Binding HideRead}" Margin="0,0,8,6" />
                     <ToggleButton Style="{StaticResource Chip}" Content="Newest first" c:Ui.Icon="&#xE8CB;" IsChecked="{Binding NewestFirst}" Margin="0,0,8,6" />
+                    <Border Style="{StaticResource SegmentHost}" Margin="0,0,8,6">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource Segment}" c:Ui.Icon="&#xE8FD;" ToolTip="A line per chapter"
+                                         IsChecked="{Binding ChapterView, Converter={StaticResource Eq}, ConverterParameter=list}" />
+                            <RadioButton Style="{StaticResource Segment}" c:Ui.Icon="&#xF0E2;" ToolTip="Tiles: each chapter's first page"
+                                         IsChecked="{Binding ChapterView, Converter={StaticResource Eq}, ConverterParameter=tiles}" />
+                        </StackPanel>
+                    </Border>
+                    <ComboBox Width="104" Margin="0,0,8,6" ItemsSource="{Binding ChapterSizeChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                              SelectedValue="{Binding ChapterSize}" ToolTip="Tile size" Visibility="{Binding ChapterTiles, Converter={StaticResource Vis}}" />
                 </WrapPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                     <Button Content="{Binding CheckButtonText}" c:Ui.Icon="&#xE72C;" Command="{Binding CheckNowCommand}" Margin="0,0,8,0"
                             ToolTip="Look at the series' page for chapters that aren't here yet (only its list is read: nothing is downloaded)"
                             Visibility="{Binding HasSource, Converter={StaticResource Vis}}" />
+                    <ToggleButton Style="{StaticResource ToolToggle}" Content="Select" c:Ui.Icon="&#xE762;" IsChecked="{Binding ChapterSelectMode}" Margin="0,0,8,0"
+                                  ToolTip="Pick chapters to mark them read or unread together. Ctrl + click picks one, Shift + click a run of them, Ctrl + A all" />
                     <Button Content="Add" c:Ui.Icon="&#xE710;" Click="ComicAdd_Click" />
                 </StackPanel>
                 <!-- the last look at the series' page for new chapters -->
@@ -1067,26 +1079,41 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="30" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="num" Text="{Binding NumberText}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource B.TextDim}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <!-- picking: an empty ring on every line, a filled one on the picked -->
+                    <Border x:Name="selRing" Width="22" Height="22" CornerRadius="11" BorderThickness="2" BorderBrush="{DynamicResource B.TextMute}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                    <Border x:Name="selDot" Width="22" Height="22" CornerRadius="11" Background="{DynamicResource B.Accent}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0">
                         <TextBlock x:Name="title" Text="{Binding DisplayTitle}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="sub" Text="{Binding Sub}" Style="{StaticResource Mute}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
                     </StackPanel>
-                    <Border Grid.Column="2" Style="{StaticResource Pill}" Background="{DynamicResource B.AccentSoft}" Margin="10,0,0,0" VerticalAlignment="Center"
+                    <!-- the bookmark: the chapter read last, and where in it -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center" Background="Transparent"
+                                ToolTip="{Binding BookmarkTip}" Visibility="{Binding IsLastRead, Converter={StaticResource Vis}}">
+                        <Path Data="M0,0 H10 V14 L5,10.2 L0,14 Z" Fill="{DynamicResource B.Accent}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding PlaceText}" FontSize="11.5" Foreground="{DynamicResource B.Accent}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Border Grid.Column="3" Style="{StaticResource Pill}" Background="{DynamicResource B.AccentSoft}" Margin="10,0,0,0" VerticalAlignment="Center"
                             Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
                         <TextBlock Text="NEXT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource B.Accent}" />
                     </Border>
-                    <ProgressBar Grid.Column="3" Width="70" Height="4" Margin="12,0,0,0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" VerticalAlignment="Center"
+                    <ProgressBar Grid.Column="4" Width="70" Height="4" Margin="12,0,0,0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" VerticalAlignment="Center"
                                  Visibility="{Binding Started, Converter={StaticResource Vis}}" />
-                    <StackPanel Grid.Column="4" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" MinWidth="54">
+                    <StackPanel Grid.Column="5" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" MinWidth="54">
                         <TextBlock x:Name="check" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource B.Accent}"
                                    VerticalAlignment="Center" Margin="0,0,5,0" Visibility="{Binding Finished, Converter={StaticResource Vis}}" />
                         <TextBlock Text="{Binding StateText}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock x:Name="go" Grid.Column="5" Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
+                    <TextBlock x:Name="go" Grid.Column="6" Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource B.Accent}"
                                HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0" />
                 </Grid>
             </Border>
@@ -1107,7 +1134,101 @@
                     <Setter TargetName="sub" Property="Foreground" Value="{DynamicResource B.Danger}" />
                     <Setter TargetName="go" Property="Text" Value="&#xE7BA;" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding DataContext.ChapterSelectMode, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                    <Setter TargetName="num" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="selRing" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="go" Property="Visibility" Value="Hidden" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Chapter.IsSelected}" Value="True">
+                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                    <Setter TargetName="num" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="selRing" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="selDot" Property="Visibility" Value="Visible" />
+                </DataTrigger>
             </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- ===================== comic: chapter tiles (each chapter's first page) ===================== -->
+        <DataTemplate x:Key="ChapterTile" DataType="{x:Type vm:ChapterVM}">
+            <StackPanel x:Name="root" Background="Transparent" Cursor="Hand"
+                        Width="{Binding DataContext.TileWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        Margin="{Binding DataContext.ItemMargin, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        MouseLeftButtonUp="Chapter_Click" MouseRightButtonUp="Chapter_Menu">
+                <Grid Height="{Binding DataContext.ThumbHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                    <c:CoverView Source="{Binding Thumb}" Fallback="{DynamicResource B.Surface2}" Initials="{Binding NumberText}" Radius="10" FocusY="0" />
+                    <Border x:Name="dim" CornerRadius="10" Background="#8C000000" Visibility="Collapsed" />
+                    <Border x:Name="numPill" Style="{StaticResource BadgePill}" Margin="7" HorizontalAlignment="Left" VerticalAlignment="Top">
+                        <TextBlock Text="{Binding NumberText}" FontSize="11" FontWeight="Bold" Foreground="White" />
+                    </Border>
+                    <!-- the bookmark: the chapter read last -->
+                    <Path Data="M0,0 H16 V22 L8,16.5 L0,22 Z" Fill="{DynamicResource B.Accent}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,12,0"
+                          ToolTip="{Binding BookmarkTip}" Visibility="{Binding IsLastRead, Converter={StaticResource Vis}}">
+                        <Path.Effect>
+                            <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.5" />
+                        </Path.Effect>
+                    </Path>
+                    <Border Style="{StaticResource Pill}" Margin="7,7,7,9" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="{DynamicResource B.Accent}"
+                            Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
+                        <TextBlock Text="NEXT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}" />
+                    </Border>
+                    <Border Width="22" Height="22" CornerRadius="11" Margin="7,7,7,9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource B.Accent}"
+                            ToolTip="Read" Visibility="{Binding Finished, Converter={StaticResource Vis}}">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ProgressBar VerticalAlignment="Bottom" Height="3" Margin="8,0,8,3" Maximum="1" Value="{Binding Progress, Mode=OneWay}"
+                                 Visibility="{Binding Started, Converter={StaticResource Vis}}" />
+                    <Border CornerRadius="10" Background="#D9000000" Visibility="{Binding IsMissing, Converter={StaticResource Vis}}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{DynamicResource B.Warn}" HorizontalAlignment="Center" />
+                            <TextBlock Text="Not found" FontSize="11" Foreground="White" Margin="0,4,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="hover" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource B.BorderStrong}" Visibility="Collapsed" />
+                    <Border x:Name="selRing" Width="22" Height="22" CornerRadius="11" Margin="7" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Background="#66000000" BorderThickness="2" BorderBrush="White" Visibility="Collapsed" />
+                    <Border x:Name="sel" CornerRadius="10" BorderThickness="3" BorderBrush="{DynamicResource B.Accent}" Visibility="Collapsed" />
+                    <Border x:Name="selDot" Width="22" Height="22" CornerRadius="11" Margin="7" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Background="{DynamicResource B.Accent}" Visibility="Collapsed">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+                <TextBlock x:Name="title" Text="{Binding DisplayTitle}" Margin="2,7,2,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource B.Text}" ToolTip="{Binding DisplayTitle}" />
+                <TextBlock x:Name="sub" Text="{Binding TileSub}" Style="{StaticResource Mute}" FontSize="11" Margin="2,2,2,0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding PlaceText}" FontSize="11" Margin="2,2,2,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.Accent}"
+                           Visibility="{Binding IsLastRead, Converter={StaticResource Vis}}" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Finished}" Value="True">
+                    <Setter TargetName="dim" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="title" Property="Foreground" Value="{DynamicResource B.TextDim}" />
+                </DataTrigger>
+                <Trigger SourceName="root" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="hover" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <DataTrigger Binding="{Binding DataContext.ChapterSelectMode, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                    <Setter TargetName="numPill" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="selRing" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="numPill" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="selRing" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="sel" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="selDot" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type v:ChapterTileRow}">
+            <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource ChapterTile}" Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
         </DataTemplate>
 
         <!-- ===================== series: season chips + season header ===================== -->
@@ -1211,6 +1332,28 @@
                 <Button Content="Copy to…" c:Ui.Icon="&#xE8C8;" Click="BulkCopy_Click" Margin="6,0,0,0" />
                 <Button Content="Remove" Style="{StaticResource BtnDanger}" c:Ui.Icon="&#xE74D;" Click="BulkRemove_Click" Margin="6,0,0,0" />
                 <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Click="BulkClear_Click" Margin="6,0,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- a comic: what to do with the picked chapters -->
+        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
+                Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
+                Visibility="{Binding ChapterSelectedCount, Converter={StaticResource Vis}}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.45" Color="{DynamicResource C.Shadow}" />
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Margin="6,0,14,0" Foreground="{DynamicResource B.Text}">
+                    <Run Text="{Binding ChapterSelectedCount, Mode=OneWay}" /><Run Text=" selected" />
+                </TextBlock>
+                <Button Content="Mark read" c:Ui.Icon="&#xE73E;" Click="ChaptersRead_Click" ToolTip="Mark the picked chapters read" />
+                <Button Content="Mark unread" Style="{StaticResource BtnGhost}" Click="ChaptersUnread_Click" Margin="6,0,0,0"
+                        ToolTip="Mark the picked chapters unread: they start over" />
+                <Button Content="Read" c:Ui.Icon="&#xE736;" Click="ChaptersOpen_Click" Margin="6,0,0,0" ToolTip="Open the first picked chapter in the reader" />
+                <Button Content="All" Style="{StaticResource BtnGhost}" Click="ChaptersAll_Click" Margin="6,0,0,0" ToolTip="Pick every chapter shown (Ctrl + A)" />
+                <Button Content="Take off" Style="{StaticResource BtnDanger}" c:Ui.Icon="&#xE74D;" Click="ChaptersRemove_Click" Margin="6,0,0,0"
+                        ToolTip="Take the picked chapters off the comic (their files stay; Undo puts them back)" />
+                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Click="ChaptersClear_Click" Margin="6,0,0,0" />
             </StackPanel>
         </Border>
     </Grid>

@@ -11,6 +11,17 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New since 0.11.0 (in the next release)
+
+- A comic's chapters as tiles of their first pages (small, medium or large), or a line each as before.
+- Picking several chapters (Select, Ctrl+click, Shift+click, Ctrl+A) to mark them read or unread at once, read the
+  first or take them off, with Undo. On the Read page, picking comics marks every chapter of them read or unread.
+- The bookmark: the chapter read last has a ribbon with where you stopped and when; the Continue card says it too, and
+  a comic read to the end offers Read again. A chapter's menu has Mark unread from here on.
+- The reader: brightness (☀, or B a step at a time) and a warmer tint; each comic keeps its page width; scrolling by
+  itself goes on to the next chapter after a 3-second countdown; full screen shows the page number in a corner; coming
+  back to a half-read chapter says where you are.
+
 ## New in 0.11.0
 
 - Videos can be saved on this PC: the player's Save button, a web clip's Save the video, or the video's own ⋮ menu ›
@@ -344,7 +355,7 @@ A possible order:
 - **Page by page** (M). One or two pages at a time, right to left for manga, as a choice next to the long strip.
 
 - **Clean up read chapters** (S). Move the files of chapters you have read to the Recycle Bin.
-- **Chapter thumbnails** (S). A chapter's first page in the chapter list.
+
 - **Reading stats** (S). Chapters read per week, time spent, comics finished.
 
 ## Bigger ideas

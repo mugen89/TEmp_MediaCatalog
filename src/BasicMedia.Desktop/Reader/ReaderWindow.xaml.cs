@@ -54,6 +54,10 @@ public partial class ReaderWindow : Window
     private int _width, _lastFixed;
     private double _speed;
     private bool _auto;
+    /// <summary>How bright the pages are (percent), and whether they're tinted warmer.</summary>
+    private int _dim;
+    private bool _warm;
+    private static readonly int[] DimLevels = [100, 85, 70, 55, 40];
     private Dictionary<string, string> _pageKeys = [];
 
     // where reading is
@@ -115,6 +119,8 @@ public partial class ReaderWindow : Window
         _lastFixed = int.TryParse(Prefs.Get("reader.lastWidth"), out var lw) && lw > 0 ? lw : 800;
         _speed = double.TryParse(Prefs.Get("reader.speed"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)
             ? Math.Clamp(s, 0.25, 8) : 1;
+        _dim = int.TryParse(Prefs.Get("reader.dim"), out var d) ? Math.Clamp(d, 30, 100) : 100;
+        _warm = Prefs.Flag("reader.warm", false);
         UpdateWidthButton();
         UpdateTips();
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -149,6 +155,10 @@ public partial class ReaderWindow : Window
         _comic = comic;
         _chapters = chapters;
         TitleText.Text = comic.Name;
+        // each comic keeps the width it was last read at (one never read here: the width last picked)
+        if (int.TryParse(Prefs.Get(WidthKey(comic.Id)), out var w) && w >= 0) _width = w;
+        else if (int.TryParse(Prefs.Get("reader.width"), out var g) && g >= 0) _width = g;
+        UpdateWidthButton();
         try { await EnsureWebAsync(); }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -213,6 +223,10 @@ public partial class ReaderWindow : Window
         var start = at ?? (ch.Started ? (ch.ReadPage, ch.ReadOffset) : (0, 0.0));
         _page = start.Item1;
         _offset = start.Item2;
+        // back in a chapter left half-read: say so, and where
+        var note = at is null && ch.Started && (start.Item1 > 0 || start.Item2 > 0.02) && book.Count > 0
+            ? $"Back where you left off · page {Math.Min(book.Count, start.Item1 + 1)} of {book.Count}"
+            : null;
         Message.Visibility = Visibility.Collapsed;
         Web.Visibility = Visibility.Visible;
         var prev = index > 0 ? _chapters[index - 1] : null;
@@ -232,6 +246,9 @@ public partial class ReaderWindow : Window
             },
             start = new { page = start.Item1, offset = start.Item2 },
             width = _width,
+            dim = _dim / 100.0,
+            warm = _warm,
+            note,
             accent = AccentColor(),
             keys = PageKeys(),
         });
@@ -335,7 +352,52 @@ public partial class ReaderWindow : Window
         AutoBtn.ToolTip = $"Scroll by itself{Keys("rd.auto")}. While it scrolls, ↑ and ↓ change the speed";
         ListBtn.ToolTip = $"The chapters{Keys("rd.chapters")}";
         FullBtn.ToolTip = $"Fullscreen{Keys("rd.fullscreen")}, or double-click the pages";
-        WidthBtn.ToolTip = $"How wide the pages are. Ctrl + wheel or {KeyText.Of("rd.wider") ?? "Ctrl + +"} / {KeyText.Of("rd.narrower") ?? "Ctrl + −"} fine-tune it";
+        WidthBtn.ToolTip = $"How wide the pages are, kept for each comic. Ctrl + wheel or {KeyText.Of("rd.wider") ?? "Ctrl + +"} / {KeyText.Of("rd.narrower") ?? "Ctrl + −"} fine-tune it";
+        DimBtn.ToolTip = $"Brightness: {(_dim >= 100 ? "full" : $"{_dim} %")}{(_warm ? ", warmer" : "")}{Keys("rd.dim")}";
+    }
+
+    // ---- brightness -----------------------------------------------------------------------------
+
+    private void SetDim(int level, bool warm, bool say = true)
+    {
+        _dim = Math.Clamp(level, 30, 100);
+        _warm = warm;
+        Prefs.Set("reader.dim", _dim.ToString());
+        Prefs.Set("reader.warm", _warm);
+        UpdateTips();
+        Post(new
+        {
+            type = "dim",
+            level = _dim / 100.0,
+            warm = _warm,
+            say = say ? (_dim >= 100 ? "Full brightness" : $"Brightness {_dim} %") + (_warm ? " · warmer" : "") : null,
+        });
+    }
+
+    /// <summary>The brightness key: a step dimmer each press, then back to full.</summary>
+    private void StepDim()
+    {
+        var i = Array.IndexOf(DimLevels, _dim);
+        var next = i < 0 ? DimLevels.FirstOrDefault(l => l < _dim, 100) : i + 1 < DimLevels.Length ? DimLevels[i + 1] : 100;
+        SetDim(next, _warm);
+    }
+
+    private void Dim_Click(object sender, RoutedEventArgs e)
+    {
+        var items = new List<object>
+        {
+            Menus.Check("Full brightness", _dim >= 100, () => SetDim(100, _warm)),
+            Menus.Check("A little dimmer · 85 %", _dim == 85, () => SetDim(85, _warm)),
+            Menus.Check("Dimmer · 70 %", _dim == 70, () => SetDim(70, _warm)),
+            Menus.Check("Dim · 55 %", _dim == 55, () => SetDim(55, _warm)),
+            Menus.Check("Darkest · 40 %", _dim == 40, () => SetDim(40, _warm)),
+        };
+        if (!DimLevels.Contains(_dim)) items.Add(Menus.Check($"Yours · {_dim} %", true, () => { }));
+        items.Add(Menus.Sep());
+        items.Add(Menus.Check("Warmer (less blue, for the night)", _warm, () => SetDim(_dim, !_warm)));
+        items.Add(Menus.Sep());
+        items.Add(Menus.Item(KeyText.Of("rd.dim") is { } k ? $"{k} steps it down, then back to full" : "Set a key for it in Settings › Keys", null, () => { }, enabled: false));
+        Menus.Drop((FrameworkElement)sender, items);
     }
 
     private void UpdateWidthButton() => WidthBtn.Content = _width == 0 ? "Fit" : $"{_width} px";
@@ -349,9 +411,12 @@ public partial class ReaderWindow : Window
             Prefs.Set("reader.lastWidth", _width.ToString());
         }
         Prefs.Set("reader.width", _width.ToString());
+        if (_comic is { } c) Prefs.Set(WidthKey(c.Id), _width.ToString());
         UpdateWidthButton();
         if (tell) Post(new { type = "width", value = _width });
     }
+
+    private static string WidthKey(long comicId) => $"reader.width.{comicId}";
 
     /// <summary>The page area's width in CSS pixels (the same as WPF's).</summary>
     private double ViewWidth => Math.Max(200, Web.ActualWidth - 16);
@@ -541,6 +606,7 @@ public partial class ReaderWindow : Window
             case "rd.fit": SetWidth(_width == 0 ? _lastFixed : 0); break;
             case "rd.chapters": if (Panel.Visibility == Visibility.Visible) ClosePanel(); else OpenPanel(); break;
             case "rd.auto": SetAuto(!_auto); break;
+            case "rd.dim": StepDim(); break;
             case "rd.down": Page(1); break;
             case "rd.up": Page(-1); break;
         }
@@ -567,6 +633,7 @@ public partial class ReaderWindow : Window
             var b = SystemParameters.WindowResizeBorderThickness;
             Root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(b.Left + 1, b.Top + 1, b.Right + 1, b.Bottom + 1) : new Thickness(1);
         }
+        Post(new { type = "fs", on }); // the bar is gone: the page shows which page in a corner
         if (_webReady) Web.Focus();
     }
 
@@ -706,6 +773,17 @@ public partial class ReaderWindow : Window
     internal void DevScroll(double y) => _ = Web.CoreWebView2.ExecuteScriptAsync($"window.scrollTo(0, {y.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
 
     internal void DevRun(string action) => Run(action);
+
+    /// <summary>For dev checks: brightness as the menu sets it.</summary>
+    internal void DevDim(int level, bool warm) => SetDim(level, warm);
+
+    /// <summary>For dev checks: the page as in fullscreen (the corner counter), without the window leaving its place off screen.</summary>
+    internal void DevPageFullscreen(bool on) => Post(new { type = "fs", on });
+
+    /// <summary>For dev checks: the open chapter, and whether it scrolls by itself.</summary>
+    internal string? DevChapter => Current?.Label;
+    internal bool DevAuto => _auto;
+    internal int DevWidth => _width;
 
     /// <summary>For dev checks: a key pressed in the page as the browser gets it (DevTools input: the page's own handling runs).</summary>
     internal async Task DevKeyAsync(string code, string key, int vk, bool shift)

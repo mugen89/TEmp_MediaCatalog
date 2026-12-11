@@ -76,6 +76,16 @@ public sealed class ChapterRow(ChapterVM chapter) : IRow
     public bool SameAs(object other) => other is ChapterRow r && ReferenceEquals(r.Chapter, Chapter);
 }
 
+/// <summary>A row of chapter tiles (each chapter's first page).</summary>
+public sealed class ChapterTileRow(IReadOnlyList<ChapterVM> items, double width, double thumbHeight, double gap) : IRow
+{
+    public IReadOnlyList<ChapterVM> Items { get; } = items;
+    public double TileWidth { get; } = width;
+    public double ThumbHeight { get; } = thumbHeight;
+    public Thickness ItemMargin { get; } = new(0, 0, gap, gap + 2);
+    public bool SameAs(object other) => other is ChapterTileRow r && r.TileWidth == TileWidth && r.ThumbHeight == ThumbHeight && r.Items.SequenceEqual(Items);
+}
+
 public sealed class SectionRow(SectionGroup group, string kind) : IRow
 {
     public SectionGroup Group { get; } = group;

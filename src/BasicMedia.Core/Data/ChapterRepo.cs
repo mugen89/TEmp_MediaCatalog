@@ -83,6 +83,34 @@ public sealed class ChapterRepo(Db db)
             : "UPDATE chapters SET finished=0, read_page=0, read_offset=0 WHERE id IN @ids", new { ids });
     }
 
+    /// <summary>Marks every chapter of these comics read (or unread: they start over).</summary>
+    public void SetFinishedForComics(IReadOnlyCollection<long> catalogIds, bool finished)
+    {
+        if (catalogIds.Count == 0) return;
+        using var c = db.Open();
+        c.Execute(finished
+            ? "UPDATE chapters SET finished=1 WHERE catalog_id IN @catalogIds"
+            : "UPDATE chapters SET finished=0, read_page=0, read_offset=0 WHERE catalog_id IN @catalogIds", new { catalogIds });
+    }
+
+    /// <summary>Puts chapters' read marks and places back as they were (Undo).</summary>
+    public void RestoreReading(IEnumerable<Chapter> chapters)
+    {
+        using var c = db.Open();
+        using var tx = c.BeginTransaction();
+        foreach (var ch in chapters)
+            c.Execute("UPDATE chapters SET finished=@Finished, read_page=@ReadPage, read_offset=@ReadOffset WHERE id=@Id", ch, tx);
+        tx.Commit();
+    }
+
+    /// <summary>The chapters of these comics, as they are now (to undo a change to their read marks).</summary>
+    public List<Chapter> ForComics(IReadOnlyCollection<long> catalogIds)
+    {
+        if (catalogIds.Count == 0) return [];
+        using var c = db.Open();
+        return c.Query<Chapter>("SELECT * FROM chapters WHERE catalog_id IN @catalogIds", new { catalogIds }).ToList();
+    }
+
     /// <summary>A chapter's pages and their sizes, measured when it was opened.</summary>
     public void SetPages(long id, int pages, string? sizes)
     {
