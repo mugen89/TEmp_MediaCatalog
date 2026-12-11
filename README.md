@@ -128,10 +128,20 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - the page itself in the built-in browser;
   - your default browser.
   Streams play through a small local server inside the app, so they start at once and seek freely.
-- **A cleaner player for web pages.** Ads, trackers, pop-ups, jumps to other sites and downloads are blocked in the
-  player. It uses a built-in list of common networks, plus your own domains and any filter lists you add (Settings ›
-  Playback). On a site's own page, the player fills the window with the site's video, controls included, once it plays.
-  The video button in the player's bar switches back to the whole page.
+- **A cleaner player for web pages.** Ads, trackers, pop-ups and jumps to other sites are blocked in the player, and
+  so is any download a page starts that isn't a video, music or a picture. It uses a built-in list of common networks,
+  plus your own domains and any filter lists you add (Settings › Playback). On a site's own page, the player fills the
+  window with the site's video, controls included, once it plays. The video button in the player's bar switches back
+  to the whole page.
+- **Save videos.** The player's **Save** button, a web clip's menu › **Save the video** (several at once too), or the
+  video's own ⋮ menu › **Download** saves the video on this PC, by default in **Videos\BasicMedia** (Settings › Saving
+  videos). A saved link then plays from the PC, even offline. A video that plays straight from its address is saved
+  from there, with the headers its site wants; one that plays in a site's own player, or streams in pieces, is saved
+  with yt-dlp (with ffmpeg there, the best video up to 1080p and its sound are saved apart and joined). A video, music
+  or picture file a site's own page offers is saved too. **Downloads**, in the title bar of the main window and of the
+  player, shows each save's progress, speed and time left, with a button to stop it and, once done, one to show it in
+  Explorer. Three are saved at a time; the others wait their turn. Closing the player doesn't stop a page's download:
+  it finishes out of sight. Quitting asks first while videos are being saved.
 - **Folders.** Add folders and scan them, with or without their sub-folders (a folder's menu › **Include
   sub-folders**). Files show as a list with their location (the sub-folder they are in) or as tiles with Windows' own
   thumbnails in three sizes, and sit on shelves as in the web app: **Inbox**, **Video**, **Video 2** and **Dump**
@@ -212,9 +222,11 @@ Requirements:
 - For web playback, the Microsoft Edge WebView2 Runtime. It is part of Windows 11 and of up-to-date Windows 10.
 
 Optional tools go in the `Tools` folder next to the exe:
-- `yt-dlp.exe` finds direct streams for web links. **Settings › Playback › Get yt-dlp** downloads the latest release
-  from the yt-dlp GitHub page and checks its SHA-256. Sites change often, so update it from time to time.
-- `ffmpeg.exe` and `ffprobe.exe` are detected now and will be used by the coming media tools.
+- `yt-dlp.exe` finds direct streams for web links, and saves videos that play in a site's own player.
+  **Settings › Playback › Get yt-dlp** downloads the latest release from the yt-dlp GitHub page and checks its
+  SHA-256. Sites change often, so update it from time to time.
+- `ffmpeg.exe` lets yt-dlp join a video and its sound when a site keeps them apart. It and `ffprobe.exe` will also be
+  used by the coming media tools.
 
 ## Updating
 

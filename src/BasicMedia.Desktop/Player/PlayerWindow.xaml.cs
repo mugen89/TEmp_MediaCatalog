@@ -6,7 +6,9 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using BasicMedia.Core.Comics;
 using BasicMedia.Core.Data;
+using BasicMedia.Core.Downloads;
 using BasicMedia.Core.Playback;
 using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Controls;
@@ -19,8 +21,10 @@ namespace BasicMedia.Desktop.Player;
 /// <summary>
 /// One reusable player window. Local files and streams play in an HTML5 video element on https://bm.local, fed by the
 /// local stream server (resume, screenshots, keyboard); embeds load the provider's player; "page" mode loads the site
-/// itself for custom players and, once its video plays, fills the window with that player. Ads, pop-ups, jumps to
-/// other sites and downloads are blocked while the player shows web content.
+/// itself for custom players and, once its video plays, fills the window with that player. Ads, pop-ups and jumps to
+/// other sites are blocked while the player shows web content. Downloads: the video's own (its ⋮ menu, Save video as,
+/// the bar's Save) is saved by the app; a video, music or picture file a site's page offers is saved by this window's
+/// browser (which stays, hidden, until it's done if the window is closed); any other file is stopped.
 /// </summary>
 public partial class PlayerWindow : Window
 {
@@ -80,6 +84,7 @@ public partial class PlayerWindow : Window
             }
             _instance.Show();
         }
+        if (!_instance.IsVisible) _instance.Wake(); // kept, hidden, while a page's download finished
         if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
         _instance.Activate();
         _ = _instance.LoadQueue(queue, index, owner, at);
@@ -96,17 +101,133 @@ public partial class PlayerWindow : Window
             MaxBtn.Content = WindowState == WindowState.Maximized ? Glyph.Restore : Glyph.Maximize;
         };
         PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
-        Closing += (_, _) => SaveProgress(force: true);
+        Closing += (_, e) =>
+        {
+            SaveProgress(force: true);
+            if (App.Quitting || !DownloadsVM.Instance.HasPageSaves(this)) return;
+            // a site's file is still being saved by this window's browser: the window goes, its browser stays until it's done
+            e.Cancel = true;
+            GoQuiet();
+        };
         SignInWindow.Finished += OnSignInFinished;
         KeyMap.Changed += OnKeysChanged;
+        DownloadsVM.Instance.PageSaveEnded += OnPageSaveEnded;
         Closed += (_, _) =>
         {
             Cropper.Cancel();
             AdBlocker.Changed -= OnBlockListChanged;
             SignInWindow.Finished -= OnSignInFinished;
             KeyMap.Changed -= OnKeysChanged;
+            DownloadsVM.Instance.PageSaveEnded -= OnPageSaveEnded;
             _server.Dispose();
         };
+    }
+
+    /// <summary>Hidden while a page's download finishes: silent, and off the screen and taskbar.</summary>
+    private void GoQuiet()
+    {
+        Cropper.Cancel();
+        DlBtn.Close();
+        if (_fullscreen) SetFullscreen(false);
+        try { if (_webReady) Web.CoreWebView2.IsMuted = true; } catch { }
+        Hide();
+    }
+
+    /// <summary>Back from <see cref="GoQuiet"/>: played again.</summary>
+    private void Wake()
+    {
+        try { if (_webReady) Web.CoreWebView2.IsMuted = App.Args.DevShot is not null; } catch { }
+        Show();
+    }
+
+    private void OnPageSaveEnded(Window owner)
+    {
+        // the last page download of a window kept only for it: now it can close
+        if (ReferenceEquals(owner, this) && !IsVisible && !DownloadsVM.Instance.HasPageSaves(this)) Close();
+    }
+
+    /// <summary>
+    /// A download in the player. The video's own (its ⋮ menu's Download, Save video as) is saved by the app from where
+    /// it comes from: the file, or the stream with the headers its host wants. A video, music or picture file a site's
+    /// page offers is saved by the browser and followed in Downloads; anything else (programs, archives) is stopped.
+    /// </summary>
+    private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        e.Handled = true; // the app's Downloads list shows it, not the browser's
+        var op = e.DownloadOperation;
+        var chosen = Picked(e.ResultFilePath);
+        if (_server.SourceOf(op.Uri) is { } src)
+        {
+            e.Cancel = true;
+            DownloadsVM.Instance.SaveSource(Current, src, chosen, _plan, this);
+            return;
+        }
+        if (!SaveFiles.IsMedia(op.MimeType, e.ResultFilePath))
+        {
+            e.Cancel = true;
+            Note($"stopped a download that isn't a video, music or a picture ({Path.GetFileName(e.ResultFilePath)})");
+            return;
+        }
+        try
+        {
+            if (chosen is null)
+            {
+                var folder = DownloadsVM.Folder;
+                Directory.CreateDirectory(folder);
+                e.ResultFilePath = UniqueFile(folder, Path.GetFileName(e.ResultFilePath));
+            }
+            DownloadsVM.Instance.TrackPage(op, e.ResultFilePath, this);
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            e.Cancel = true;
+            Note($"couldn't save the page's download: {ex.Message}");
+        }
+    }
+
+    /// <summary>The place picked in a Save as box, or null when the browser chose its own folder.</summary>
+    private string? Picked(string path)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            var own = Web.CoreWebView2.Profile.DefaultDownloadFolderPath;
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(own)) return null;
+            return string.Equals(Path.GetFullPath(dir).TrimEnd('\\'), Path.GetFullPath(own).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? null : path;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>"name.mp4", else "name (2).mp4"…: a file name not in <paramref name="folder"/> yet.</summary>
+    private static string UniqueFile(string folder, string name)
+    {
+        var safe = CbzWriter.SafeName(Path.GetFileNameWithoutExtension(name), 120);
+        var ext = Path.GetExtension(name);
+        for (var i = 1; ; i++)
+        {
+            var p = Path.Combine(folder, (i == 1 ? safe : $"{safe} ({i})") + ext);
+            if (!File.Exists(p) && !DownloadsVM.Instance.Items.Any(d => d.IsRunning && string.Equals(d.Path ?? "", p, StringComparison.OrdinalIgnoreCase))) return p;
+        }
+    }
+
+    /// <summary>Save shows for a web clip that isn't on this PC yet (a saved one plays from here, as a local file).</summary>
+    private void UpdateSaveBtn()
+    {
+        var clip = Current;
+        var can = clip is { IsWeb: true } && _plan is { Kind: not (PlayKind.LocalFile or PlayKind.External or PlayKind.Unavailable) }
+                  && !(clip.Clip.WDownload is { Length: > 0 } saved && File.Exists(saved));
+        SaveBtn.Visibility = can ? Visibility.Visible : Visibility.Collapsed;
+        if (!can) return;
+        var plain = _plan is { Kind: PlayKind.DirectStream } p && !p.Resolver.Contains("HLS", StringComparison.Ordinal) && !SaveFiles.IsPlaylist(p.Target);
+        SaveBtn.ToolTip = plain || App.Tools.YtDlp is not null
+            ? "Save this video on this PC (it then plays from there; Downloads shows how it's going)"
+            : "Save this video on this PC: this one needs yt-dlp (Settings › Tools)";
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (Current is { IsWeb: true } clip) DownloadsVM.Instance.SaveClip(clip, _plan, this);
     }
 
     /// <summary>After a sign-in, try the current video again: YouTube may play it now.</summary>
@@ -155,12 +276,7 @@ public partial class PlayerWindow : Window
             if (AdBlocker.Enabled) CountBlocked();
         };
         core.NavigationStarting += OnNavigationStarting;
-        core.DownloadStarting += (_, e) =>
-        {
-            e.Cancel = true;
-            e.Handled = true;
-            Note("stopped a download the page started");
-        };
+        core.DownloadStarting += OnDownloadStarting;
         core.PermissionRequested += OnPermissionRequested;
         core.WebMessageReceived += OnMessage;
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
@@ -211,6 +327,7 @@ public partial class PlayerWindow : Window
         NextBtn.IsEnabled = _index < _queue.Count - 1;
         UpdateQueue(scroll: true);
         FocusBtn.Visibility = Visibility.Collapsed;
+        SaveBtn.Visibility = Visibility.Collapsed;
         SubText.Text = Sub(clip, "resolving…");
 
         try
@@ -272,6 +389,7 @@ public partial class PlayerWindow : Window
                 ShowMessage("Can't play this item", plan.Note ?? "Nothing to play.", canExternal: false);
                 break;
         }
+        UpdateSaveBtn();
     }
 
     /// <summary>
@@ -850,6 +968,79 @@ public partial class PlayerWindow : Window
 
     internal static PlayerWindow? Instance => _instance;
 
+    /// <summary>For dev checks: the address the page's video plays from.</summary>
+    internal async Task<string?> DevVideoSrcAsync() =>
+        JsonSerializer.Deserialize<string?>(await Web.CoreWebView2.ExecuteScriptAsync("(document.querySelector('video') || {}).currentSrc || null"));
+
+    /// <summary>For dev checks: what the ⋮ menu's Download does with the player's own video (as the download event does).</summary>
+    internal DownloadVM? DevSaveOwn(string src) => _server.SourceOf(src) is { } s ? DownloadsVM.Instance.SaveSource(Current, s, null, _plan, this) : null;
+
+    /// <summary>For dev checks: presses the bar's Save.</summary>
+    internal void DevSave() => Save_Click(this, new RoutedEventArgs());
+
+    internal bool DevSaveShown => SaveBtn.Visibility == Visibility.Visible;
+
+    /// <summary>
+    /// For dev checks: opens the video's own ⋮ menu and presses its Download, as a person does (mouse presses sent to
+    /// the page through the browser's DevTools protocol, at the buttons the media controls show).
+    /// </summary>
+    internal async Task<string> DevMenuDownloadAsync()
+    {
+        var core = Web.CoreWebView2;
+        async Task<(double X, double Y)?> Find(string pseudo)
+        {
+            var doc = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("DOM.getDocument", "{\"depth\":-1,\"pierce\":true}"));
+            int? id = null;
+            void Walk(JsonElement n)
+            {
+                if (id is not null) return;
+                if (n.TryGetProperty("attributes", out var a))
+                {
+                    var list = a.EnumerateArray().Select(x => x.GetString()).ToList();
+                    for (var i = 0; i + 1 < list.Count; i += 2)
+                        if (list[i] == "pseudo" && list[i + 1] == pseudo) { id = n.GetProperty("nodeId").GetInt32(); return; }
+                }
+                foreach (var key in new[] { "children", "shadowRoots" })
+                    if (n.TryGetProperty(key, out var kids)) foreach (var k in kids.EnumerateArray()) Walk(k);
+            }
+            Walk(doc.RootElement.GetProperty("root"));
+            if (id is null) return null;
+            var box = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("DOM.getBoxModel", $"{{\"nodeId\":{id}}}"));
+            var q = box.RootElement.GetProperty("model").GetProperty("border").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            return ((q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4);
+        }
+        if (await Find("-internal-media-controls-overflow-button") is not { } more) return "no ⋮ button in the video's controls";
+        await DevClickAt(more.X, more.Y);
+        await Task.Delay(700);
+        if (await Find("-internal-media-controls-download-button") is not { } item) return $"⋮ at {more.X:0},{more.Y:0}, but no Download in its menu";
+        await DevClickAt(item.X, item.Y);
+        return $"pressed ⋮ ({more.X:0},{more.Y:0}) then Download ({item.X:0},{item.Y:0})";
+    }
+
+    /// <summary>For dev checks: a mouse click on the page at (x, y), sent through the browser's DevTools protocol.</summary>
+    private async Task DevClickAt(double px, double py)
+    {
+        var core = Web.CoreWebView2;
+        var x = px.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var y = py.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"mouseMoved\",\"x\":{x},\"y\":{y}}}");
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"mousePressed\",\"x\":{x},\"y\":{y},\"button\":\"left\",\"clickCount\":1}}");
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"mouseReleased\",\"x\":{x},\"y\":{y},\"button\":\"left\",\"clickCount\":1}}");
+    }
+
+    /// <summary>For dev checks: clicks the page's element <paramref name="selector"/> (a site's link), as a person does.</summary>
+    internal async Task<string> DevClickAsync(string selector)
+    {
+        var r = await Web.CoreWebView2.ExecuteScriptAsync(
+            $"(() => {{ const e = document.querySelector({JsonSerializer.Serialize(selector)}); if (!e) return null; e.scrollIntoView({{block: 'center'}}); " +
+            "const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()");
+        if (JsonSerializer.Deserialize<double[]?>(r) is not [var x, var y]) return $"no {selector} on the page";
+        await DevClickAt(x, y);
+        return $"clicked {selector} at {x:0},{y:0}";
+    }
+
+    internal string DevSub => SubText.Text;
+
     /// <summary>Saves the window (bar and page) to <paramref name="file"/>; returns a status line for the shot log.</summary>
     /// <summary>For dev screenshots: take a screenshot, select a box, save the window, then save the box on the clip.</summary>
     internal async Task<string> DevCropAsync(string file)
@@ -903,6 +1094,7 @@ public partial class PlayerWindow : Window
                 var at = Web.TranslatePoint(new Point(0, 0), root);
                 dc.DrawImage(img, new Rect(at.X, at.Y, Web.ActualWidth, Web.ActualHeight));
             }
+            if (DevShowDownloads) DlBtn.DevDraw(dc, root);
         }
         var final = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         final.Render(dv);
@@ -916,6 +1108,9 @@ public partial class PlayerWindow : Window
             : $"\"message: {MessageTitle.Text}\"";
         return $"{SubText.Text} | blocked {_blocked} | focus button {(FocusBtn.Visibility == Visibility.Visible ? FocusBtn.IsChecked : "hidden")} | page {state} | at {core.Source}";
     }
+
+    /// <summary>For dev shots: the Downloads list drawn into the saved window, where it opens.</summary>
+    internal bool DevShowDownloads { get; set; }
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);
     private void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

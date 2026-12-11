@@ -65,6 +65,8 @@ public partial class App : Application
     public static ToolLocator Tools { get; private set; } = null!;
     public static PlaybackService Playback { get; private set; } = null!;
     public static StartupArgs Args { get; private set; } = new();
+    /// <summary>The main window is closing: other windows close for good (a player kept for a page's download too).</summary>
+    public static bool Quitting { get; set; }
     /// <summary>False for --offline and screenshot runs: nothing reaches out to the web on its own.</summary>
     public static bool Online => !Args.Offline && Args.DevShot is null;
 

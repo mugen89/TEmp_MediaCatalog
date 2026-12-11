@@ -41,6 +41,9 @@
                     </StackPanel>
                     <ToggleButton x:Name="FocusBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE714;" Click="Focus_Click" Margin="2,0" Visibility="Collapsed"
                                   ToolTip="Fill the window with the page's video (click again to see the whole page)" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="SaveBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="{x:Static c:Glyph.Save}" Click="Save_Click" Visibility="Collapsed"
+                            ToolTip="Save this video on this PC" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <c:DownloadsButton x:Name="DlBtn" Margin="2,0" />
                     <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE722;" ToolTip="Screenshot (S / Ctrl+S)" Click="Shot_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="WatchedBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE73E;" ToolTip="Watched (W / Ctrl+D)" Click="Watched_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="FavBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xEB51;" ToolTip="Favorite" Click="Fav_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True" />

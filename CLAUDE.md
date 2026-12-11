@@ -47,6 +47,16 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   switch that ends a series (new chapters found and got; the site's state change wins). `reader` also pages with Space
   from the app and in the page (CDP `Input.dispatchKeyEvent`) and logs where it scrolled. `cover-gif` with
   `--play <gif>` makes it a catalog's cover: it must play on the page and stay still on its tile until pointed at.
+  `save` (`Dev/DevShot.Saves.cs`) with `--play http://127.0.0.1:<port>`, a stand-in site that sends
+  `/v/test-pattern.mp4` slowly (with ranges, `?query` ignored) and serves `/page.html` (a `<video>`, an `a#dl download`
+  link to the video and an `a#exe download` link to a dummy `/files/setup.exe`): it presses the video's own ⋮ ›
+  Download through CDP (`DOM.getDocument` with `pierce` finds the `pseudo` attributes
+  `-internal-media-controls-overflow-button` and `-download-button`; `Input.dispatchMouseEvent`), saves the player and
+  the main window mid-way with their Downloads lists drawn in (`-main.png`), then checks the file is whole and the link
+  plays its downloaded copy, the bar's Save, Stop (nothing left), the catalog's Save, and the page's video link saved
+  while the player is closed (hidden until done) and its program link stopped. When a yt-dlp is found it also saves
+  three page-mode links with it (one ends in a failure, one is stopped). The saves go to `<shots>\saved`.
+  `settings-save` shows Settings › Saving videos.
   `--placeholders` draws every image as a placeholder, for libraries whose images must not be looked at. The window
   height is clamped to the screen, about 1460 px.
 - There is no test suite. Verify by building, running bmcli `check`, and dev-shots of the demo library.
@@ -199,7 +209,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     Per-domain `WebResourceRequested` filters (one catch-all above 4000 domains); a blocked script gets an empty 200,
     anything else a 403; a site the user opened is never blocked as first party. New windows are refused (a site's own
     link that wanted a new tab opens in place). Top-level navigations the app did not start are cancelled unless
-    same-site on a site page. Downloads are cancelled and noisy permissions denied.
+    same-site on a site page. Noisy permissions are denied. Downloads: see `DownloadsVM`.
   - `WebEnv`: the one browser profile (`Data\cache\webview`) for the player and `SignInWindow` (Google's sign-in page,
     so YouTube plays as the user). WebView2 needs identical environment options per profile folder: create
     environments only through `WebEnv.GetAsync()`. An embed's "Sign in" link opens `SignInWindow`; its "Watch on
@@ -384,6 +394,24 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - The update source is `UpdateRepo` in `Directory.Build.props`. The setting `updates.repo` overrides it; it can be a path
   to a `releases.json` in GitHub's format, for local tests.
 
+- Saving videos (`ViewModels/DownloadsVM.cs`, `Core/Downloads/Saving.cs`, `Controls/DownloadsButton`).
+  - `DownloadsVM` holds the session's saves (newest first, up to 40) for the Downloads button of the main window, the
+    player and the grid; a save started from a window opens that window's list. Three run at once; the others wait.
+  - `SaveClip` (the player's Save, the catalog's Save the video): a DirectStream plan that isn't HLS is saved by
+    `HttpSaver` with the plan's headers (as the proxy sends them; it resumes with ranges after a drop); anything else
+    goes to `YtDlpSaver` with the clip's link (`--progress-template` lines `BMDL …`/`BMPP …`, `--print
+    after_move:filepath`, `--` before the link; with ffmpeg `-f bv*+ba/b --merge-output-format mp4/mkv`, else `-f b`).
+    A link's own video sets `web_items.download_path` (`WebRepo.SetDownload`), so the downloaded-copy resolver plays it.
+  - The player's `OnDownloadStarting`: its own video (the ⋮ menu's Download, Save video as; `MediaServer.SourceOf`)
+    is cancelled and saved by the app (`SaveSource`: a copy for a file, `HttpSaver` for a stream, yt-dlp for HLS). A
+    site page's video, music or picture file (`SaveFiles.IsMedia`) is saved by WebView2 itself into the save folder and
+    followed (`TrackPage`); anything else is cancelled with a note. A Save as pick is kept: it's told apart from the
+    browser's own folder (`Profile.DefaultDownloadFolderPath`). Closing the player while a page's file is saved hides
+    it, muted, until `PageSaveEnded`; `App.Quitting` lets it close. The grid saves its tiles' own videos only.
+  - Names come from `SaveFiles.Reserve` (no file of that name in the folder, none taken by a running save); files are
+    written as `.part` and renamed when whole; a stopped or failed save leaves nothing. The folder is the profile pref
+    `save.folder` (default `Videos\BasicMedia`). The main window asks before quitting while saves run.
+
 ## WebView2 traps (learned the hard way)
 
 - `WebResourceRequested` reads a response stream completely before handing it to the page, and reads all intercepted
@@ -392,6 +420,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - `https://bm.local` (intercepted) may load `http://127.0.0.1:<port>` without a local-network prompt. Keep the CORS
   header, or canvas screenshots of streams break.
 - Runtime 158 plays HLS natively; DASH and HEVC do not play.
+- `DownloadStarting`: `Handled = true` hides the browser's own download box; `ResultFilePath` set in the handler moves
+  the file; `Cancel` stops it. The video controls' ⋮ menu offers Download for http(s) sources like the StreamServer's.
 - `AddScriptToExecuteOnDocumentCreatedAsync` runs in iframes too; `NavigationStarting` fires only for the top level.
 - A syntax error anywhere in `player.html`'s (or `grid.html`'s) script silently breaks all built-in playback (the page
   never posts `ready`). Run `node --check` on the script after editing; watch for apostrophes inside single-quoted strings.

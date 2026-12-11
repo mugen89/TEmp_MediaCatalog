@@ -28,7 +28,7 @@ public static partial class DevShot
                                      "settings-dev,settings-remove,settings-seal,home-cleared,catalog-end,screenshots-all,clip-shots," +
                                      "rankings-8,rankings-standings,rankings-random,catalog-rank," +
                                      "tournament-match,tournament-bracket,tournament-direct,tournament-results,tournament-standings,tournament-history,catalog-tournament," +
-                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-missing,dump-delete,dump-deleted," +
+                                     "web-tiles,gallery-shots,gallery-zoom,screenshots-zoom,catalog-shots,home-counts,settings-maint,settings-save,settings-missing,dump-delete,dump-deleted," +
                                      "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear," +
                                      "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
                                      "read-home,read-comic,reader,reader-panel,reader-seams";
@@ -63,6 +63,7 @@ public static partial class DevShot
                     if (shot == "pull") { log.Add(await PullShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "check") { log.Add(await CheckShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "getnew") { log.Add(await GetNewShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
+                    if (shot == "save") { log.Add(await SaveShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -275,6 +276,7 @@ public static partial class DevShot
         "catalog-shots" => ("catalog-general", "catalog-shots"),
         "home-counts" => ("home", "home-counts"),
         "settings-maint" => ("settings", "maint"),
+        "settings-save" => ("settings", "save-section"),
         "settings-missing" => ("settings", "maint-missing"),
         "dump-delete" => ("dump", "dump-delete"),
         "dump-deleted" => ("dump", "dump-deleted"),
@@ -916,6 +918,16 @@ public static partial class DevShot
                 h.Sort = "fewitems";
                 await Task.Delay(200);
                 return $"clips {h.ClipCount}: {h.Tiles.Count} catalogs";
+            }
+            case "save-section" when page is SettingsVM:
+            {
+                // the Saving videos section at the top of the window
+                await Task.Delay(300);
+                var main = Application.Current.MainWindow;
+                if (Find<System.Windows.Controls.TextBlock>(main, t => t.Text == "Saving videos") is { } title
+                    && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
+                    sv.ScrollToVerticalOffset(sv.VerticalOffset + title.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 40);
+                return "";
             }
             case "maint" or "maint-missing" when page is SettingsVM s:
             {

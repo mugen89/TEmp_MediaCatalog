@@ -58,6 +58,7 @@
                     <TextBlock Text="{Binding PageTitle}" Foreground="{DynamicResource B.TextDim}" TextTrimming="CharacterEllipsis" MaxWidth="520" />
                 </StackPanel>
                 <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <c:DownloadsButton x:Name="DlBtn" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <Button Style="{StaticResource CaptionBtn}" Content="&#xE921;" Click="Minimize_Click" ToolTip="Minimize" />
                     <Button x:Name="MaxBtn" Style="{StaticResource CaptionBtn}" Content="&#xE922;" Click="Maximize_Click" ToolTip="Maximize" />
                     <Button Style="{StaticResource CaptionClose}" Content="&#xE8BB;" Click="Close_Click" ToolTip="Close" />

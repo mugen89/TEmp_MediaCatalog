@@ -172,6 +172,27 @@ public sealed partial class SettingsVM : PageVM
         }
     }
 
+    /// <summary>Where saved videos go (Videos\BasicMedia unless another place was picked).</summary>
+    public string SaveFolder => DownloadsVM.Folder;
+
+    public string SaveNote => App.Tools.YtDlp is null
+        ? "Without yt-dlp (Tools, below), a video saves when it plays straight from its address; one that plays in a site's own player, or streams in pieces, needs it."
+        : App.Tools.Ffmpeg is null
+            ? "yt-dlp is there, so videos that play in a site's own player save too. Some sites keep the video and its sound apart: with ffmpeg.exe in the Tools folder, those are saved and joined."
+            : "yt-dlp and ffmpeg are there: videos that play in a site's own player save too, the best up to 1080p, with their sound.";
+
+    [RelayCommand]
+    private void PickSaveFolder()
+    {
+        if (ComicTools.PickFolders("Where saved videos go", multi: false) is not [var dir]) return;
+        Prefs.Set("save.folder", dir);
+        OnPropertyChanged(nameof(SaveFolder));
+        DownloadsVM.Instance.FolderChanged();
+    }
+
+    [RelayCommand]
+    private void OpenSaveFolder() => DownloadsVM.Instance.OpenFolderCommand.Execute(null);
+
     public string ComicCheckNote
     {
         get
@@ -542,6 +563,7 @@ public sealed partial class SettingsVM : PageVM
     private void RefreshTools()
     {
         App.Tools.Reset();
+        OnPropertyChanged(nameof(SaveNote));
         OnPropertyChanged(nameof(FfmpegText));
         OnPropertyChanged(nameof(FfprobeText));
         OnPropertyChanged(nameof(YtDlpText));

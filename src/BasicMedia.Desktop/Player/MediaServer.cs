@@ -23,6 +23,9 @@ public sealed class MediaServer : IDisposable
     /// <summary>A URL that streams <paramref name="url"/> with <paramref name="headers"/> (HLS playlists are rewritten to stay on the proxy).</summary>
     public string RegisterProxy(string url, IReadOnlyDictionary<string, string> headers) => _streams.AddProxy(url, headers);
 
+    /// <summary>What a media server address plays: the file, or the remote stream and its headers (null if it isn't one).</summary>
+    public StreamSource? SourceOf(string uri) => _streams.SourceOf(uri);
+
     /// <summary>Is this a request for the media server (the player must not block or intercept it)?</summary>
     public bool IsStream(string uri) => uri.StartsWith(_streams.Origin + "/", StringComparison.Ordinal);
 

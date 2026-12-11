@@ -583,12 +583,26 @@ public partial class CatalogView : UserControl
                 ? Menus.Item("Open in the browser", Glyph.OpenExternal, () => LinkActions.OpenExternal(c.Location ?? ""))
                 : Menus.Item("Show in Explorer", Glyph.Folder, () => Reveal(c.Location)),
             many ? null : Menus.Item(c.IsWeb ? "Copy link" : "Copy path", Glyph.Copy, () => CopyText(c.Location)),
+            SaveItem(targets),
             Menus.Item(many ? $"Copy {targets.Count} clips to…" : "Copy to another catalog…", Glyph.Copy, () => _ = CopyTo(targets)),
             Menus.Sep(),
             Menus.Item(many ? $"Remove {targets.Count} clips…" : "Remove from this catalog…", Glyph.Delete, () => _ = vm.Remove(targets)),
             fileCount == 0 ? null : Menus.Item(fileCount == 1 ? "Delete the file from disk…" : $"Delete {fileCount} files from disk…", Glyph.Delete,
                 () => _ = vm.DeleteFromDisk(targets)),
         ]);
+    }
+
+    /// <summary>Web clips' Save the video (then it plays from this PC); one saved already is shown in Explorer instead.</summary>
+    private MenuItem? SaveItem(IEnumerable<ClipVM> targets)
+    {
+        static bool Saved(ClipVM w) => w.Clip.WDownload is { Length: > 0 } s && File.Exists(s);
+        var web = targets.Where(t => t.IsWeb).ToList();
+        if (web.Count == 1 && Saved(web[0]))
+            return Menus.Item("Show the saved video", Glyph.Folder, () => LinkActions.Reveal(web[0].Clip.WDownload));
+        var todo = web.Where(w => !Saved(w)).ToList();
+        if (todo.Count == 0) return null;
+        return Menus.Item(todo.Count == 1 ? "Save the video" : $"Save {todo.Count} videos", Glyph.Save,
+            () => DownloadsVM.Instance.SaveClips(todo, Window.GetWindow(this)));
     }
 
     private async Task CopyTo(IReadOnlyCollection<ClipVM> clips)

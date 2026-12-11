@@ -38,6 +38,8 @@ public partial class GridWindow : Window
 
     private List<ClipVM> _pool = [];
     private ClipVM?[] _tiles = [];
+    /// <summary>What each tile's video address plays (its ⋮ menu's Download saves that clip).</summary>
+    private readonly Dictionary<string, (ClipVM Clip, PlaybackPlan Plan)> _srcs = new(StringComparer.Ordinal);
     private readonly int[] _seq = new int[Layouts[^1]]; // per tile: a newer load wins
     private int _cursor;
     private CatalogVM? _owner;
@@ -256,9 +258,11 @@ public partial class GridWindow : Window
                 break;
             case PlayKind.LocalFile:
                 t["src"] = _server.RegisterFile(plan.Target!);
+                _srcs[(string)t["src"]!] = (clip, plan);
                 break;
             case PlayKind.DirectStream:
                 t["src"] = _server.RegisterProxy(plan.Target!, plan.Headers); // the local proxy: the host's headers, and frames for screenshots
+                _srcs[(string)t["src"]!] = (clip, plan);
                 break;
             case PlayKind.Embed when plan.Html is not null:
                 t["html"] = plan.Html;
@@ -314,7 +318,16 @@ public partial class GridWindow : Window
             // the page never leaves: frames navigate on their own, but nothing moves the whole view
             if (!e.Uri.StartsWith(MediaServer.Origin + "/grid.html", StringComparison.Ordinal)) e.Cancel = true;
         };
-        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+        core.DownloadStarting += (_, e) =>
+        {
+            // the grid's browser saves nothing itself; a tile's own video (its ⋮ menu's Download, Save video as) is
+            // saved by the app, as in the player, and shows in Downloads
+            e.Cancel = true;
+            e.Handled = true;
+            if (_server.SourceOf(e.DownloadOperation.Uri) is not { } src) return;
+            _srcs.TryGetValue(e.DownloadOperation.Uri, out var tile);
+            DownloadsVM.Instance.SaveSource(tile.Clip, src, null, tile.Plan, this);
+        };
         core.PermissionRequested += (_, e) =>
         {
             // embeds have no business asking for these: denied without a prompt

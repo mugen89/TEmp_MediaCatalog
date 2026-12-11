@@ -314,7 +314,7 @@ internal sealed class YtDlpResolver(ToolLocator tools) : IPlaybackResolver
     }
 
     /// <summary>yt-dlp's error, short enough for the player bar: "ERROR: [site] id: Video unavailable" → "Video unavailable".</summary>
-    private static string? YtDlpError(string? stderr)
+    internal static string? YtDlpError(string? stderr)
     {
         var lines = (stderr ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var line = lines.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal)) ?? lines.FirstOrDefault();

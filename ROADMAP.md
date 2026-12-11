@@ -11,6 +11,17 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New in 0.11.0
+
+- Videos can be saved on this PC: the player's Save button, a web clip's Save the video, or the video's own ⋮ menu ›
+  Download (which the player used to stop without a word). A saved link then plays from the PC. Straight streams are
+  saved from their address; videos in a site's own player, or in pieces, with yt-dlp.
+- Downloads, in the title bar of the main window and of the player, shows every save's progress, speed and time left,
+  and stops one or shows it in Explorer.
+- A video, music or picture file a site's own page offers is saved (other files are still stopped), and closing the
+  player doesn't cut it off.
+- Settings › Saving videos: where they go (Videos\BasicMedia by default, each profile its own).
+
 ## New in 0.10.0
 
 - Chapters from a web page come up to four at once (each in a page of its own at full size, shown by tabs), and up
@@ -196,8 +207,7 @@ A possible order:
 
 ## Web links
 
-- **Download a link's video** (M, web app). Downloads use yt-dlp and run as jobs with progress. The video then plays
-  offline and survives the page going away.
+- **Saves that outlast the app** (S). Pick an unfinished save up again after a restart, from where it stopped.
 - **Background link checks** (S, groundwork). Look for dead pages on a schedule. The link-health log exists.
 - **Refresh in bulk** (S). Read titles, pictures and lengths again for a selection.
 - **Playlist and channel import** (M). Add every video of a public playlist or channel page.

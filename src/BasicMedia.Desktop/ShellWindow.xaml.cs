@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using BasicMedia.Desktop.Controls;
@@ -18,6 +19,37 @@ public partial class ShellWindow : Window
         StateChanged += (_, _) => SyncState();
         PreviewKeyDown += OnKey;
         PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1 && Dialogs.OpenCount == 0) VM.BackCommand.Execute(null); };
+    }
+
+    private bool _quitOk;
+
+    /// <summary>The Downloads button of the title bar (dev shots draw its list).</summary>
+    internal DownloadsButton Downloads => DlBtn;
+
+    /// <summary>Videos still being saved: quitting stops them, so it asks first.</summary>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        var running = DownloadsVM.Instance.Running;
+        if (!_quitOk && running > 0 && App.Args.DevShot is null)
+        {
+            e.Cancel = true;
+            _ = AskQuit(running);
+            return;
+        }
+        App.Quitting = true;
+        base.OnClosing(e);
+    }
+
+    private async Task AskQuit(int running)
+    {
+        if (Dialogs.OpenCount > 0) return;
+        var ok = await Dialogs.Confirm(running == 1 ? "A video is still being saved" : $"{running} videos are still being saved",
+            "Quitting stops them, and what they saved so far is thrown away. Downloads (in the title bar) shows how far they are.",
+            ok: "Quit anyway", danger: true);
+        if (!ok) return;
+        await DownloadsVM.Instance.StopAllAsync(TimeSpan.FromSeconds(3));
+        _quitOk = true;
+        Close();
     }
 
     private void OnKey(object sender, KeyEventArgs e)

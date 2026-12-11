@@ -180,6 +180,13 @@ public sealed class WebRepo(Db db)
             """, w);
     }
 
+    /// <summary>Where the link's video was saved on this PC (it then plays from there), touching nothing else of the link.</summary>
+    public void SetDownload(long id, string? path, string status)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE web_items SET download_path=@path, download_status=@status WHERE id=@id", new { id, path, status });
+    }
+
     /// <summary>
     /// Save what reading the link's page found (title, picture, length, status) and nothing else, so a link moved to
     /// another shelf or edited while its page was being read keeps that change.

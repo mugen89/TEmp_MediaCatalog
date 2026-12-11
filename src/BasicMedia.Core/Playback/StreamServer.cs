@@ -17,6 +17,9 @@ namespace BasicMedia.Core.Playback;
 /// a socket gives progressive delivery, parallel range requests for seeking, and aborted transfers stop at once.
 /// Only registered random tokens are served, and only to requests addressed to this host name (DNS rebinding).
 /// </summary>
+/// <summary>Where a stream server address gets its bytes: a file on this PC, or a remote address and the headers it needs.</summary>
+public sealed record StreamSource(string? File, string? Url, IReadOnlyDictionary<string, string>? Headers);
+
 public sealed class StreamServer : IDisposable
 {
     private static readonly HashSet<string> HopHeaders = new(StringComparer.OrdinalIgnoreCase)
@@ -89,6 +92,20 @@ public sealed class StreamServer : IDisposable
     }
 
     private readonly ConcurrentDictionary<string, string> _proxyTokens = new();
+
+    /// <summary>What one of this server's addresses serves: a file on this PC, or a remote stream and its headers.</summary>
+    public StreamSource? SourceOf(string url)
+    {
+        if (!url.StartsWith(Origin + "/", StringComparison.Ordinal) || !Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
+        var parts = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !_entries.TryGetValue(parts[1], out var e)) return null;
+        return e switch
+        {
+            FileEntry f => new StreamSource(f.Path, null, null),
+            ProxyEntry p => new StreamSource(null, p.Url, p.Headers),
+            _ => null,
+        };
+    }
 
     private static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 

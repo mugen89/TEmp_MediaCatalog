@@ -146,7 +146,7 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <CheckBox Content="Play the next clip automatically when one ends" IsChecked="{Binding AutoNext}" />
-                    <CheckBox Content="Block ads, pop-ups, jumps to other sites and downloads in the player" IsChecked="{Binding BlockAds}" Margin="0,10,0,0" />
+                    <CheckBox Content="Block ads, pop-ups and jumps to other sites in the player" IsChecked="{Binding BlockAds}" Margin="0,10,0,0" />
                     <CheckBox Content="On a site's own page, fill the window with its video once it plays" IsChecked="{Binding FocusVideo}" Margin="0,10,0,0"
                               ToolTip="The video button in the player's bar switches between the video and the whole page" />
 
@@ -270,6 +270,29 @@
                     </Grid>
                     <TextBlock Text="{Binding TestResult}" TextWrapping="Wrap" Foreground="{DynamicResource B.TextDim}" FontFamily="Consolas" FontSize="12" Margin="2,10,0,0"
                                Visibility="{Binding TestResult, Converter={StaticResource Vis}}" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="Saving videos" Style="{StaticResource Section}" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Where saved videos go" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding SaveFolder}" Style="{StaticResource Dim}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding SaveFolder}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Open" c:Ui.Icon="&#xE8B7;" Command="{Binding OpenSaveFolderCommand}" />
+                            <Button Content="Change…" Command="{Binding PickSaveFolderCommand}" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,12,0,0"
+                               Text="The player's Save button, a web clip's Save the video, and the video's own ⋮ menu › Download save it here, and a saved link plays from this PC from then on. Downloads, in the title bar, shows how each one is going. From a site's own page only videos, music and pictures are saved; other files are stopped." />
+                    <TextBlock Text="{Binding SaveNote}" Style="{StaticResource Mute}" TextWrapping="Wrap" Margin="0,6,0,0" />
                 </StackPanel>
             </Border>
 
