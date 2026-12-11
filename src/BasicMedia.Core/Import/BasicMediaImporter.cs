@@ -743,6 +743,7 @@ public sealed class BasicMediaImporter(Library lib)
         /// </summary>
         private string Place(string rel, long length, Func<Stream> open)
         {
+            if (AssetStore.HiddenOn(_c, _t)) return PlaceHidden(rel, length, open);
             var target = _lib.Paths.AssetAbs(rel)!;
             var dir = Path.GetDirectoryName(target)!;
             Directory.CreateDirectory(dir);
@@ -767,6 +768,37 @@ public sealed class BasicMediaImporter(Library lib)
             Result.AssetsCopied++;
             Result.AssetBytes += data.Length;
             return _lib.Paths.ToAssetRel(target);
+        }
+
+        /// <summary>
+        /// <see cref="Place"/> when the store's names are hidden: a file brought in before under the same name with the
+        /// same picture is reused, else the picture gets a random name and <paramref name="rel"/> is remembered.
+        /// </summary>
+        private string PlaceHidden(string rel, long length, Func<Stream> open)
+        {
+            foreach (var known in AssetStore.PathsNamed(rel, _c, _t))
+            {
+                var abs = _lib.Paths.AssetAbs(known)!;
+                if (File.Exists(abs) && SameContent(abs, length, open))
+                {
+                    Result.AssetsReused++;
+                    return known;
+                }
+            }
+            var (folder, name) = AssetStore.Split(rel);
+            var (target, newRel) = _lib.Store.NewFile(folder, name, _c, _t);
+            byte[] data;
+            using (var src = open())
+            using (var buffer = new MemoryStream(length > 0 ? (int)Math.Min(length, int.MaxValue) : 0))
+            {
+                src.CopyTo(buffer);
+                data = buffer.ToArray();
+            }
+            _lib.Vault.WriteAllBytes(target, data);
+            _createdFiles.Add(target);
+            Result.AssetsCopied++;
+            Result.AssetBytes += data.Length;
+            return newRel;
         }
 
         /// <summary>Whether the stored file (sealed or not) holds the same picture as the source.</summary>

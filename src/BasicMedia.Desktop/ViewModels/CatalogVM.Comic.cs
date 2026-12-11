@@ -31,17 +31,19 @@ public sealed partial class ChapterVM : ObservableObject
     public double Progress => Chapter.Progress;
     public bool IsMissing { get; }
     public bool FromWeb => Chapter.Url is not null;
-    public bool IsArchive => Core.Comics.ComicBook.IsArchivePath(Chapter.Path);
+    /// <summary>Kept in the library (encrypted, in the data folder), not in the user's folders.</summary>
+    public bool IsStored => ChapterFiles.IsStored(Chapter.Path);
+    public bool IsArchive => IsStored || Core.Comics.ComicBook.IsArchivePath(Chapter.Path);
 
     /// <summary>"24 pages · .cbz · added 3 days ago", or why it can't be read.</summary>
     public string Sub
     {
         get
         {
-            if (IsMissing) return "Not found where it was: moved, renamed or deleted?";
+            if (IsMissing) return IsStored ? "Its file is missing from the library's folder" : "Not found where it was: moved, renamed or deleted?";
             var parts = new List<string>();
             if (Chapter.Pages > 0) parts.Add($"{Chapter.Pages} {(Chapter.Pages == 1 ? "page" : "pages")}");
-            parts.Add(IsArchive ? Path.GetExtension(Chapter.Path).ToLowerInvariant() : "folder");
+            parts.Add(IsStored ? "in the library" : IsArchive ? Path.GetExtension(Chapter.Path).ToLowerInvariant() : "folder");
             if (Chapter.AddedAt is { } a) parts.Add($"added {Iso.Ago(a)}");
             return string.Join(" · ", parts);
         }
@@ -83,7 +85,7 @@ public sealed partial class ChapterVM : ObservableObject
     {
         get
         {
-            if (IsMissing) return "Not found where it was";
+            if (IsMissing) return IsStored ? "Its file is missing" : "Not found where it was";
             var parts = new List<string>();
             if (Chapter.Pages > 0) parts.Add($"{Chapter.Pages} {(Chapter.Pages == 1 ? "page" : "pages")}");
             if (Started) parts.Add($"{Math.Round(Progress * 100)} %");
@@ -245,7 +247,7 @@ public sealed partial class CatalogVM
     {
         var id = Id;
         var list = await Task.Run(() => Lib.Chapters.ForCatalog(id)
-            .Select(c => new ChapterVM(c, !File.Exists(c.Path) && !Directory.Exists(c.Path))).ToList());
+            .Select(c => new ChapterVM(c, !Lib.ChapterFiles.Exists(c.Path))).ToList());
         if (Id != id) return;
         // what was picked stays picked (the reader saving its place reloads the list behind it)
         var picked = _allChapters.Where(c => c.IsSelected).Select(c => c.Id).ToHashSet();
@@ -468,22 +470,46 @@ public sealed partial class CatalogVM
         await LoadChaptersAsync();
     }
 
-    /// <summary>Takes chapters off the comic; their folders and files stay. Can be undone.</summary>
+    /// <summary>
+    /// Takes chapters off the comic. Chapters in the user's folders keep their files; the files of chapters kept in the
+    /// library are deleted (after asking, and once Undo has passed). Can be undone.
+    /// </summary>
     public async Task RemoveChapters(IReadOnlyCollection<ChapterVM> chapters)
     {
         if (chapters.Count == 0) return;
+        var stored = chapters.Count(c => c.IsStored && !c.IsMissing);
+        if (stored > 0)
+        {
+            var all = stored == chapters.Count;
+            var text = (chapters.Count == 1
+                    ? "This chapter is kept in the library only, so taking it off the comic deletes its file."
+                    : all ? "These chapters are kept in the library only, so taking them off the comic deletes their files."
+                    : $"{stored:N0} of them are kept in the library only, so taking them off the comic deletes their files; the others' files stay where they are.")
+                + " Export them first (right-click › Export…) to keep copies. Undo puts them back for a few seconds.";
+            if (!await Dialogs.Confirm(chapters.Count == 1 ? "Delete the chapter?" : $"Delete {chapters.Count:N0} chapters?", text,
+                    chapters.Count == 1 ? "Delete chapter" : "Delete chapters")) return;
+        }
         var gone = Lib.Chapters.Remove(chapters.Select(c => c.Id).ToList());
         await LoadChaptersAsync();
-        Shell.Toast(gone.Count == 1 ? "Chapter taken off the comic (its files stay)" : $"{gone.Count} chapters taken off the comic (their files stay)", "ok", "Undo", async () =>
+        var head = gone.Count == 1 ? "Chapter taken off the comic" : $"{gone.Count} chapters taken off the comic";
+        var tail = stored == 0 ? (gone.Count == 1 ? " (its files stay)" : " (their files stay)")
+            : stored == gone.Count ? "" : $" ({stored:N0} deleted from the library)";
+        Shell.Toast(head + tail, "ok", "Undo", async () =>
         {
             Lib.Chapters.Restore(gone);
             await LoadChaptersAsync();
         });
+        if (stored > 0) ComicTools.PurgeLater();
     }
 
     public void ShowChapterInExplorer(ChapterVM c)
     {
         var p = c.Chapter.Path;
+        if (c.IsStored)
+        {
+            _ = ExportChapters([c]);
+            return;
+        }
         try
         {
             if (File.Exists(p)) Process.Start("explorer.exe", $"/select,\"{p}\"");
@@ -493,12 +519,30 @@ public sealed partial class CatalogVM
         catch (Exception e) { App.Log(e); }
     }
 
+    /// <summary>Plain, properly named copies of chapters (all of the comic's when none are given), where the user picks.</summary>
+    public Task ExportChapters(IReadOnlyCollection<ChapterVM>? chapters = null) =>
+        ComicExport.ExportAsync([Id], chapters?.Select(c => c.Id).ToList());
+
+    /// <summary>The selection bar's Export.</summary>
+    public async Task ExportSelected()
+    {
+        var picked = SelectedChapters();
+        if (picked.Count == 0) return;
+        ClearChapterSelection();
+        await ExportChapters(picked);
+    }
+
+    /// <summary>Every chapter is kept in the library (none in the user's folders).</summary>
+    public bool AllChaptersStored => _allChapters.Count > 0 && _allChapters.All(c => c.IsStored);
+
     public void OpenComicFolder()
     {
         var dir = Catalog?.ComicFolder;
         if (dir is null || !Directory.Exists(dir))
         {
-            Shell.Toast("This comic has no folder yet: add a folder of chapters, or get chapters from a web page", "info");
+            Shell.Toast(AllChaptersStored
+                ? "This comic's chapters are kept in the library, encrypted: Export makes copies you can open anywhere"
+                : "This comic has no folder yet: add a folder of chapters, or get chapters from a web page", "info");
             return;
         }
         try { Process.Start("explorer.exe", $"\"{dir}\""); }

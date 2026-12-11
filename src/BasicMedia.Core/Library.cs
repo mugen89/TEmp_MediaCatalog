@@ -23,6 +23,10 @@ public sealed class Library
     public TournamentRepo Tournaments { get; }
     /// <summary>Comics' chapters and reading positions.</summary>
     public ChapterRepo Chapters { get; }
+    /// <summary>Where the app's own files go and what they're called (readable or hidden names).</summary>
+    public AssetStore Store { get; }
+    /// <summary>Chapters' files: opened wherever they are, moved into the library, exported.</summary>
+    public ChapterFiles ChapterFiles { get; }
 
     public Library(AppPaths paths)
     {
@@ -44,5 +48,7 @@ public sealed class Library
         Pictures = new PictureRepo(Db, paths, Vault);
         Tournaments = new TournamentRepo(Db, Clips);
         Chapters = new ChapterRepo(Db);
+        Store = new AssetStore(Db, paths);
+        ChapterFiles = new ChapterFiles(Db, paths, Vault, Store);
     }
 }

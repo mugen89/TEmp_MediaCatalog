@@ -64,6 +64,32 @@ public sealed partial class CatalogTileVM : ObservableObject
     public string OpenedAgo => Card.LastOpenedAt is null ? "never opened" : $"opened {Core.Data.Iso.Ago(Card.LastOpenedAt)}";
     public string CountText => Card.WatchedCount > 0 ? $"{Card.WatchedCount}/{Card.ItemCount}" : $"{Card.ItemCount}";
 
+    // ---- a comic's reading (the Read page) ----
+    public bool IsComic => Card.Kind == CatalogKinds.Comic;
+    /// <summary>Chapters not read to the end.</summary>
+    public int UnreadCount => Math.Max(0, Card.ItemCount - Card.WatchedCount);
+    /// <summary>How much of the comic is read (0 … 1), a chapter being read counting for what's read of it.</summary>
+    public double ReadFraction => Card.ItemCount == 0 ? 0 : Math.Clamp(Card.ReadUnits / Card.ItemCount, 0, 1);
+    public bool AllRead => Card.ItemCount > 0 && Card.WatchedCount >= Card.ItemCount;
+    /// <summary>Begun and not all read: the tile shows how far.</summary>
+    public bool InProgress => IsComic && Card.ReadUnits > 0 && !AllRead;
+    public bool CanRead => IsComic && Card.ItemCount > 0;
+    public string ReadLabel => AllRead ? "Read again" : Card.ReadUnits > 0 ? "Continue reading" : "Start reading";
+    public string ReadTip => AllRead ? "Read again from the first chapter" : ReadLabel;
+    /// <summary>When a chapter was last opened in the reader; nothing for chapters only marked read by hand.</summary>
+    public string LastReadText => Card.LastReadAt is { } at ? When("Read", at) : Card.ReadUnits > 0 ? "" : "Not read yet";
+    public string UnreadText => Card.ItemCount == 0 ? "No chapters yet" : UnreadCount == 0 ? "All read" : $"{UnreadCount:N0} unread";
+    public string TileTip => IsComic ? $"{Name}\n{(LastReadText.Length > 0 ? LastReadText + " · " : "")}{UnreadText}" : Name;
+    /// <summary>The list's date column: when a comic was last read, else when the catalog last changed.</summary>
+    public string WhenText => IsComic ? LastReadText : UpdatedAgo;
+
+    private static string When(string verb, string? at)
+    {
+        var ago = Core.Data.Iso.Ago(at);
+        if (ago.Length == 0) return "";
+        return ago.EndsWith(" ago", StringComparison.Ordinal) || ago is "just now" or "yesterday" ? $"{verb} {ago}" : $"{verb} on {ago}";
+    }
+
     [ObservableProperty] private bool _favorite;
     [ObservableProperty] private int _rating;
     /// <summary>Picked on the Read page (Ctrl + click), to mark several comics read or unread together.</summary>
@@ -131,7 +157,7 @@ public sealed partial class HomeVM : PageVM
     private bool _loading;
 
     [ObservableProperty] private string _search = "";
-    [ObservableProperty] private string _sort = "recent";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SortAscending), nameof(SortDirGlyph), nameof(SortDirTip))] private string _sort = "recent";
     /// <summary>How many clips a catalog has: "any", or a range key of <see cref="CountOptions"/>.</summary>
     [ObservableProperty] private string _clipCount = "any";
     /// <summary>How many gallery images a catalog has: "any", or a range key of <see cref="CountOptions"/>.</summary>
@@ -141,7 +167,8 @@ public sealed partial class HomeVM : PageVM
     public IEnumerable<KeyValuePair<string, string>> ComicStateChoices =>
         [new("any", "Ongoing or completed"), new("ongoing", "Ongoing"), new("completed", "Completed"), new("new", "With new chapters")];
     [ObservableProperty] private bool _lookingForNew;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize), nameof(IsList), nameof(IsGrid), nameof(IsTiles),
+                                                   nameof(ShowZoom), nameof(ShowSizes))]
     private string _tileStyle = "poster";
     public bool IsTiles => TileStyle != "list";
     public string NewLabel => Kind switch { "playlist" => "New playlist", "comic" => "New comic", _ => "New catalog" };
@@ -156,18 +183,63 @@ public sealed partial class HomeVM : PageVM
 
     public bool IsList => TileStyle == "list" && !Grouped;
     public bool IsGrid => TileStyle != "list" && !Grouped;
-    public double TileWidth => (TileStyle, TileSize) switch
-    {
-        ("wide", "sm") => 230, ("wide", "lg") => 360, ("wide", _) => 290,
-        (_, "sm") => 150, (_, "lg") => 240, _ => 190,
-    };
+    public double TileWidth => IsComics
+        ? Math.Round(ZoomSteps[Math.Clamp(Zoom, 0, ZoomMax)] * (TileStyle == "wide" ? 1.52 : 1))
+        : (TileStyle, TileSize) switch
+        {
+            ("wide", "sm") => 230, ("wide", "lg") => 360, ("wide", _) => 290,
+            (_, "sm") => 150, (_, "lg") => 240, _ => 190,
+        };
+
+    /// <summary>The Read page's zoom: tile widths by step (posters; wide tiles are half as wide again).</summary>
+    public static readonly double[] ZoomSteps = [100, 116, 132, 150, 170, 190, 212, 236, 262, 292, 326];
+    public const int DefaultZoom = 5;
+    public int ZoomMax => ZoomSteps.Length - 1;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TileWidth), nameof(TileHeight), nameof(ItemSize))] private int _zoom = DefaultZoom;
+    /// <summary>The Read page zooms its tiles; the other pages have small, medium and large.</summary>
+    public bool ShowZoom => IsComics && IsTiles;
+    public bool ShowSizes => !IsComics && IsTiles;
     public double TileHeight => TileStyle == "wide" ? Math.Round(TileWidth * 9 / 16) : Math.Round(TileWidth * 1.5);
     public Size ItemSize => new(TileWidth + 14, TileHeight + 14);
 
     public static readonly (string Value, string Label)[] SortOptions =
         [("recent", "Recently updated"), ("opened", "Recently opened"), ("name", "Name A–Z"), ("items", "Most items"), ("fewitems", "Fewest items"),
          ("images", "Most images"), ("fewimages", "Fewest images"), ("category", "Category"), ("rating", "Rating")];
-    public IEnumerable<KeyValuePair<string, string>> SortChoices => SortOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+    public IEnumerable<KeyValuePair<string, string>> SortChoices => IsComics
+        ? ComicSorts.Select(o => new KeyValuePair<string, string>(o.Value, o.Label))
+        : SortOptions.Select(o => new KeyValuePair<string, string>(o.Value, o.Label));
+
+    /// <summary>The Read page's orders: each goes one way first (<c>Ascending</c>: A to Z, oldest or fewest first), and can be reversed.</summary>
+    public static readonly (string Value, string Label, bool Ascending, string First, string Reversed)[] ComicSorts =
+    [
+        ("read", "Last read", false, "Most recently read first", "Least recently read first"),
+        ("name", "Name", true, "A to Z", "Z to A"),
+        ("added", "Date added", false, "Newest first", "Oldest first"),
+        ("chapter", "Last chapter added", false, "Most recent first", "Least recent first"),
+        ("unread", "Unread chapters", false, "Most unread first", "Fewest unread first"),
+        ("progress", "Progress", false, "Most read first", "Least read first"),
+        ("chapters", "Chapters", false, "Most chapters first", "Fewest chapters first"),
+        ("new", "New on their site", false, "Most new chapters first", "Fewest new chapters first"),
+        ("rating", "Rating", false, "Highest rated first", "Lowest rated first"),
+        ("opened", "Last opened", false, "Most recently opened first", "Least recently opened first"),
+    ];
+    private static string ComicSortOf(string? s) => ComicSorts.Any(o => o.Value == s) ? s! : s is "items" or "fewitems" ? "chapters" : "read";
+    private (string Value, string Label, bool Ascending, string First, string Reversed) ComicSortNow => ComicSorts.FirstOrDefault(o => o.Value == Sort) is { Value: not null } o ? o : ComicSorts[0];
+
+    /// <summary>The Read page: the order turned around.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SortAscending), nameof(SortDirGlyph), nameof(SortDirTip))] private bool _sortReversed;
+    public bool SortAscending => ComicSortNow.Ascending != SortReversed;
+    /// <summary>An arrow up (A to Z, oldest or fewest first) or down.</summary>
+    public string SortDirGlyph => ((char)(SortAscending ? 0xE74A : 0xE74B)).ToString();
+    public string SortDirTip => $"{(SortReversed ? ComicSortNow.Reversed : ComicSortNow.First)}: click to turn the order around";
+
+    [RelayCommand]
+    private void ReverseSort() => SortReversed = !SortReversed;
+
+    /// <summary>Comics: "any", "unread" (something left to read), "reading" (begun, not all read), "unstarted" (nothing read yet) or "finished" (all read).</summary>
+    [ObservableProperty] private string _reading = "any";
+    public IEnumerable<KeyValuePair<string, string>> ReadingChoices =>
+        [new("any", "Read or not"), new("unread", "With unread chapters"), new("reading", "Reading"), new("unstarted", "Not started"), new("finished", "All read")];
 
     /// <summary>The count filters' ranges (key, lowest, highest).</summary>
     public static readonly (string Key, int Min, int Max)[] CountOptions =
@@ -234,6 +306,9 @@ public sealed partial class HomeVM : PageVM
     partial void OnClipCountChanged(string value) => Apply(save: true);
     partial void OnImageCountChanged(string value) => Apply(save: true);
     partial void OnComicStateChanged(string value) => Apply(save: true);
+    partial void OnReadingChanged(string value) => Apply(save: true);
+    partial void OnSortReversedChanged(bool value) => Apply(save: true);
+    partial void OnZoomChanged(int value) => SavePrefs();
 
     [RelayCommand]
     private void PickCategory(ChipVM chip)
@@ -255,14 +330,14 @@ public sealed partial class HomeVM : PageVM
     private void ClearFilters()
     {
         _loading = true;
-        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; ClipCount = "any"; ImageCount = "any"; ComicState = "any"; _tags.Clear();
+        Search = ""; FavoritesOnly = false; MinRating = 0; CategoryId = null; ClipCount = "any"; ImageCount = "any"; ComicState = "any"; Reading = "any"; _tags.Clear();
         foreach (var t in TagChips) t.IsChecked = false;
         _loading = false;
         Apply(save: true);
     }
 
     public bool HasFilters => !string.IsNullOrWhiteSpace(Search) || FavoritesOnly || MinRating > 0 || CategoryId is not null || _tags.Count > 0
-                              || ClipCount != "any" || ImageCount != "any" || (IsComics && ComicState != "any");
+                              || ClipCount != "any" || ImageCount != "any" || (IsComics && (ComicState != "any" || Reading != "any"));
 
     private void Apply(bool save = false)
     {
@@ -282,13 +357,22 @@ public sealed partial class HomeVM : PageVM
                 "new" => q.Where(t => t.NewChapters > 0),
                 _ => q,
             };
+        if (IsComics)
+            q = Reading switch
+            {
+                "unread" => q.Where(t => t.UnreadCount > 0),
+                "reading" => q.Where(t => t.InProgress),
+                "unstarted" => q.Where(t => t.ItemCount > 0 && t.Card.ReadUnits <= 0),
+                "finished" => q.Where(t => t.AllRead),
+                _ => q,
+            };
         if (_tags.Count > 0) q = q.Where(t => _tags.All(tag => t.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)));
         var s = Search.Trim();
         if (s.Length > 0)
             q = q.Where(t => t.Name.Contains(s, StringComparison.CurrentCultureIgnoreCase)
                           || (t.Card.Description?.Contains(s, StringComparison.CurrentCultureIgnoreCase) ?? false)
                           || t.Tags.Any(x => x.Contains(s, StringComparison.CurrentCultureIgnoreCase)));
-        q = Sort switch
+        q = IsComics ? SortComics(q) : Sort switch
         {
             "opened" => q.OrderByDescending(t => t.Card.LastOpenedAt ?? ""),
             "name" => q.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
@@ -311,12 +395,47 @@ public sealed partial class HomeVM : PageVM
 
         var noun = Kind switch { "playlist" => "playlist", "comic" => "comic", _ => "catalog" };
         Summary = list.Count == _all.Count ? $"{_all.Count} {noun}{(_all.Count == 1 ? "" : "s")}" : $"{list.Count} of {_all.Count} {noun}s";
+        if (IsComics && list.Sum(t => t.ItemCount) is var chapters and > 0)
+        {
+            var unread = list.Sum(t => t.UnreadCount);
+            Summary += $" · {chapters:N0} {(chapters == 1 ? "chapter" : "chapters")}, {(unread == 0 ? "all read" : $"{unread:N0} unread")}";
+        }
         // a picked comic the filters hide is dropped: the bar's count is what can be seen
         var seen = list.ToHashSet();
         foreach (var t in _all) if (t.IsSelected && !seen.Contains(t)) t.IsSelected = false;
         UpdateSelection();
         OnPropertyChanged(nameof(HasFilters));
         if (save) SavePrefs();
+    }
+
+    /// <summary>
+    /// The Read page's order: by one key, <see cref="SortAscending"/> or not. Comics without the key (never read, never
+    /// opened, no chapters) come last either way, and ties go by name.
+    /// </summary>
+    private IEnumerable<CatalogTileVM> SortComics(IEnumerable<CatalogTileVM> q)
+    {
+        var up = SortAscending;
+        return ComicSortNow.Value switch
+        {
+            "name" => By(q, t => t.Name, up, cmp: StringComparer.CurrentCultureIgnoreCase),
+            "added" => By(q, t => t.Card.CreatedAt ?? "", up, cmp: StringComparer.Ordinal),
+            "chapter" => By(q, t => t.Card.LastChapterAt ?? "", up, t => t.Card.LastChapterAt is not null, StringComparer.Ordinal),
+            "unread" => By(q, t => t.UnreadCount, up),
+            "progress" => By(q, t => t.ReadFraction, up, t => t.ItemCount > 0),
+            "chapters" => By(q, t => t.ItemCount, up),
+            "new" => By(q, t => t.NewChapters, up),
+            "rating" => By(q, t => t.Rating, up),
+            "opened" => By(q, t => t.Card.LastOpenedAt ?? "", up, t => t.Card.LastOpenedAt is not null, StringComparer.Ordinal),
+            _ => By(q, t => t.Card.LastReadAt ?? "", up, t => t.Card.LastReadAt is not null, StringComparer.Ordinal),
+        };
+    }
+
+    private static IEnumerable<CatalogTileVM> By<TKey>(IEnumerable<CatalogTileVM> q, Func<CatalogTileVM, TKey> key, bool ascending,
+        Func<CatalogTileVM, bool>? has = null, IComparer<TKey>? cmp = null)
+    {
+        var o = q.OrderBy(t => has is null || has(t) ? 0 : 1);
+        o = ascending ? o.ThenBy(key, cmp) : o.ThenByDescending(key, cmp);
+        return o.ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase);
     }
 
     // ---- picking several comics (the Read page) -------------------------------------------------------
@@ -377,6 +496,14 @@ public sealed partial class HomeVM : PageVM
         await MarkComics(picked, read);
     }
 
+    /// <summary>The selection bar's Export: copies of the picked comics' chapters, properly named, in a folder picked next.</summary>
+    public async Task ExportSelected()
+    {
+        var picked = SelectedTiles().Where(t => t.ItemCount > 0).ToList();
+        if (picked.Count == 0) { Shell.Toast("The picked comics have no chapters yet", "info"); return; }
+        await ComicExport.ExportAsync(picked.Select(t => t.Id).ToList());
+    }
+
     /// <summary>
     /// Marks every chapter of these comics read, or unread (they start over). Undo puts each chapter back as it was,
     /// its place in it too.
@@ -415,7 +542,10 @@ public sealed partial class HomeVM : PageVM
             string? S(string k) => prefs.TryGetValue(P(k), out var v) ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText() : null;
             TileStyle = S("tile") switch { "wide" or "list" => S("tile")!, "compact" => "list", _ => S("aspect") is "16:9" or "16/9" ? "wide" : "poster" };
             TileSize = S("size") is "sm" or "lg" ? S("size")! : "md";
-            Sort = SortOptions.Any(o => o.Value == S("sort")) ? S("sort")! : S("sort") == "type" ? "category" : "recent";
+            Sort = IsComics ? ComicSortOf(S("sort")) : SortOptions.Any(o => o.Value == S("sort")) ? S("sort")! : S("sort") == "type" ? "category" : "recent";
+            SortReversed = IsComics && S("reverse") == "true";
+            Zoom = int.TryParse(S("zoom"), out var z) ? Math.Clamp(z, 0, ZoomMax) : S("size") switch { "sm" => 3, "lg" => 7, _ => DefaultZoom };
+            Reading = S("reading") is "unread" or "reading" or "unstarted" or "finished" ? S("reading")! : "any";
             Grouped = S("grouped") == "true";
             FavoritesOnly = S("favorites") == "true";
             MinRating = int.TryParse(S("minRating"), out var r) ? r : 0;
@@ -442,7 +572,13 @@ public sealed partial class HomeVM : PageVM
         prefs[P("minRating")] = MinRating.ToString();
         prefs[P("clips")] = ClipCount;
         prefs[P("images")] = ImageCount;
-        if (IsComics) prefs[P("state")] = ComicState;
+        if (IsComics)
+        {
+            prefs[P("state")] = ComicState;
+            prefs[P("reading")] = Reading;
+            prefs[P("reverse")] = SortReversed ? "true" : "false";
+            prefs[P("zoom")] = Zoom.ToString();
+        }
         prefs[P("category")] = CategoryId?.ToString() ?? "";
         p.Prefs = Json.Write(prefs);
         Lib.Profiles.SavePrefs(p.Id, p.Prefs);
@@ -494,7 +630,7 @@ public sealed partial class HomeVM : PageVM
     public async Task Delete(CatalogTileVM t)
     {
         if (!await Dialogs.Confirm($"Delete “{t.Name}”?", IsComics
-                ? $"This removes the comic from BasicMedia: its list of {t.ItemCount} chapter{(t.ItemCount == 1 ? "" : "s")}, where you were in each, its gallery and journal. The chapters' folders and files are not touched."
+                ? ComicTools.DeleteText(t.Id)
                 : $"This removes the {Kind} with its {t.ItemCount} clip{(t.ItemCount == 1 ? "" : "s")}, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
         Lib.Catalogs.Delete(t.Id);
         Shell.Toast($"Deleted “{t.Name}”");

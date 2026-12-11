@@ -28,8 +28,9 @@ public static class Dialogs
     }
 
     /// <param name="closer">Receives a function that closes the dialog from code (true = OK).</param>
+    /// <param name="keys">Esc and Enter answer it (off for a dialog only a click should answer: long work's Stop).</param>
     public static Task<bool> Show(string title, UIElement body, string ok = "OK", string? cancel = "Cancel", bool danger = false,
-        double width = 480, Func<bool>? validate = null, string? subtitle = null, Action<Action<bool>>? closer = null)
+        double width = 480, Func<bool>? validate = null, string? subtitle = null, Action<Action<bool>>? closer = null, bool keys = true)
     {
         var tcs = new TaskCompletionSource<bool>();
         if (Layer is null) { tcs.SetResult(false); return tcs.Task; }
@@ -105,6 +106,7 @@ public static class Dialogs
         scrim.MouseLeftButtonDown += (_, _) => { if (cancel is not null) Close(false); };
         frame.PreviewKeyDown += (_, e) =>
         {
+            if (!keys) { if (e.Key is Key.Escape or Key.Enter or Key.Space) e.Handled = true; return; }
             if (e.Key == Key.Escape) { Close(false); e.Handled = true; }
             else if (e.Key == Key.Enter && Keyboard.FocusedElement is not TextBox { AcceptsReturn: true } && Keyboard.FocusedElement is not Button)
             { Close(true); e.Handled = true; }
@@ -115,7 +117,14 @@ public static class Dialogs
             var first = FindFirstInput(body);
             // a one-line box starts selected (typing replaces it); a text area keeps its text and puts the caret first
             if (first is not null) { first.Focus(); if (first is TextBox { AcceptsReturn: false } tb) tb.SelectAll(); }
-            else okBtn.Focus();
+            else if (keys) okBtn.Focus();
+            else
+            {
+                // keys go to the dialog (and are swallowed), not to whatever opened it
+                card.Focusable = true;
+                card.FocusVisualStyle = null;
+                card.Focus();
+            }
         };
 
         Layer.Children.Add(frame);

@@ -106,6 +106,36 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     the site's state differs from `site_status` (a state set by hand stays until the site's changes), keeps
     `new_chapters` when there is a note, and leaves `updated_at` alone. `DueChecks` (a series page, not completed, not
     looked at since a time; the oldest first), `Checkable`, `SetNewChapters`, `SetComicStatus`.
+  - Schema v8 (the store): `asset_names` (a hidden file's readable name, `path` → `name`, such as `cat12/cover.jpg` or
+    `comics/7/Series - Ch 0001.cbz`) and `asset_trash` (store files to delete once `due_at` has passed and nothing uses
+    them: a chapter taken off its comic waits out its Undo, `ChapterRepo.UndoWindow`). The cards query also gives comics
+    `last_read_at`, `last_chapter_at`, `started_count` and `read_units` (finished chapters count 1, begun ones what's
+    read of them), for the Read page's orders, filter and progress bars.
+  - `AssetStore` (`Library.Store`): names in the store. The settings `store.hideNames` and `store.comics` are read on
+    every use (no cache), so every instance agrees at once.
+    - Hidden names: `xx/<32 hex>` with no ending (`IsHidden`); the readable one is kept in `asset_names` (`NameOf`,
+      `NamesOf`; exports and Save a copy name their files from it, the type sniffed from the bytes). New store files
+      always come from `NewFile(folder, name)`, inside a transaction through the overload taking the caller's
+      connection and transaction: writing `asset_names` through another connection while one holds the write lock
+      deadlocks.
+    - `HideAll` (Settings › Storage › Hide file names…) is crash-safe: a hard link (else a copy) under the new name, a
+      batch of rows repointed in one transaction (`Refs` lists every column that holds a store path), then the old names
+      deleted. The next run deletes hidden copies nothing uses or remembers (older than 10 minutes) and old names whose
+      content equals their remembered copy. Link thumbnails in `cache/web` lose their `.img`.
+    - Deleting: `DeleteIfUnused` never touches a path outside the store (`IsExternal`: rooted, a URL, `data:`) or one a
+      row still uses. `TrashLater`/`PurgeTrash` delete only files listed in `asset_trash`, due and unused, so a
+      restored backup can't make the store lose files it doesn't know about.
+  - `ChapterFiles` (`Library.ChapterFiles`): where a chapter's file is. An absolute path is the user's own file; a
+    relative one is in the store (`IsStored`), encrypted. `Open(path)` gives the `ComicBook`.
+    - `MoveIn` (Settings › Storage › Move comics…) turns `store.comics` on and seals each chapter into `comics/<id>/`:
+      a .cbz as it is (checked by SHA-256), a folder packed into a .cbz (checked page by page). The path update and the
+      originals' list (`store.leftovers`) commit together; the remove callback (the Recycle Bin unless the user ticks
+      "for good") gets the originals right after, and what stays is tried again first next time. A comic with nothing
+      left outside forgets its `comic_folder`.
+    - With `store.comics` on, chapters from web pages go straight into the store (`PullLane` with a null folder:
+      `SavePulled`, then `AddPulled`, which replaces a chapter with the same URL, or number and title).
+    - `Export` writes a folder named after the comic with "Series - Ch 0012.cbz" files, or folders of `001.ext`
+      pages; it never overwrites (a taken name gets a number).
   - `Models/About.cs` (pure, no database): `FieldTemplates` (the set templates, `NewKey`, `Norm`, `GuessType`),
     `Countries` (names and aliases), `FieldDates` (lenient date parsing with precision, `WithAge` for the
     `birthdate` kind) and `AboutSplitter` (a description's `Label: value` lines and `Heading:` sections as pieces;
@@ -135,6 +165,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
       write lock), would wait on itself until it times out.
     - `SealAll` seals in place: sealed copy, read back and compared, then moved over the original. Counts and the button
       are in Settings; `bmcli pictures --seal` does the same.
+    - Comic chapters use version 2, a sealed stream (`CreateSealed`/`SealStream`; `IsChunked` tells it from the
+      header): a 30-byte header (magic, 2, key id, chunk shift 16, a 16-byte salt), then 64 KiB chunks, each with its
+      own GCM tag. The file key is HKDF-SHA256 of the master key and the salt; a chunk's nonce is its index plus a
+      last-chunk flag, and the header is the AAD, so a chunk can't be cut off, moved or swapped in from another file.
+      `OpenRead` gives a seekable stream for it (a .cbz is read as a zip straight from it); `ComicBook.Open(path,
+      vault)` opens archives and files with no ending through it. `Count` counts chapters apart from pictures.
   - `PictureRepo` (`Library.Pictures`): a profile's pictures sorted into folders by catalog, and the plain-copy export.
   - `TournamentRepo` (`Library.Tournaments`): bracket tournaments, on the container's tables and statuses, so imported
     ones carry on. `Create` draws `size` clips at random from the pool (`TournamentFilter`), seeds them by rating, then
@@ -210,7 +246,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     screenshots, `ClipVM.ShotPaths`, starting after the one that is the still), else a GIF's own frames.
     `ImageViewer` always plays a GIF. Covers and backdrops: always on their catalog's page (the hero and the cover box;
     the blurred copy behind a fitted hero only while it shows), on Home/Read tiles only while pointed at (every tile
-    playing would hold hundreds of MB of frames). A cover keeps its file's name, so `ImageLoader.IsGif` knows it.
+    playing would hold hundreds of MB of frames). A cover keeps its file's name, so `ImageLoader.IsGif` knows it
+    (with hidden names, from the name the store remembers).
 - `Player/`: `PlayerWindow` hosts WebView2.
   - `MediaServer` serves `player.html` (an embedded resource) on `https://bm.local` by interception; media goes through
     the `StreamServer`, never through interception (see WebView2 traps).
@@ -390,6 +427,18 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     gets counts only. A page it can't read gets a `check_note`; the user opens it in the pull window.
   - `ViewModels/ComicTools` (imports, covers from the first page, folder pickers), `CatalogVM.Comic.cs` (the
     chapter list, `ChapterVM`, Read next), `HomeVM("comic")` (the Read page, `ContinueChapters`).
+  - Every chapter is opened through `App.Lib.ChapterFiles` (reader, first-page tiles, covers), never by its path. A
+    stored chapter has no "Show in Explorer": its menu exports it instead.
+  - The Read page: zoom (`HomeVM.ZoomSteps`, pref `rd.zoom`; the bar in the filters row, Ctrl + wheel, Ctrl + plus /
+    minus / 0; tiles under 140 px wide show the name and counts only, `TileRow.Small`), its own orders
+    (`HomeVM.ComicSorts`, each going one way first and reversed by the arrow: `rd.sort`, `rd.reverse`; comics without
+    the key come last either way, ties by name), the reading filter (`rd.reading`), a Read button on tiles (on hover)
+    and list rows, a progress bar, and Export in the tile menu and the selection bar.
+  - `Infrastructure/ComicExport` (Export: a comic, picked chapters or picked comics; pref `comic.exportAs`, never into
+    the data folder) and `Infrastructure/Busy` (a progress dialog whose button stops the work, for long jobs off the UI
+    thread). `ViewModels/SettingsVM.Store.cs` holds Settings › Storage's Comics and File names rows: Move checks free
+    space and backs up the library (`before-moving-comics`) first; Hide takes no backup, as an older copy would point
+    at names that are gone.
 - Saving videos (`ViewModels/DownloadsVM.cs`, `Core/Downloads/Saving.cs`, `Controls/DownloadsButton`).
   - `DownloadsVM` holds the session's saves (newest first, up to 40) for the Downloads button of the main window, the
     player and the grid; a save started from a window opens that window's list. Three run at once; the others wait.

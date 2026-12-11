@@ -11,6 +11,19 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New since 0.12.0 (in the next release)
+
+- Settings › Storage › Move comics into the library: every chapter is encrypted into the data folder (checked before
+  its original goes to the Recycle Bin, or for good if you choose), and chapters from web pages are saved there from
+  then on.
+- Settings › Storage › Hide file names: every file the library keeps gets a random name with no ending, and new ones
+  too; the real names stay in the library, so exports are properly named.
+- Export for comics: a comic, picked chapters or picked comics, as properly named .cbz files or folders of pictures.
+- The Read page: zoom (bar, Ctrl+wheel, Ctrl+plus/minus), sorting by last read, name, date added, last chapter added,
+  unread chapters, progress, chapters, new chapters, rating or last opened, each either way round; a reading filter
+  (with unread chapters, reading, not started, all read); a Read button and a progress bar on tiles; chapter and
+  unread counts in the header.
+
 ## New in 0.12.0
 
 - A comic's chapters as tiles of their first pages (small, medium or large), or a line each as before.

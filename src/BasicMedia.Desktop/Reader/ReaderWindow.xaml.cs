@@ -192,16 +192,18 @@ public partial class ReaderWindow : Window
         {
             (book, sizes) = await Task.Run(() =>
             {
-                var b = ComicBook.Open(ch.Path);
+                var b = App.Lib.ChapterFiles.Open(ch.Path);
                 var known = ch.SizeList();
                 return (b, known.Count == b.Count && known.All(k => k.W > 0 && k.H > 0) ? known : b.Sizes());
             });
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         {
             if (seq != _loadSeq) return;
             ShowMessage($"{ch.Label} can't be opened",
-                File.Exists(ch.Path) || Directory.Exists(ch.Path) ? $"The file could not be read: {e.Message}" : "Its folder or file is not where it was. It may have been moved, renamed or deleted.");
+                App.Lib.ChapterFiles.Exists(ch.Path) ? $"The file could not be read: {e.Message}"
+                : Core.Data.ChapterFiles.IsStored(ch.Path) ? "Its file is missing from the library's folder."
+                : "Its folder or file is not where it was. It may have been moved, renamed or deleted.");
             return;
         }
         if (seq != _loadSeq)

@@ -73,6 +73,22 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   in folders by catalog) make copies any app can open. The key is kept in `library.db` and in `Data\picture-key.txt`;
   keep them with the library. This keeps pictures out of casual view, like a profile PIN: anyone who can run the app
   with your Data folder can still see them in the app.
+- **Comics in the library, and hidden file names** (Settings › Storage).
+  - **Move comics into the library…** brings every chapter from your folders into BasicMedia's data folder, each one
+    encrypted (AES-256) as a `.cbz`, so only BasicMedia can open it. Each copy is read back and checked before its
+    original is removed: to the Recycle Bin, or for good if you tick that. Stopping or a crash loses nothing, and a
+    copy of the library is saved first. From then on, chapters from web pages are saved in the library too; chapters
+    you add from folders later stay where they are until you move them as well.
+  - **Hide file names…** gives every file BasicMedia keeps (pictures, covers, screenshots, chapters, link thumbnails)
+    a random name with no ending, in folders named by two letters, so nothing outside BasicMedia tells what a file
+    is. New files get such names too. Each file's real name stays in the library.
+  - **Export** gets comics back out as ordinary files, properly named: a folder named after the comic with
+    *Series - Ch 0012.cbz* files, or folders of pictures. It's in a comic's ⋯ menu, a chapter's menu, the bar of
+    picked chapters, a tile's menu on the Read page and the bar of picked comics. **Save a copy…** and **Export
+    pictures…** use the real names too.
+  - The library's own files (`library.db`, the key, logs and backups) keep their names, and `library.db` itself isn't
+    encrypted: the names of catalogs and comics can be read there. Older versions of BasicMedia can't open moved
+    comics or hidden names, so don't go back to one after using these.
 - **Screenshots.** In the player, the camera button (or S) pauses the clip and shows the frame: drag a box to keep part
   of it (free, or 1:1, 3:2, 2:3, 4:3, 16:9, 9:16) or keep the whole frame, and playback goes on. They are saved on
   catalog clips, from files, streams, YouTube embeds and site pages alike. Right-click a clip › **Screenshots…** to view
@@ -154,7 +170,14 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   `.cbz`/`.zip` files that stay where they are: **Add comic › From a folder…** on the Read page takes one series'
   folder, or a folder of series (each one becomes a comic), and a comic's **Chapters** button adds more folders or
   files (or drop them on its page). Chapter numbers and titles come from each file's ComicInfo.xml or from the names
-  (*Chapter 12.5*, *Ep 3*…), and the cover is made from the first page when the comic has none.
+  (*Chapter 12.5*, *Ep 3*…), and the cover is made from the first page when the comic has none. Chapters can also be
+  moved into the library, encrypted (see *Comics in the library* above).
+  - **The Read page** zooms its tiles (the zoom bar, Ctrl + mouse wheel or Ctrl + plus / minus; Ctrl + 0 resets) and
+    sorts by last read, name, date added, last chapter added, unread chapters, progress, chapters, new chapters on
+    their site, rating or last opened; the arrow next to the order turns it around. It can show only comics with
+    unread chapters, those you are reading, those not started or those read to the end. A tile shows how far you've
+    read along its bottom and, when you point at it, a button that reads on from where you left off; the header
+    counts the chapters shown and the unread ones.
   - **The reader** puts a chapter's pages one under another with no gap or line between them, at any display scale,
     the way webtoons are read. It remembers where you stopped, marks a chapter read at its end, and goes on to the
     next (the button at the end, or going on past it). **Space** goes down a screen and **Shift+Space** up, as in a
@@ -171,15 +194,16 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   - **Mark several at once.** **Select** (or Ctrl+click a chapter, Shift+click for a run, Ctrl+A for all) picks
     chapters; the bar then marks them read or unread, opens the first, or takes them off the comic, and Undo puts
     their marks and places back. A chapter's menu also has **Mark read up to here** and **Mark unread from here on**.
-    On the Read page, Ctrl+click (Shift+click, Ctrl+A) picks comics to mark every chapter of them read or unread, and
-    a comic's tile menu does it for one.
+    On the Read page, Ctrl+click (Shift+click, Ctrl+A) picks comics to mark every chapter of them read or unread or to
+    export them, and a comic's tile menu does it for one.
   - **Chapters from a web page.** **Add comic › From a web page…** on the Read page (or a comic's **Chapters** menu)
     opens a private browser window. Open a series' page there and its chapter links are listed, the new ones ticked
     for a comic you already have. **Get chapters** opens the ticked chapters and loads their pictures: it scrolls
     through each page (or the box the pages scroll in), and loads the pictures the page names in its HTML or its
     scripts without showing them yet (lazy pages, readers that show one page at a time). The pictures of the page's
     reading column are saved as a `.cbz` file (with a ComicInfo.xml) in the comic's folder
-    (`Documents\BasicMedia Comics\<name>` unless you choose another).
+    (`Documents\BasicMedia Comics\<name>` unless you choose another), or encrypted in the library once comics have
+    been moved there.
     - **Up to four chapters at once** (**At once**: 1 to 4, 4 at first). Each is got in a page of its own, at the
       window's full size so it shows and loads as it would alone; the tabs above the page show one or another, and a
       page that waits for you (a notice to answer) comes to the front with its tab marked. Each page takes the next

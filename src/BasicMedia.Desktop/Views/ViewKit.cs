@@ -43,6 +43,8 @@ public sealed class TileRow(IReadOnlyList<CatalogTileVM> items, double width, do
     public double TileWidth { get; } = width;
     public double TileHeight { get; } = height;
     public Thickness ItemMargin { get; } = new(0, 0, gap, gap);
+    /// <summary>Tiles too narrow for their subtitle, rating, pills and heart: the name and counts only.</summary>
+    public bool Small => TileWidth < 140;
     public bool SameAs(object other) => other is TileRow r && r.TileWidth == TileWidth && r.TileHeight == TileHeight && r.Items.SequenceEqual(Items);
 }
 

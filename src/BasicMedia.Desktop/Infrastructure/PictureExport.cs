@@ -25,11 +25,15 @@ public static class PictureExport
             Shell.Toast("This picture's file is missing", "error");
             return;
         }
-        var ext = Path.GetExtension(file);
+        // a picture in the store: the name it had (a hidden name says nothing), with the ending its bytes say when it has none
+        var name = src is not null && !Core.Data.AssetStore.IsExternal(src)
+            ? await Task.Run(() => Lib.Pictures.FileNameOf(Lib.Store.NameOf(src), file))
+            : Path.GetFileName(file);
+        var ext = Path.GetExtension(name);
         var dlg = new SaveFileDialog
         {
             Title = "Save a copy of the picture",
-            FileName = Path.GetFileName(file),
+            FileName = name,
             Filter = ext.Length > 1 ? $"{ext.TrimStart('.').ToUpperInvariant()} picture|*{ext}|All files|*.*" : "All files|*.*",
             AddExtension = true,
             OverwritePrompt = true,
@@ -66,7 +70,8 @@ public static class PictureExport
         if (dlg.ShowDialog(Application.Current.MainWindow) != true) return;
         var dir = dlg.FolderName;
         if (await InsideData(dir)) return;
-        var files = sources.Select(s => new Core.Data.PictureFile(ImageLoader.ResolveFile(s) ?? s, "")).ToList();
+        // store paths as they are: the export names each picture from the name it had
+        var files = sources.Select(s => new Core.Data.PictureFile(s, "")).ToList();
         var report = await Task.Run(() => Lib.Pictures.Export(files, dir));
         Report(report, dir);
     }
@@ -102,7 +107,7 @@ public static class PictureExport
     }
 
     /// <summary>Copies inside the data folder would sit among the encrypted ones (and be encrypted by the next sweep).</summary>
-    private static async Task<bool> InsideData(string path)
+    public static async Task<bool> InsideData(string path)
     {
         var data = Path.GetFullPath(App.Paths.DataDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;

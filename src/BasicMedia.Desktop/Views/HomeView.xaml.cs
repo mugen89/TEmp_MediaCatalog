@@ -28,6 +28,8 @@ public partial class HomeView : UserControl
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as HomeVM); };
         Unloaded += (_, _) => Attach(null);
         List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+        // the Read page: Ctrl + wheel zooms the tiles
+        PreviewMouseWheel += (_, e) => { if (_vm is { ShowZoom: true } vm && ZoomBar.Wheel(e, vm.Zoom, vm.ZoomMax) is { } z) vm.Zoom = z; };
     }
 
     private void Attach(HomeVM? vm)
@@ -58,7 +60,7 @@ public partial class HomeView : UserControl
 
     private void OnVm(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(HomeVM.TileStyle) or nameof(HomeVM.TileSize) or nameof(HomeVM.Grouped) or nameof(HomeVM.HasFilters))
+        if (e.PropertyName is nameof(HomeVM.TileStyle) or nameof(HomeVM.TileSize) or nameof(HomeVM.Zoom) or nameof(HomeVM.Grouped) or nameof(HomeVM.HasFilters))
             _rebuild.Run();
     }
 
@@ -123,10 +125,20 @@ public partial class HomeView : UserControl
     private void ComicsUnread_Click(object sender, RoutedEventArgs e) => _ = _vm?.MarkSelected(false);
     private void ComicsAll_Click(object sender, RoutedEventArgs e) => _vm?.SelectAllCommand.Execute(null);
     private void ComicsClear_Click(object sender, RoutedEventArgs e) => _vm?.ClearSelectionCommand.Execute(null);
+    private void ComicsExport_Click(object sender, RoutedEventArgs e) => _ = _vm?.ExportSelected();
+
+    /// <summary>A comic's Read button (on its tile, or its list row): the chapter to read next. While picking, it picks.</summary>
+    private void TileRead_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: CatalogTileVM t } || _vm is not { } vm) return;
+        if (vm.SelectedCount > 0) { vm.ToggleTile(t); return; }
+        vm.ReadComic(t);
+    }
 
     private void View_KeyDown(object sender, KeyEventArgs e)
     {
         if (_vm is not { IsComics: true } vm || Dialogs.OpenCount > 0) return;
+        if (vm.ShowZoom && ZoomBar.KeyStep(e, vm.Zoom, vm.ZoomMax, HomeVM.DefaultZoom) is { } z) { vm.Zoom = z; return; }
         if (e.Key == Key.Escape && vm.SelectedCount > 0) { vm.ClearSelectionCommand.Execute(null); e.Handled = true; }
         else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox && vm.Tiles.Count > 0)
         {
@@ -201,6 +213,7 @@ public partial class HomeView : UserControl
             [
                 Menus.Item($"Mark every chapter of {n} comics read", Glyph.Check, () => _ = vm.MarkSelected(true)),
                 Menus.Item($"Mark every chapter of {n} comics unread", Glyph.Remove, () => _ = vm.MarkSelected(false)),
+                Menus.Item($"Export {n} comics…", Glyph.Export, () => _ = vm.ExportSelected()),
                 Menus.Sep(),
                 Menus.Item("Clear the selection", null, () => vm.ClearSelectionCommand.Execute(null), gesture: "Esc"),
             ]);
@@ -208,7 +221,7 @@ public partial class HomeView : UserControl
         }
         Menus.Show(fe,
         [
-            vm.IsComics && t.ItemCount > 0 ? Menus.Item("Continue reading", "\uE736", () => vm.ReadComic(t)) : null,
+            t.CanRead ? Menus.Item(t.ReadLabel, "\uE736", () => vm.ReadComic(t)) : null,
             Menus.Item("Open", Glyph.Forward, () => vm.Open(t)),
             vm.IsComics && t.HasNew ? Menus.Item(t.NewChapters == 1 ? "Get the new chapter" : $"Get {t.NewChapters} new chapters", Glyph.Download,
                 () => Reader.PullWindow.Open(t.Id, getNew: true)) : null,
@@ -224,7 +237,9 @@ public partial class HomeView : UserControl
             vm.IsComics && t.ItemCount > 0 ? Menus.Sep() : null,
             vm.IsComics && t.ItemCount > 0 && t.WatchedCount < t.ItemCount ? Menus.Item("Mark every chapter read", Glyph.Check, () => _ = vm.MarkComics([t], true)) : null,
             vm.IsComics && t.ItemCount > 0 ? Menus.Item("Mark every chapter unread", Glyph.Remove, () => _ = vm.MarkComics([t], false)) : null,
-            vm.IsComics ? Menus.Item(t.IsSelected ? "Unpick" : "Pick (to mark several at once)", "\uE762", () => vm.ToggleTile(t), gesture: "Ctrl+Click") : null,
+            vm.IsComics ? Menus.Item(t.IsSelected ? "Unpick" : "Pick (to mark or export several at once)", "\uE762", () => vm.ToggleTile(t), gesture: "Ctrl+Click") : null,
+            t.CanRead ? Menus.Sep() : null,
+            t.CanRead ? Menus.Item("Export\u2026", Glyph.Export, () => _ = ComicExport.ExportAsync([t.Id])) : null,
             Menus.Sep(),
             Menus.Item("Edit…", Glyph.Edit, () => _ = vm.Edit(t)),
             Menus.Sep(),

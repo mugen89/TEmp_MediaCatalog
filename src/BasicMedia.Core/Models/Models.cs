@@ -157,6 +157,14 @@ public sealed class CatalogCard
     public int NewChapters { get; set; }
     /// <summary>A comic with a series page (one that can be looked at for new chapters).</summary>
     public bool HasSource { get; set; }
+    /// <summary>A comic: when a chapter was last read (null: never).</summary>
+    public string? LastReadAt { get; set; }
+    /// <summary>A comic: when its newest chapter was added.</summary>
+    public string? LastChapterAt { get; set; }
+    /// <summary>A comic: chapters begun but not finished.</summary>
+    public int StartedCount { get; set; }
+    /// <summary>A comic: how much is read, in chapters (finished ones count 1, begun ones what's read of them).</summary>
+    public double ReadUnits { get; set; }
 }
 
 public sealed class Catalog

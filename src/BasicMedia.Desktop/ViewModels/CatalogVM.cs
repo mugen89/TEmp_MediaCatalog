@@ -873,7 +873,8 @@ public sealed partial class CatalogVM : PageVM
     [RelayCommand]
     private async Task DeleteCatalog()
     {
-        if (!await Dialogs.Confirm($"Delete “{Name}”?", $"This removes it with its {_all.Count} clips, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
+        if (!await Dialogs.Confirm($"Delete “{Name}”?", IsComic ? ComicTools.DeleteText(Id)
+                : $"This removes it with its {_all.Count} clips, sections, gallery and screenshots from BasicMedia. Your media files are not touched.")) return;
         Lib.Catalogs.Delete(Id);
         Shell.Toast($"Deleted “{Name}”");
         Shell.NavToCommand.Execute(IsPlaylist ? "playlists" : "home");

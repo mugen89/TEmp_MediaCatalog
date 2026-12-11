@@ -12,7 +12,9 @@ public sealed record PictureExportReport(int Exported, int Missing, int Failed, 
 /// <summary>Which pictures belong to a profile, and plain copies of them for use outside the app (see <see cref="AssetVault"/>).</summary>
 public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
 {
-    public const string Unfiled = "Not in a catalog", ProfileFolder = "Profile", Playlists = "Playlists", Screenshots = "Screenshots";
+    private readonly AssetStore _store = new(db, paths);
+
+    public const string Unfiled = "Not in a catalog", ProfileFolder = "Profile", Playlists = "Playlists", Comics = "Comics", Screenshots = "Screenshots";
 
     private sealed class Row
     {
@@ -26,7 +28,7 @@ public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
 
     /// <summary>
     /// Every picture of a profile, once each: a catalog's gallery, cover, backdrop, section covers and clip covers in a
-    /// folder named after the catalog (playlists under "Playlists"), its screenshots in "&lt;catalog&gt;\Screenshots",
+    /// folder named after the catalog (playlists under "Playlists", comics under "Comics"), its screenshots in "&lt;catalog&gt;\Screenshots",
     /// pictures not filed into a catalog in "Not in a catalog", and the profile's own picture in "Profile".
     /// </summary>
     public List<PictureFile> ForProfile(long profileId)
@@ -38,14 +40,15 @@ public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
             FROM catalogs WHERE profile_id=@profileId ORDER BY kind, name COLLATE NOCASE, id
             """, p).ToList();
 
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Unfiled, ProfileFolder, Playlists };
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Unfiled, ProfileFolder, Playlists, Comics };
         var folderOf = new Dictionary<long, string>();
         foreach (var k in catalogs)
         {
             var name = SafeName(k.Name) ?? $"Catalog {k.Id}";
-            var folder = k.Kind == "catalog" ? name : System.IO.Path.Combine(Playlists, name);
+            var parent = k.Kind switch { "catalog" => null, "comic" => Comics, _ => Playlists };
+            var folder = parent is null ? name : System.IO.Path.Combine(parent, name);
             for (var i = 2; !used.Add(folder); i++)
-                folder = k.Kind == "catalog" ? $"{name} ({i})" : System.IO.Path.Combine(Playlists, $"{name} ({i})");
+                folder = parent is null ? $"{name} ({i})" : System.IO.Path.Combine(parent, $"{name} ({i})");
             folderOf[k.Id] = folder;
         }
 
@@ -100,6 +103,7 @@ public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
     {
         int done = 0, exported = 0, missing = 0, failed = 0;
         var errors = new List<string>();
+        var names = _store.NamesOf(files.Select(f => f.Path));
         foreach (var f in files)
         {
             ct.ThrowIfCancellationRequested();
@@ -110,7 +114,8 @@ public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
                 {
                     var dir = System.IO.Path.Combine(root, f.Folder);
                     Directory.CreateDirectory(dir);
-                    vault.Export(abs, System.IO.Path.Combine(dir, AppPaths.UniqueFileName(dir, System.IO.Path.GetFileName(abs))));
+                    var name = FileNameOf(names.GetValueOrDefault(f.Path) ?? f.Path, abs);
+                    vault.Export(abs, System.IO.Path.Combine(dir, AppPaths.UniqueFileName(dir, name)));
                     exported++;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
@@ -121,6 +126,27 @@ public sealed class PictureRepo(Db db, AppPaths paths, AssetVault vault)
             progress?.Report((++done, files.Count));
         }
         return new PictureExportReport(exported, missing, failed, errors);
+    }
+
+    /// <summary>
+    /// The name an exported picture gets: the one it had in the store (kept for a file whose name is hidden), with the
+    /// ending its first bytes say when that name has none.
+    /// </summary>
+    public string FileNameOf(string name, string abs)
+    {
+        var file = System.IO.Path.GetFileName(name.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        if (System.IO.Path.HasExtension(file) && !AssetStore.IsHidden(name)) return file;
+        string? ext = null;
+        try
+        {
+            using var s = vault.OpenRead(abs);
+            var head = new byte[64];
+            var n = s.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            ext = BasicMedia.Core.Comics.ImageSize.Extension(head.AsSpan(0, n));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or VaultException or CryptographicException) { }
+        if (AssetStore.IsHidden(name)) file = "picture";
+        return file + (ext ?? (System.IO.Path.HasExtension(file) ? "" : ".jpg"));
     }
 
     /// <summary>A name usable as a Windows folder name, or null when nothing usable is left.</summary>

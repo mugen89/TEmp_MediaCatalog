@@ -294,7 +294,12 @@ public static partial class DevShot
             or "about-tiles" or "about-open" or "about-list" or "about-table" or "about-uncut" or "about-small" or "about-large" or "about-view-menu"
             => ("catalog-general", shot),
         "web-keys" => ("web", "web-keys"),
-        "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked" => ("read", shot),
+        "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked"
+            or "read-home-zoom" or "read-home-list" or "read-home-sort" or "read-home-hover" or "read-home-export" => ("read", shot),
+        "settings-store" => ("settings", "store-rows"),
+        "settings-move" => ("settings", "store-move"),
+        "settings-hide" => ("settings", "store-hide"),
+        "settings-stored" => ("settings", "store-done"),
         "folders-keys" => ("folders", "folders-keys"),
         "dump-keys" => ("dump", "dump-keys"),
         _ => (shot, null),
@@ -311,7 +316,8 @@ public static partial class DevShot
         static AssignTargetVM? FirstTarget(AssignPanelVM a) => a.Rows.OfType<AssignTargetVM>().FirstOrDefault(t => !t.AllIn);
         switch (extra)
         {
-            case "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked":
+            case "read-home" or "read-comic" or "read-comic-tiles" or "read-comic-picked" or "read-comic-marked" or "read-home-select" or "read-home-marked"
+                or "read-home-zoom" or "read-home-list" or "read-home-sort" or "read-home-hover" or "read-home-export":
                 return await DevComics(extra);
             case "file-image" when page is GalleryVM g && g.View.FirstOrDefault(v => !v.IsAssigned) is { } img:
             {
@@ -929,6 +935,35 @@ public static partial class DevShot
                     && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
                     sv.ScrollToVerticalOffset(sv.VerticalOffset + title.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 40);
                 return "";
+            }
+            case "store-rows" or "store-move" or "store-hide" or "store-done" when page is SettingsVM s:
+            {
+                var report = "";
+                if (extra == "store-done" && shell.Profile is { } prof)
+                {
+                    // the demo comics moved into the library and every name hidden, as the two buttons do (on the library under --data)
+                    await SeedComics(prof.Id);
+                    var lib = App.Lib;
+                    var moved = await Task.Run(() => lib.ChapterFiles.MoveIn(paths =>
+                    {
+                        foreach (var f in paths) if (File.Exists(f)) File.Delete(f);
+                        return paths.Where(f => !File.Exists(f)).ToList();
+                    }));
+                    var hid = await Task.Run(() => lib.Store.HideAll());
+                    report = $"moved {moved.Moved} ({moved.Bytes:N0} bytes), missing {moved.Missing}, failed {moved.Failed}, removed {moved.Removed}, kept {moved.Kept}"
+                             + $"{(moved.Errors.Count > 0 ? " [" + string.Join("; ", moved.Errors) + "]" : "")} · hid {hid.Renamed}, already {hid.Already}, "
+                             + $"missing {hid.Missing}, failed {hid.Failed}, thumbs {hid.Thumbs}, folders {hid.Folders}{(hid.Errors.Count > 0 ? " [" + string.Join("; ", hid.Errors) + "]" : "")} · ";
+                    await s.ActivateAsync();
+                }
+                await Task.Delay(400);
+                var main = Application.Current.MainWindow;
+                if (Find<System.Windows.Controls.TextBlock>(main, t => t.Text == "Storage") is { } title
+                    && Find<System.Windows.Controls.ScrollViewer>(main, v => ReferenceEquals(v.DataContext, page) && v.ScrollableHeight > 0) is { } sv)
+                    sv.ScrollToVerticalOffset(sv.VerticalOffset + title.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 40);
+                if (extra == "store-move") _ = s.MoveComicsCommand.ExecuteAsync(null); // the dialog; closed (cancelled) after the shot
+                if (extra == "store-hide") _ = s.HideNamesCommand.ExecuteAsync(null);
+                await Task.Delay(700);
+                return $"{report}{s.ComicsText} | {s.NamesText} | {s.StorageText}";
             }
             case "maint" or "maint-missing" when page is SettingsVM s:
             {

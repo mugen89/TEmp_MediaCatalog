@@ -27,6 +27,8 @@ public sealed record AboutState
 
 public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
 {
+    private readonly AssetStore _store = new(db, paths);
+
     // ---- listing ------------------------------------------------------------------------------
 
     public List<CatalogCard> Cards(long profileId, string kind = "catalog")
@@ -41,7 +43,14 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
                    CASE WHEN k.kind = 'comic' THEN (SELECT COUNT(*) FROM chapters ch WHERE ch.catalog_id = k.id AND ch.finished = 1)
                         ELSE (SELECT COUNT(*) FROM items i WHERE i.catalog_id = k.id AND i.watched = 1) END AS watched_count,
                    (SELECT COUNT(*) FROM gallery_images gi WHERE gi.catalog_id = k.id) AS image_count,
-                   k.comic_status, k.new_chapters, (COALESCE(k.source_url, '') <> '') AS has_source
+                   k.comic_status, k.new_chapters, (COALESCE(k.source_url, '') <> '') AS has_source,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT MAX(ch.read_at) FROM chapters ch WHERE ch.catalog_id = k.id) END AS last_read_at,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT MAX(ch.added_at) FROM chapters ch WHERE ch.catalog_id = k.id) END AS last_chapter_at,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT COUNT(*) FROM chapters ch WHERE ch.catalog_id = k.id AND ch.finished = 0
+                        AND (ch.read_page > 0 OR ch.read_offset > 0.02)) ELSE 0 END AS started_count,
+                   CASE WHEN k.kind = 'comic' THEN (SELECT COALESCE(SUM(CASE WHEN ch.finished = 1 THEN 1.0
+                        WHEN ch.pages > 0 THEN MIN(1.0, (ch.read_page + ch.read_offset) * 1.0 / ch.pages) ELSE 0 END), 0)
+                        FROM chapters ch WHERE ch.catalog_id = k.id) ELSE 0 END AS read_units
             FROM catalogs k LEFT JOIN categories g ON g.id = k.category_id
             WHERE k.profile_id = @profileId AND k.kind = @kind
             ORDER BY k.updated_at DESC
@@ -218,7 +227,10 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
         c.Execute("UPDATE catalogs SET profile_id=@profileId, category_id=NULL, updated_at=@now WHERE id=@id", new { id, profileId, now = Db.Now() });
     }
 
-    /// <summary>Deletes the catalog, its clips, sections and gallery rows, and the image files it owned.</summary>
+    /// <summary>
+    /// Deletes the catalog, its clips, sections and gallery rows, and the files it owned: its pictures, and a comic's
+    /// chapters kept in the library (chapters in the user's folders stay where they are).
+    /// </summary>
     public void Delete(long id)
     {
         List<string> files;
@@ -227,27 +239,22 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
             files = c.Query<string>("""
                 SELECT path FROM gallery_images WHERE catalog_id=@id
                 UNION SELECT s.path FROM screenshots s JOIN items i ON i.id = s.item_id WHERE i.catalog_id=@id
+                UNION SELECT path FROM chapters WHERE catalog_id=@id
                 """, new { id }).ToList();
             c.Execute("DELETE FROM catalogs WHERE id=@id", new { id });
         }
         foreach (var rel in files) DeleteAssetIfUnused(rel);
-        try { var dir = Path.Combine(paths.AssetsDir, $"cat{id}"); if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
+        foreach (var folder in new[] { $"cat{id}", $"comics/{id}" })
+            try
+            {
+                var dir = paths.AssetAbs(folder)!;
+                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Remove an asset file unless some row still references it (covers can share gallery files).</summary>
-    public void DeleteAssetIfUnused(string? rel)
-    {
-        if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel)) return;
-        using var c = db.Open();
-        var used = c.ExecuteScalar<long>("""
-            SELECT (SELECT COUNT(*) FROM gallery_images WHERE path=@rel) + (SELECT COUNT(*) FROM screenshots WHERE path=@rel)
-                 + (SELECT COUNT(*) FROM catalogs WHERE cover_path=@rel OR backdrop_path=@rel)
-                 + (SELECT COUNT(*) FROM sections WHERE cover_path=@rel) + (SELECT COUNT(*) FROM items WHERE cover_path=@rel)
-                 + (SELECT COUNT(*) FROM profiles WHERE cover_path=@rel)
-            """, new { rel });
-        if (used > 0) return;
-        try { var abs = paths.AssetAbs(rel); if (abs is not null && File.Exists(abs)) File.Delete(abs); } catch { }
-    }
+    /// <summary>Remove a file of the store unless some row still references it (covers can share gallery files).</summary>
+    public void DeleteAssetIfUnused(string? rel) => _store.DeleteIfUnused(rel);
 
     /// <summary>Bump open tracking; returns the previous last-opened time (for "since last visit").</summary>
     public string? Open(long id)
@@ -348,16 +355,13 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     /// <summary>Copy image files into the store, sealed, as unassigned images of a profile (assets/gallery/), to be filed later.</summary>
     public List<GalleryImage> AddUnassignedImages(long profileId, IEnumerable<string> files)
     {
-        var dir = Path.Combine(paths.AssetsDir, "gallery");
-        Directory.CreateDirectory(dir);
         var added = new List<GalleryImage>();
         using var c = db.Open();
         foreach (var f in files)
         {
             if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
-            var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
-            vault.CopyIn(f, Path.Combine(dir, name));
-            var rel = $"gallery/{name}";
+            var (abs, rel) = _store.NewFile("gallery", Path.GetFileName(f), c, null);
+            vault.CopyIn(f, abs);
             var now = Db.Now();
             var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, profile_id, path, position, added_at) VALUES(NULL, @profileId, @rel, 0, @now) RETURNING id",
                 new { profileId, rel, now });
@@ -427,17 +431,14 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     /// <summary>Copy picked image files into the asset store, sealed (assets/cat&lt;id&gt;/), and append them to the gallery.</summary>
     public List<GalleryImage> AddImages(long catalogId, IEnumerable<string> files)
     {
-        var dir = Path.Combine(paths.AssetsDir, $"cat{catalogId}");
-        Directory.CreateDirectory(dir);
         var added = new List<GalleryImage>();
         using var c = db.Open();
         var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM gallery_images WHERE catalog_id=@catalogId", new { catalogId });
         foreach (var f in files)
         {
             if (!File.Exists(f) || MediaKinds.KindOf(f) != "image") continue;
-            var name = AppPaths.UniqueFileName(dir, Path.GetFileName(f));
-            vault.CopyIn(f, Path.Combine(dir, name));
-            var rel = $"cat{catalogId}/{name}";
+            var (abs, rel) = _store.NewFile($"cat{catalogId}", Path.GetFileName(f), c, null);
+            vault.CopyIn(f, abs);
             pos++;
             var id = c.ExecuteScalar<long>("INSERT INTO gallery_images(catalog_id, path, position, added_at) VALUES(@catalogId, @rel, @pos, @now) RETURNING id",
                 new { catalogId, rel, pos, now = Db.Now() });
@@ -450,12 +451,9 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     /// <summary>Stores a picture made in the app (a comic's cover from its first page) sealed in the gallery, at the end.</summary>
     public GalleryImage AddImageBytes(long catalogId, byte[] plain, string fileName, int width = 0, int height = 0)
     {
-        var dir = Path.Combine(paths.AssetsDir, $"cat{catalogId}");
-        Directory.CreateDirectory(dir);
-        var name = AppPaths.UniqueFileName(dir, fileName);
-        vault.WriteAllBytes(Path.Combine(dir, name), plain);
-        var rel = $"cat{catalogId}/{name}";
         using var c = db.Open();
+        var (abs, rel) = _store.NewFile($"cat{catalogId}", fileName, c, null);
+        vault.WriteAllBytes(abs, plain);
         var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM gallery_images WHERE catalog_id=@catalogId", new { catalogId }) + 1;
         var id = c.ExecuteScalar<long>("""
             INSERT INTO gallery_images(catalog_id, path, position, width, height, added_at) VALUES(@catalogId, @rel, @pos, @width, @height, @now) RETURNING id
@@ -470,24 +468,17 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     /// </summary>
     public string ReplaceAssetWithEdit(string rel, byte[] plain, string ext, int width, int height)
     {
-        if (Path.IsPathRooted(rel)) throw new InvalidOperationException("Only the app's own pictures can be edited in place.");
-        var abs = paths.AssetAbs(rel) ?? throw new InvalidOperationException("Unknown picture.");
-        var dir = Path.GetDirectoryName(abs)!;
-        Directory.CreateDirectory(dir);
-        var stem = System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(abs), @"-edit\d*$", "");
-        var name = AppPaths.UniqueFileName(dir, stem + "-edit" + ext);
-        vault.WriteAllBytes(Path.Combine(dir, name), plain);
-        var slash = rel.Replace('\\', '/').LastIndexOf('/');
-        var newRel = (slash >= 0 ? rel[..(slash + 1)] : "") + name;
+        if (AssetStore.IsExternal(rel)) throw new InvalidOperationException("Only the app's own pictures can be edited in place.");
+        if (paths.AssetAbs(rel) is null) throw new InvalidOperationException("Unknown picture.");
+        var (folder, oldName) = AssetStore.Split(_store.NameOf(rel));
+        var stem = System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(oldName), @"-edit\d*$", "");
+        var (abs, newRel) = _store.NewFile(folder, stem + "-edit" + ext);
+        vault.WriteAllBytes(abs, plain);
         db.Tx((c, t) =>
         {
             c.Execute("UPDATE gallery_images SET path=@newRel, width=@width, height=@height WHERE path=@rel", new { rel, newRel, width, height }, t);
-            c.Execute("UPDATE catalogs SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
-            c.Execute("UPDATE catalogs SET backdrop_path=@newRel WHERE backdrop_path=@rel", new { rel, newRel }, t);
-            c.Execute("UPDATE sections SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
-            c.Execute("UPDATE items SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
-            c.Execute("UPDATE profiles SET cover_path=@newRel WHERE cover_path=@rel", new { rel, newRel }, t);
-            c.Execute("UPDATE screenshots SET path=@newRel WHERE path=@rel", new { rel, newRel }, t);
+            foreach (var (table, column) in AssetStore.Refs)
+                c.Execute($"UPDATE {table} SET {column}=@newRel WHERE {column}=@rel", new { rel, newRel }, t);
         });
         DeleteAssetIfUnused(rel);
         return newRel;

@@ -373,6 +373,32 @@
                                 ToolTip="Copies of this profile's pictures that any app can open, in folders by catalog"
                                 Command="{Binding ExportPicturesCommand}" />
                     </Grid>
+                    <Grid Margin="0,18,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Comics" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding ComicsText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{Binding ComicsButton}" c:Ui.Icon="&#xE72E;" VerticalAlignment="Center"
+                                ToolTip="Moves every comic's chapters into the data folder, encrypted (each one checked before its original goes)"
+                                Command="{Binding MoveComicsCommand}" IsEnabled="{Binding CanMoveComics}" />
+                    </Grid>
+                    <Grid Margin="0,18,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="File names" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" />
+                            <TextBlock Text="{Binding NamesText}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{Binding NamesButton}" c:Ui.Icon="&#xE8D7;" VerticalAlignment="Center"
+                                ToolTip="Gives every file in the data folder a random name with no ending (exports still name their copies properly)"
+                                Command="{Binding HideNamesCommand}" IsEnabled="{Binding CanHideNames}" />
+                    </Grid>
                 </StackPanel>
             </Border>
 

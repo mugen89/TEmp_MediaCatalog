@@ -247,10 +247,11 @@ internal sealed class PullLane : IDisposable
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    /// Gets one chapter into <paramref name="folder"/> as a .cbz and adds it to the comic. <paramref name="others"/>: the
-    /// keys of the series' other chapter addresses (a reader that runs on into the next chapter stops there).
+    /// Gets one chapter into <paramref name="folder"/> as a .cbz (with no folder: into the library, encrypted) and adds
+    /// it to the comic. <paramref name="others"/>: the keys of the series' other chapter addresses (a reader that runs
+    /// on into the next chapter stops there).
     /// </summary>
-    public async Task<Outcome> CaptureAsync(PullItem item, long comicId, string series, string folder, IReadOnlySet<string> others,
+    public async Task<Outcome> CaptureAsync(PullItem item, long comicId, string series, string? folder, IReadOnlySet<string> others,
         Action<string> say, CancellationToken ct)
     {
         _others = others;
@@ -348,9 +349,17 @@ internal sealed class PullLane : IDisposable
             }
             say($"saving {bytes.Pages.Count} pictures…");
             var number = item.Chapter.Number;
+            var info = new ComicInfo(series, ChapterNames.Format(number), item.Chapter.Title, Web: item.Url);
+            if (folder is null)
+            {
+                // kept in the library, encrypted, under a name that says nothing when names are hidden
+                var rel = await Task.Run(() => App.Lib.ChapterFiles.SavePulled(comicId, series, number, item.Chapter.Title, bytes.Pages, info), ct);
+                App.Lib.ChapterFiles.AddPulled(comicId, new ChapterFound(rel, number, item.Chapter.Title, series, bytes.Pages.Count), item.Url);
+                return new Outcome(true, missing > 0 ? $"{bytes.Pages.Count} pictures, {missing} missing" : $"{bytes.Pages.Count} pictures", log.ToString());
+            }
             var path = Path.Combine(folder, CbzWriter.FileName(series, number, item.Chapter.Title));
             var existed = File.Exists(path);
-            await Task.Run(() => CbzWriter.Write(path, bytes.Pages, new ComicInfo(series, ChapterNames.Format(number), item.Chapter.Title, Web: item.Url)), ct);
+            await Task.Run(() => CbzWriter.Write(path, bytes.Pages, info), ct);
             if (ComicScan.One(path, series) is not { } chapter) return new Outcome(false, "the saved file couldn't be read back", log.ToString());
             if (App.Lib.Chapters.Add(comicId, [chapter], item.Url).Count == 0 && existed) App.Lib.Chapters.Rewritten(comicId, chapter.Path, chapter.Pages);
             return new Outcome(true, missing > 0 ? $"{bytes.Pages.Count} pictures, {missing} missing" : $"{bytes.Pages.Count} pictures", log.ToString());

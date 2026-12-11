@@ -130,26 +130,37 @@ public sealed class ChapterRepo(Db db)
         c.Execute("UPDATE chapters SET path=@path, sizes=NULL WHERE id=@id", new { id, path });
     }
 
-    /// <summary>Takes chapters off their comic (the files stay). Returns them, for Undo.</summary>
+    /// <summary>How long a removed chapter's file kept in the library waits before it may be deleted (its Undo).</summary>
+    public static readonly TimeSpan UndoWindow = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Takes chapters off their comic. Files in the user's folders stay; a file kept in the library is deleted once the
+    /// Undo has passed (<see cref="AssetStore.PurgeTrash"/>). Returns the chapters, for Undo.
+    /// </summary>
     public List<Chapter> Remove(IReadOnlyCollection<long> ids)
     {
         if (ids.Count == 0) return [];
         using var c = db.Open();
-        var gone = c.Query<Chapter>("SELECT * FROM chapters WHERE id IN @ids", new { ids }).ToList();
-        c.Execute("DELETE FROM chapters WHERE id IN @ids", new { ids });
+        using var tx = c.BeginTransaction();
+        var gone = c.Query<Chapter>("SELECT * FROM chapters WHERE id IN @ids", new { ids }, tx).ToList();
+        c.Execute("DELETE FROM chapters WHERE id IN @ids", new { ids }, tx);
+        AssetStore.TrashLater(c, tx, gone.Select(ch => ch.Path).Where(ChapterFiles.IsStored), DateTime.UtcNow + UndoWindow);
+        tx.Commit();
         return gone;
     }
 
     /// <summary>Puts removed chapters back as they were.</summary>
     public void Restore(IEnumerable<Chapter> chapters)
     {
+        var list = chapters.ToList();
         using var c = db.Open();
         using var tx = c.BeginTransaction();
-        foreach (var ch in chapters)
+        foreach (var ch in list)
             c.Execute("""
                 INSERT OR IGNORE INTO chapters(id, catalog_id, number, title, path, url, pages, sizes, read_page, read_offset, finished, read_at, added_at)
                 VALUES(@Id, @CatalogId, @Number, @Title, @Path, @Url, @Pages, @Sizes, @ReadPage, @ReadOffset, @Finished, @ReadAt, @AddedAt)
                 """, ch, tx);
+        AssetStore.Untrash(c, tx, list.Select(ch => ch.Path));
         tx.Commit();
     }
 

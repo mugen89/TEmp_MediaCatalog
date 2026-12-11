@@ -479,8 +479,19 @@ public partial class PullWindow : Window
         UpdateButtons();
     }
 
+    /// <summary>Comics are kept in the library (Settings › Storage): chapters are saved there, encrypted, not in a folder.</summary>
+    private static bool InLibrary => Lib.Store.ComicsInStore;
+
     private void UpdateFolder()
     {
+        if (InLibrary)
+        {
+            FolderText.Text = "The library, encrypted (open them with Export)";
+            FolderText.ToolTip = "Comics are kept in BasicMedia's library (Settings › Storage): each chapter is saved there, encrypted. Export makes copies you can open anywhere.";
+            FolderBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+        FolderBtn.Visibility = Visibility.Visible;
         if (!_folderPicked) _folder = Path.Combine(RootFolder, CbzWriter.SafeName(SeriesBox.Text.Trim().Length > 0 ? SeriesBox.Text : "New comic"));
         FolderText.Text = _folder;
         FolderText.ToolTip = _folder;
@@ -525,12 +536,14 @@ public partial class PullWindow : Window
         var series = SeriesBox.Text.Trim();
         if (picked.Count == 0 || series.Length == 0 || _main is null || _run is not null) return;
         var profile = ShellVM.Instance.Profile?.Id ?? 0;
-        try { Directory.CreateDirectory(_folder); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusText.Text = $"That folder can't be made: {ex.Message}";
-            return;
-        }
+        var inLibrary = InLibrary;
+        if (!inLibrary)
+            try { Directory.CreateDirectory(_folder); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                StatusText.Text = $"That folder can't be made: {ex.Message}";
+                return;
+            }
         var comicId = _comicId ??= ComicTools.FindOrCreate(profile, series);
         var comic = Lib.Catalogs.Get(comicId);
         if (comic is null) return;
@@ -539,7 +552,7 @@ public partial class PullWindow : Window
             Lib.Catalogs.Set(comicId, "source_url", _seriesUrl);
             Lib.Catalogs.SetCheck(comicId, _items.Count(i => i.IsNew), null, _siteStatus);
         }
-        if (string.IsNullOrEmpty(comic.ComicFolder)) Lib.Catalogs.Set(comicId, "comic_folder", _folder);
+        if (!inLibrary && string.IsNullOrEmpty(comic.ComicFolder)) Lib.Catalogs.Set(comicId, "comic_folder", _folder);
         SeriesBox.IsReadOnly = true;
         NewBtn.Visibility = Visibility.Visible;
         UpdateNote();
@@ -592,7 +605,7 @@ public partial class PullWindow : Window
                     if (n > 1) Say(lane, $"{item.Label}…");
                     else StatusText.Text = head;
                     PullLane.Outcome outcome;
-                    try { outcome = await lane.CaptureAsync(item, comicId, series, _folder, others, say, ct); }
+                    try { outcome = await lane.CaptureAsync(item, comicId, series, inLibrary ? null : _folder, others, say, ct); }
                     finally { lane.Release(); }
                     Log($"lane {lane.Number}: chapter {k + 1} of {picked.Count} (number {ChapterNames.Format(item.Chapter.Number)}): " +
                         $"{(outcome.Saved ? "saved" : "not saved")}, {outcome.Note} | {outcome.Log}");

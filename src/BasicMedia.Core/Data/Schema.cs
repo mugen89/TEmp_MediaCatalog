@@ -428,5 +428,20 @@ internal static class Schema
         ALTER TABLE catalogs ADD COLUMN new_chapters INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE catalogs ADD COLUMN check_note TEXT;
         """,
+
+        // ---- v8: hidden file names in the store ----------------------------------------------------------
+        """
+        -- A file in Data\assets with a random name (see AssetStore) and the name it had or would have had
+        -- ("cat12/cover.jpg", "comics/7/Series - Ch 0001.cbz"): exports and copies name files from it.
+        CREATE TABLE asset_names (
+          path  TEXT PRIMARY KEY,
+          name  TEXT NOT NULL
+        );
+        -- Files of the store to delete once due and unused: a chapter taken off its comic waits out its Undo.
+        CREATE TABLE asset_trash (
+          path    TEXT PRIMARY KEY,
+          due_at  TEXT NOT NULL
+        );
+        """,
     ];
 }

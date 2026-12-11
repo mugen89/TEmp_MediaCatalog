@@ -89,6 +89,8 @@ public partial class App : Application
             Lib = new Library(paths);
             ImageLoader.Paths = paths;
             ImageLoader.Vault = Lib.Vault;
+            ImageLoader.Store = Lib.Store;
+            ImageLoader.Chapters = Lib.ChapterFiles;
             ImageLoader.Placeholders = Args.Placeholders;
             ImageLoader.AllowNetwork = !Args.Offline && Args.DevShot is null;
             Tools = new ToolLocator(paths);
@@ -113,6 +115,7 @@ public partial class App : Application
         }
         shell.Show();
         ShellVM.Instance.Start();
+        ComicTools.PurgeLater(TimeSpan.FromSeconds(5)); // chapters taken off comics whose Undo passed while the app was closed
         Reader.ChapterChecker.Start();
         UpdatesVM.Instance.AfterStartup();
         _ = Args.Update ? UpdatesVM.Instance.InstallLatestAsync() : UpdatesVM.Instance.StartupCheckAsync();

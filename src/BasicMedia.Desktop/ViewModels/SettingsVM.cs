@@ -119,13 +119,19 @@ public sealed partial class SettingsVM : PageVM
         _ = LoadFileRefs();
         _ = LoadRankings();
         _ = LoadPictures();
+        _ = LoadStore();
         var paths = App.Paths;
         StorageText = "Measuring…";
         StorageText = await Task.Run(() =>
         {
             long Size(string dir) => Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0;
             var db = File.Exists(paths.DbPath) ? new FileInfo(paths.DbPath).Length : 0;
-            return $"Library {MediaFileVM.Bytes(db)} · images {MediaFileVM.Bytes(Size(paths.AssetsDir))} · cache {MediaFileVM.Bytes(Size(paths.CacheDir))}";
+            var assets = Size(paths.AssetsDir);
+            long comics = 0;
+            try { comics = Lib.Vault.Count().ChapterBytes; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return $"Library {MediaFileVM.Bytes(db)} · pictures {MediaFileVM.Bytes(assets - comics)}" + (comics > 0 ? $" · comics {MediaFileVM.Bytes(comics)}" : "")
+                   + $" · cache {MediaFileVM.Bytes(Size(paths.CacheDir))}";
         });
     }
 

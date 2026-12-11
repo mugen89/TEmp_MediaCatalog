@@ -34,6 +34,10 @@ public static class ImageLoader
     public static AppPaths? Paths { get; set; }
     /// <summary>Opens sealed pictures and seals downloaded link thumbnails.</summary>
     public static AssetVault? Vault { get; set; }
+    /// <summary>The store's names: a hidden name says nothing, the name remembered for it tells a GIF.</summary>
+    public static AssetStore? Store { get; set; }
+    /// <summary>Opens comics' chapters wherever they are (the user's folders, or the library, sealed).</summary>
+    public static ChapterFiles? Chapters { get; set; }
     /// <summary>When set, every image is replaced by a neutral placeholder (dev screenshots of private libraries).</summary>
     public static bool Placeholders { get; set; }
     /// <summary>Allow fetching web thumbnails (off = only already-cached ones).</summary>
@@ -97,10 +101,22 @@ public static class ImageLoader
     /// <summary>Load an image decoded to fit inside a w×h box, never larger than the file (the full-window viewer).</summary>
     public static Task<BitmapSource?> LoadFitAsync(string src, int w, int h, CancellationToken ct = default) => Load(src, w, h, true, ct);
 
-    /// <summary>Whether a source is a GIF picture (by its name), so it may be animated.</summary>
-    public static bool IsGif(string? src) =>
-        src is { Length: > 0 } && !src.StartsWith(ThumbPrefix, StringComparison.Ordinal) && !src.StartsWith(PagePrefix, StringComparison.Ordinal)
-        && Path.GetExtension(src.Split('?', '#')[0]).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether a source is a GIF picture (by its name, or the name remembered for a hidden one), so it may be animated.</summary>
+    public static bool IsGif(string? src)
+    {
+        if (src is not { Length: > 0 } || src.StartsWith(ThumbPrefix, StringComparison.Ordinal) || src.StartsWith(PagePrefix, StringComparison.Ordinal)) return false;
+        var path = src.Split('?', '#')[0];
+        if (Store is { } store && !IsUrl(src) && AssetStore.IsHidden(path))
+            return HiddenGifs.GetOrAdd(path, p =>
+            {
+                try { return Path.GetExtension(store.NameOf(p)).Equals(".gif", StringComparison.OrdinalIgnoreCase); }
+                catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException) { return false; }
+            });
+        return Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // a hidden name is never reused for another file, so what it is can be remembered for good
+    private static readonly ConcurrentDictionary<string, bool> HiddenGifs = new();
 
     // the last few animations, in memory only (they are big: every frame is a whole picture)
     private static readonly List<(string Key, ImageAnimation Anim)> Animations = [];
@@ -251,15 +267,16 @@ public static class ImageLoader
     /// </summary>
     private static BitmapSource? DecodeFirstPage(string chapterPath, int w, int h)
     {
-        if (!File.Exists(chapterPath) && !Directory.Exists(chapterPath)) return null;
+        var files = Chapters;
+        if (files is not null ? !files.Exists(chapterPath) : !File.Exists(chapterPath) && !Directory.Exists(chapterPath)) return null;
         byte[] data;
         try
         {
-            using var book = Core.Comics.ComicBook.Open(chapterPath);
+            using var book = files?.Open(chapterPath) ?? Core.Comics.ComicBook.Open(chapterPath);
             if (book.Count == 0) return null;
             data = book.Read(0);
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException) { return null; }
         using var ms = new MemoryStream(data, writable: false);
         int pw, ph;
         try
@@ -314,15 +331,24 @@ public static class ImageLoader
     }
 
     /// <summary>
-    /// Web thumbnails are cached on disk (Data\cache\web\&lt;sha1&gt;, sealed) so the app works offline after one fetch.
+    /// Web thumbnails are cached on disk (Data\cache\web\&lt;sha1&gt;.img, sealed; with hidden names no ".img") so the
+    /// app works offline after one fetch.
     /// </summary>
     public static Task<string?> DownloadAsync(string url, CancellationToken ct)
     {
         if (Paths is null) return Task.FromResult<string?>(null);
-        var file = Path.Combine(Paths.WebThumbCacheDir, Hash(url) + ".img");
-        if (File.Exists(file)) return Task.FromResult<string?>(file);
+        var bare = Path.Combine(Paths.WebThumbCacheDir, Hash(url));
+        if (File.Exists(bare)) return Task.FromResult<string?>(bare);
+        var named = bare + ".img";
+        if (File.Exists(named)) return Task.FromResult<string?>(named);
         if (!AllowNetwork || FailedUrls.ContainsKey(url)) return Task.FromResult<string?>(null);
-        return Downloads.GetOrAdd(url, u => Fetch(u, file));
+        return Downloads.GetOrAdd(url, u => Fetch(u, HideThumbNames() ? bare : named));
+    }
+
+    private static bool HideThumbNames()
+    {
+        try { return Store?.HideNames == true; }
+        catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException) { return false; }
     }
 
     private static async Task<string?> Fetch(string url, string file)

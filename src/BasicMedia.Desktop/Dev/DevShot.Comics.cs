@@ -166,6 +166,7 @@ public static partial class DevShot
             await home.ActivateAsync();
             var line = $"{home.Summary} · continue: {string.Join(", ", home.ContinueChapters.Select(c => $"{c.ComicName}/{c.Label}/{c.State}"))}";
             if (extra == "read-home") return line;
+            if (extra is "read-home-zoom" or "read-home-list" or "read-home-sort" or "read-home-hover" or "read-home-export") return await ReadPageShot(home, extra);
             CatalogTileVM? Tile(long id) => home.Tiles.FirstOrDefault(t => t.Id == id);
             if (Tile(ids[1]) is not { } moon || Tile(ids[2]) is not { } quiet) return $"{line} · the demo comics aren't shown";
             if (extra == "read-home-select")
@@ -185,6 +186,98 @@ public static partial class DevShot
             return $"{line} · marked read: {marked} · toast: {toast?.Text} [{toast?.ActionText}] · after Undo: {undone} · marked again: {Count()} · picked now {home.SelectedCount}";
         }
         return "";
+    }
+
+    /// <summary>Six more comics for the Read page's zoom, order and filter shots: the demo chapters again, read to different points.</summary>
+    private static async Task SeedMoreComics(long profileId)
+    {
+        var lib = App.Lib;
+        string[] names = ["Amber Coast", "Paper Lanterns", "Silent Orbit", "Copper Valley", "Winter Market", "Glass Meadow"];
+        var have = lib.Catalogs.Cards(profileId, CatalogKinds.Comic);
+        if (names.All(n => have.Any(c => c.Name == n))) return;
+        var root = Path.Combine(App.Paths.DataDir, "demo-comics");
+        for (var i = 0; i < names.Length; i++)
+        {
+            var id = ComicTools.FindOrCreate(profileId, names[i]);
+            await ComicTools.AddAsync(id, [Path.Combine(root, i % 2 == 0 ? "Demo Tower" : "Quiet Garden")]);
+            var ch = lib.Chapters.ForCatalog(id);
+            switch (i)
+            {
+                case 0: lib.Chapters.SetFinished(ch.Select(c => c.Id).ToList(), true); lib.Catalogs.SetComicStatus(id, ComicStates.Completed); break;
+                case 1: lib.Chapters.SaveProgress(ch[0].Id, 1, 0.3, finished: false); break;
+                case 2: lib.Catalogs.Set(id, "rating", 4); break;
+                case 3: lib.Chapters.SetFinished([ch[0].Id], true); lib.Catalogs.SetComicStatus(id, ComicStates.Ongoing); break;
+                case 4: lib.Catalogs.Set(id, "favorite", true); break;
+                default: lib.Chapters.SetFinished([ch[0].Id], true); lib.Chapters.SaveProgress(ch[1].Id, 2, 0.5, finished: false); lib.Catalogs.Set(id, "rating", 5); break;
+            }
+            await Task.Delay(20); // each its own last-read time
+        }
+    }
+
+    /// <summary>
+    /// The Read page with nine comics. read-home-zoom: zoomed far out. read-home-list: as a list. read-home-hover: a comic's
+    /// Read button, as when pointed at. read-home-export: two comics picked and Export pressed (its dialog). read-home-sort:
+    /// every order both ways and every reading filter, in the log; shown by name Z to A with unread chapters.
+    /// </summary>
+    private static async Task<string> ReadPageShot(HomeVM home, string extra)
+    {
+        if (ShellVM.Instance.Profile is not { } p) return "";
+        await SeedMoreComics(p.Id);
+        await home.ActivateAsync();
+        // as these shots found it, for each theme's run
+        home.ClearSelectionCommand.Execute(null);
+        home.Reading = "any"; home.ComicState = "any"; home.SortReversed = false; home.Sort = "read"; home.TileStyle = "poster"; home.Zoom = HomeVM.DefaultZoom;
+        await Task.Delay(300);
+        string Names() => string.Join(", ", home.Tiles.Select(t => t.Name));
+        switch (extra)
+        {
+            case "read-home-zoom":
+                home.Zoom = 1;
+                await Task.Delay(500);
+                return $"{home.Summary} · zoom {home.Zoom}: at least {home.TileWidth} wide";
+            case "read-home-list":
+                home.TileStyle = "list";
+                await Task.Delay(400);
+                return $"{home.Summary} · {string.Join(" | ", home.Tiles.Select(t => $"{t.Name}: {t.WhenText}, {t.UnreadText}"))}";
+            case "read-home-hover":
+            {
+                await Task.Delay(800);
+                if (Find<System.Windows.Controls.Button>(Application.Current.MainWindow, b => b.Name == "readBtn" && b.DataContext is CatalogTileVM { InProgress: true }) is { } btn)
+                    btn.Visibility = Visibility.Visible; // as when pointed at
+                await Task.Delay(200);
+                return $"{home.Summary} · {string.Join(" | ", home.Tiles.Select(t => $"{t.TileTip.Replace("\n", " / ")} [{t.ReadTip}]"))}";
+            }
+            case "read-home-export":
+                home.ToggleTile(home.Tiles[0]);
+                home.ToggleTile(home.Tiles[1]);
+                _ = home.ExportSelected(); // the dialog; closed (cancelled) after the shot
+                await Task.Delay(700);
+                return $"picked {home.SelectedCount}: {string.Join(", ", home.SelectedTiles().Select(t => t.Name))}";
+            default:
+            {
+                var lines = new List<string>();
+                foreach (var (value, label, _, first, reversed) in HomeVM.ComicSorts)
+                {
+                    home.Sort = value;
+                    home.SortReversed = false;
+                    var a = Names();
+                    home.SortReversed = true;
+                    lines.Add($"{label}: {first}: {a} || {reversed}: {Names()}");
+                }
+                home.Sort = "read";
+                home.SortReversed = false;
+                foreach (var r in home.ReadingChoices)
+                {
+                    home.Reading = r.Key;
+                    lines.Add($"{r.Value}: {Names()}");
+                }
+                home.Reading = "unread";
+                home.Sort = "name";
+                home.SortReversed = true;
+                await Task.Delay(400);
+                return string.Join(" ## ", lines) + $" ## shown: {home.Summary} · arrow {(home.SortAscending ? "up" : "down")} · {home.SortDirTip}";
+            }
+        }
     }
 
     /// <summary>
@@ -414,7 +507,7 @@ public static partial class DevShot
         var info = "";
         if (chapters.Count > 0)
         {
-            using var b = ComicBook.Open(chapters[0].Path);
+            using var b = App.Lib.ChapterFiles.Open(chapters[0].Path);
             info = $"{b.Info()?.Series} / {b.Info()?.Number} / {b.Info()?.Web}";
         }
         pw.Close();

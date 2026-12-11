@@ -1351,8 +1351,10 @@
                         ToolTip="Mark the picked chapters unread: they start over" />
                 <Button Content="Read" c:Ui.Icon="&#xE736;" Click="ChaptersOpen_Click" Margin="6,0,0,0" ToolTip="Open the first picked chapter in the reader" />
                 <Button Content="All" Style="{StaticResource BtnGhost}" Click="ChaptersAll_Click" Margin="6,0,0,0" ToolTip="Pick every chapter shown (Ctrl + A)" />
+                <Button Content="Export" c:Ui.Icon="&#xE74E;" Click="ChaptersExport_Click" Margin="6,0,0,0"
+                        ToolTip="Copies of the picked chapters anyone can open, properly named (.cbz files or folders of pictures)" />
                 <Button Content="Take off" Style="{StaticResource BtnDanger}" c:Ui.Icon="&#xE74D;" Click="ChaptersRemove_Click" Margin="6,0,0,0"
-                        ToolTip="Take the picked chapters off the comic (their files stay; Undo puts them back)" />
+                        ToolTip="Take the picked chapters off the comic: files in your folders stay, chapters kept in the library are deleted (it asks first). Undo puts them back." />
                 <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Click="ChaptersClear_Click" Margin="6,0,0,0" />
             </StackPanel>
         </Border>

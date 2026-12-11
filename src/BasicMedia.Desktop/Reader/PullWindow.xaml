@@ -103,7 +103,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="FolderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource B.TextDim}" FontSize="12" />
-                                <Button Grid.Column="1" Style="{StaticResource BtnGhost}" Content="Change…" Padding="8,3" Margin="8,0,0,0" Click="Folder_Click" />
+                                <Button x:Name="FolderBtn" Grid.Column="1" Style="{StaticResource BtnGhost}" Content="Change…" Padding="8,3" Margin="8,0,0,0" Click="Folder_Click" />
                             </Grid>
                         </StackPanel>
 

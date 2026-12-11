@@ -16,6 +16,30 @@ public static class ComicTools
     private static BasicMedia.Core.Library Lib => App.Lib;
 
     /// <summary>Folders the user picks (null when cancelled).</summary>
+    /// <summary>
+    /// Deletes, once their Undo has passed, the files of chapters taken off comics that were kept in the library (see
+    /// <see cref="AssetStore.PurgeTrash"/>). At start, with no wait, it deletes what an earlier run left due.
+    /// </summary>
+    public static void PurgeLater(TimeSpan? wait = null) => _ = Task.Run(async () =>
+    {
+        await Task.Delay(wait ?? ChapterRepo.UndoWindow + TimeSpan.FromSeconds(2));
+        try { Lib.Store.PurgeTrash(); }
+        catch (Exception e) { App.Log(e); }
+    });
+
+    /// <summary>What deleting a comic does, for its confirmation: chapters kept in the library go with it.</summary>
+    public static string DeleteText(long comicId)
+    {
+        var chapters = Lib.Chapters.ForCatalog(comicId);
+        var stored = chapters.Count(c => ChapterFiles.IsStored(c.Path));
+        var list = $"its list of {LinkActions.Count(chapters.Count, "chapter", "chapters")}, where you were in each, its gallery and journal";
+        if (stored == 0) return $"This removes the comic from BasicMedia: {list}. The chapters' folders and files are not touched.";
+        if (stored == chapters.Count)
+            return $"This deletes the comic: {list}, and the chapters' files, which are kept in the library only. Export the comic first (its ⋯ menu) to keep copies.";
+        return $"This deletes the comic: {list}. {LinkActions.Count(stored, "chapter is", "chapters are")} kept in the library only: "
+               + "their files are deleted too (export them first to keep copies). The other chapters' files are not touched.";
+    }
+
     public static string[]? PickFolders(string title, bool multi = true)
     {
         var dlg = new OpenFolderDialog { Title = title, Multiselect = multi };
@@ -89,11 +113,11 @@ public static class ComicTools
             {
                 try
                 {
-                    using var book = ComicBook.Open(ch.Path);
+                    using var book = Lib.ChapterFiles.Open(ch.Path);
                     for (var i = 0; i < Math.Min(book.Count, 4); i++)
                         if (CoverJpeg(book.Read(i)) is { } jpeg) return jpeg;
                 }
-                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { }
             }
             return ((byte[], int, int)?)null;
         });

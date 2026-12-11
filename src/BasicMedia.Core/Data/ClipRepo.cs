@@ -224,8 +224,7 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
     public int CopyTo(long targetCatalogId, IReadOnlyCollection<long> itemIds) => db.Tx((c, t) =>
     {
         var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@targetCatalogId", new { targetCatalogId }, t);
-        var shotDir = Path.Combine(paths.AssetsDir, "screenshots");
-        Directory.CreateDirectory(shotDir);
+        var store = new AssetStore(db, paths);
         var n = 0;
         foreach (var srcId in itemIds)
         {
@@ -249,9 +248,10 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
                 var abs = paths.AssetAbs(sh.Path);
                 if (abs is not null && File.Exists(abs))
                 {
-                    var name = AppPaths.UniqueFileName(shotDir, $"shot-{newId}{Path.GetExtension(abs)}");
-                    vault.CopyIn(abs, Path.Combine(shotDir, name));
-                    newRel = $"screenshots/{name}";
+                    var ext = Path.GetExtension(AssetStore.NameOf(sh.Path, c, t));
+                    var (to, rel) = store.NewFile("screenshots", $"shot-{newId}{(ext.Length > 0 ? ext : ".jpg")}", c, t);
+                    vault.CopyIn(abs, to);
+                    newRel = rel;
                 }
                 map[sh.Path] = newRel;
                 c.Execute("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@newId, @targetCatalogId, @newRel, @T, @now)",
@@ -305,12 +305,9 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
 
     public Screenshot AddScreenshot(long itemId, byte[] jpeg, double t)
     {
-        var dir = Path.Combine(paths.AssetsDir, "screenshots");
-        Directory.CreateDirectory(dir);
-        var name = AppPaths.UniqueFileName(dir, $"shot-{itemId}.jpg");
-        vault.WriteAllBytes(Path.Combine(dir, name), jpeg);
-        var rel = $"screenshots/{name}";
         using var c = db.Open();
+        var (abs, rel) = new AssetStore(db, paths).NewFile("screenshots", $"shot-{itemId}.jpg", c, null);
+        vault.WriteAllBytes(abs, jpeg);
         var catalogId = c.ExecuteScalar<long?>("SELECT catalog_id FROM items WHERE id=@itemId", new { itemId });
         var id = c.ExecuteScalar<long>("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@itemId, @catalogId, @rel, @t, @now) RETURNING id",
             new { itemId, catalogId, rel, t, now = Db.Now() });

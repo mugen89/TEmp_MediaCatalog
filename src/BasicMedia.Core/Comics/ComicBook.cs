@@ -43,12 +43,17 @@ public sealed class ComicBook : IDisposable
     public IReadOnlyList<string> Pages => _pages;
     public string NameOf(int index) => Path.GetFileName(_pages[index].Replace('/', Path.DirectorySeparatorChar));
 
-    /// <summary>Opens a folder or a .cbz/.zip. Throws when it is missing or not an archive.</summary>
-    public static ComicBook Open(string path)
+    /// <summary>
+    /// Opens a folder, a .cbz/.zip, or a chapter kept in the library (a sealed archive, read through
+    /// <paramref name="vault"/>; its name may have no ending). Throws when it is missing or not an archive.
+    /// </summary>
+    public static ComicBook Open(string path, Data.AssetVault? vault = null)
     {
-        if (IsArchivePath(path))
+        if (IsArchivePath(path) || (!Path.HasExtension(path) && File.Exists(path)))
         {
-            var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);
+            var fs = vault is not null
+                ? vault.OpenRead(path)
+                : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);
             try
             {
                 var zip = new ZipArchive(fs, ZipArchiveMode.Read);
@@ -65,6 +70,13 @@ public sealed class ComicBook : IDisposable
         if (!Directory.Exists(path)) throw new DirectoryNotFoundException($"Not found: {path}");
         var files = Directory.EnumerateFiles(path).Where(IsPageName).Order(NaturalOrder.Instance).ToList();
         return new ComicBook(path, null, files);
+    }
+
+    /// <summary>A page's ending: the one its name has, else the one its first bytes say (".jpg" when they say nothing).</summary>
+    public string ExtensionOf(int index, ReadOnlySpan<byte> data)
+    {
+        var ext = Path.GetExtension(NameOf(index)).ToLowerInvariant();
+        return PageExtensions.Contains(ext) ? ext : ImageSize.Extension(data) ?? ".jpg";
     }
 
     /// <summary>Page <paramref name="index"/>'s bytes.</summary>
@@ -184,20 +196,32 @@ public static class CbzWriter
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".part";
-        using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        try
         {
-            var width = Math.Max(3, pages.Count.ToString(CultureInfo.InvariantCulture).Length);
-            for (var i = 0; i < pages.Count; i++)
-            {
-                var e = zip.CreateEntry((i + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width, '0') + pages[i].Ext, CompressionLevel.NoCompression);
-                using var s = e.Open();
-                s.Write(pages[i].Data);
-            }
-            var meta = zip.CreateEntry("ComicInfo.xml", CompressionLevel.Optimal);
-            using (var w = new StreamWriter(meta.Open(), new UTF8Encoding(false))) w.Write(info.ToXml(pages.Count));
+            using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                Write(fs, pages, info);
+            File.Move(temp, path, overwrite: true);
         }
-        File.Move(temp, path, overwrite: true);
+        catch
+        {
+            try { File.Delete(temp); } catch { }
+            throw;
+        }
+    }
+
+    /// <summary>Writes the .cbz into <paramref name="output"/> (left open).</summary>
+    public static void Write(Stream output, IReadOnlyList<(byte[] Data, string Ext)> pages, ComicInfo info)
+    {
+        using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        var width = Math.Max(3, pages.Count.ToString(CultureInfo.InvariantCulture).Length);
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var e = zip.CreateEntry((i + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width, '0') + pages[i].Ext, CompressionLevel.NoCompression);
+            using var s = e.Open();
+            s.Write(pages[i].Data);
+        }
+        var meta = zip.CreateEntry("ComicInfo.xml", CompressionLevel.Optimal);
+        using (var w = new StreamWriter(meta.Open(), new UTF8Encoding(false))) w.Write(info.ToXml(pages.Count));
     }
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)

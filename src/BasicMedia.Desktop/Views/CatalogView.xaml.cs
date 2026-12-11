@@ -181,8 +181,9 @@ public partial class CatalogView : UserControl
                 Menus.Sep(),
                 Menus.Item("Mark every chapter read", Glyph.Check, () => _ = vm.MarkRead(vm.AllChapters.ToList(), true), enabled: vm.ChapterTotal > 0),
                 Menus.Item("Mark every chapter unread", Glyph.Refresh, () => _ = vm.MarkRead(vm.AllChapters.ToList(), false), enabled: vm.ChapterTotal > 0),
-                Menus.Item("Open the comic's folder", Glyph.Folder, vm.OpenComicFolder, enabled: vm.Catalog?.ComicFolder is not null),
-                Menus.Item("Where downloaded chapters go…", Glyph.Folder, () => vm.SetComicFolderCommand.Execute(null)),
+                Menus.Item("Export the comic…", Glyph.Save, () => _ = vm.ExportChapters(), enabled: vm.ChapterTotal > 0),
+                vm.Catalog?.ComicFolder is null ? null : Menus.Item("Open the comic's folder", Glyph.Folder, vm.OpenComicFolder),
+                App.Lib.Store.ComicsInStore ? null : Menus.Item("Where downloaded chapters go…", Glyph.Folder, () => vm.SetComicFolderCommand.Execute(null)),
                 Menus.Sep(),
                 Menus.Item("Delete comic…", Glyph.Delete, () => vm.DeleteCatalogCommand.Execute(null)),
             ]);
@@ -370,8 +371,11 @@ public partial class CatalogView : UserControl
                 Menus.Item($"Mark {n} chapters read", Glyph.Check, () => _ = vm.MarkSelected(true)),
                 Menus.Item($"Mark {n} chapters unread", Glyph.Remove, () => _ = vm.MarkSelected(false)),
                 Menus.Item("Read the first of them", "\uE736", vm.ReadSelected),
+                Menus.Item($"Export {n} chapters\u2026", Glyph.Save, () => _ = vm.ExportSelected()),
                 Menus.Sep(),
-                Menus.Item($"Take {n} chapters off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveSelected()),
+                picked.Any(p => p.IsStored)
+                    ? Menus.Item($"Delete {n} chapters\u2026", Glyph.Delete, () => _ = vm.RemoveSelected())
+                    : Menus.Item($"Take {n} chapters off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveSelected()),
                 Menus.Sep(),
                 Menus.Item("Clear the selection", null, () => vm.ClearChapterSelectionCommand.Execute(null), gesture: "Esc"),
             ]);
@@ -391,10 +395,13 @@ public partial class CatalogView : UserControl
             Menus.Item(c.IsSelected ? "Unpick" : "Pick (to mark several at once)", "\uE762", () => vm.ToggleChapter(c), gesture: "Ctrl+Click"),
             Menus.Sep(),
             Menus.Item("Number and title…", Glyph.Edit, () => _ = vm.RenameChapter(c)),
-            Menus.Item("Show in Explorer", Glyph.Folder, () => vm.ShowChapterInExplorer(c), enabled: !c.IsMissing),
+            Menus.Item("Export…", Glyph.Save, () => _ = vm.ExportChapters([c]), enabled: !c.IsMissing),
+            c.IsStored ? null : Menus.Item("Show in Explorer", Glyph.Folder, () => vm.ShowChapterInExplorer(c), enabled: !c.IsMissing),
             c.FromWeb ? Menus.Item("Copy the web page's address", Glyph.Link, () => LinkActions.Copy(c.Chapter.Url!, "Address copied")) : null,
             Menus.Sep(),
-            Menus.Item("Take off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveChapters([c])),
+            c.IsStored
+                ? Menus.Item("Delete chapter…", Glyph.Delete, () => _ = vm.RemoveChapters([c]))
+                : Menus.Item("Take off the comic (the files stay)", Glyph.Close, () => _ = vm.RemoveChapters([c])),
         ]);
     }
 
@@ -694,6 +701,7 @@ public partial class CatalogView : UserControl
     private void ChaptersOpen_Click(object sender, RoutedEventArgs e) => _vm?.ReadSelected();
     private void ChaptersAll_Click(object sender, RoutedEventArgs e) => _vm?.SelectAllChaptersCommand.Execute(null);
     private void ChaptersRemove_Click(object sender, RoutedEventArgs e) => _ = _vm?.RemoveSelected();
+    private void ChaptersExport_Click(object sender, RoutedEventArgs e) => _ = _vm?.ExportSelected();
     private void ChaptersClear_Click(object sender, RoutedEventArgs e) => _vm?.ClearChapterSelectionCommand.Execute(null);
 
     private void View_KeyDown(object sender, KeyEventArgs e)

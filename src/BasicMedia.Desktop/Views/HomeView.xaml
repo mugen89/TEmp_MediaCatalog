@@ -14,7 +14,7 @@
                   Width="{Binding DataContext.TileWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                   Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                   Margin="{Binding DataContext.ItemMargin, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                  MouseLeftButtonUp="Tile_Click" MouseRightButtonUp="Tile_Menu" ToolTip="{Binding Name}" ToolTipService.InitialShowDelay="900">
+                  MouseLeftButtonUp="Tile_Click" MouseRightButtonUp="Tile_Menu" ToolTip="{Binding TileTip}" ToolTipService.InitialShowDelay="900">
                 <!-- a GIF cover plays while pointed at (all of them at once would weigh too much) -->
                 <c:CoverView Source="{Binding Cover}" Fallback="{Binding Fallback}" Initials="{Binding Initials}" Radius="12" Playing="{Binding IsMouseOver, ElementName=root}" />
                 <Border CornerRadius="12">
@@ -29,7 +29,7 @@
                 </Border>
 
                 <!-- category, and a comic's state (top-left) -->
-                <StackPanel Margin="9" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="150">
+                <StackPanel x:Name="pills" Margin="9" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="150">
                     <Border Style="{StaticResource Pill}" HorizontalAlignment="Left" Visibility="{Binding CategoryLabel, Converter={StaticResource Vis}}">
                         <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
                     </Border>
@@ -59,17 +59,25 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Bottom">
-                        <TextBlock Text="{Binding Name}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"
+                        <TextBlock x:Name="title" Text="{Binding Name}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"
                                    MaxHeight="40" TextTrimming="CharacterEllipsis" LineHeight="19" />
-                        <TextBlock Text="{Binding Subtitle}" Foreground="#B8FFFFFF" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                        <TextBlock x:Name="sub" Text="{Binding Subtitle}" Foreground="#B8FFFFFF" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
                                    Visibility="{Binding Subtitle, Converter={StaticResource Vis}}" />
-                        <c:StarRating Value="{Binding Rating, Mode=OneWay}" IsReadOnly="True" StarSize="10" Margin="0,4,0,0"
+                        <c:StarRating x:Name="stars" Value="{Binding Rating, Mode=OneWay}" IsReadOnly="True" StarSize="10" Margin="0,4,0,0"
                                       Visibility="{Binding Rating, Converter={StaticResource Vis}}" />
                     </StackPanel>
-                    <Button Grid.Column="1" Style="{StaticResource BtnGlass}" Padding="6" VerticalAlignment="Bottom" Click="Heart_Click" ToolTip="Favorite">
+                    <Button x:Name="heartBtn" Grid.Column="1" Style="{StaticResource BtnGlass}" Padding="6" VerticalAlignment="Bottom" Click="Heart_Click" ToolTip="Favorite">
                         <TextBlock x:Name="heart" Text="&#xEB51;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="White" />
                     </Button>
                 </Grid>
+                <!-- a comic being read: how far, along the bottom -->
+                <ProgressBar VerticalAlignment="Bottom" Height="3" Margin="12,0,12,4" Maximum="1" Value="{Binding ReadFraction, Mode=OneWay}"
+                             Visibility="{Binding InProgress, Converter={StaticResource Vis}}" IsHitTestVisible="False" />
+                <!-- a comic: read on from where it was left, straight from its tile -->
+                <Button x:Name="readBtn" Style="{StaticResource BtnGlass}" c:Ui.Corner="25" Width="50" Height="50" Padding="0"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Click="TileRead_Click" ToolTip="{Binding ReadTip}" Visibility="Collapsed">
+                    <TextBlock Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Button>
                 <Border x:Name="hover" CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource B.Accent}" Opacity="0" IsHitTestVisible="False" />
                 <!-- picked (Read page: Ctrl + click) -->
                 <Border x:Name="sel" CornerRadius="12" BorderThickness="3" BorderBrush="{DynamicResource B.Accent}" Background="#33000000"
@@ -90,6 +98,26 @@
                 </Trigger>
                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
                     <Setter TargetName="sel" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsMouseOver, ElementName=root}" Value="True" />
+                        <Condition Binding="{Binding CanRead}" Value="True" />
+                        <Condition Binding="{Binding IsSelected}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="readBtn" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <!-- zoomed far out: the name and counts only -->
+                <DataTrigger Binding="{Binding DataContext.Small, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
+                    <Setter TargetName="pills" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="sub" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="stars" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="heartBtn" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="title" Property="FontSize" Value="12" />
+                    <Setter TargetName="title" Property="LineHeight" Value="16" />
+                    <Setter TargetName="title" Property="MaxHeight" Value="33" />
+                    <Setter TargetName="readBtn" Property="Width" Value="40" />
+                    <Setter TargetName="readBtn" Property="Height" Value="40" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -122,10 +150,10 @@
                                  Playing="{Binding IsMouseOver, ElementName=bd}" />
                     <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" Style="{StaticResource H3}" />
-                        <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
+                        <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Mute}" Margin="0,3,0,0" Visibility="{Binding Subtitle, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Category}" Style="{StaticResource Dim}" />
+                        <TextBlock Text="{Binding Category}" Style="{StaticResource Dim}" Visibility="{Binding Category, Converter={StaticResource Vis}}" />
                         <TextBlock Text="{Binding StateText}" Style="{StaticResource Mute}" Visibility="{Binding HasState, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent" ToolTip="{Binding CountTip}">
@@ -138,10 +166,16 @@
                                    ToolTip="{Binding NewTip}" Visibility="{Binding HasNew, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <c:StarRating Grid.Column="4" Value="{Binding Rating, Mode=OneWay}" IsReadOnly="True" StarSize="11" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="5" Text="{Binding UpdatedAgo}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
-                    <Button Grid.Column="6" Style="{StaticResource BtnIcon}" Click="Heart_Click" ToolTip="Favorite">
-                        <TextBlock x:Name="heart" Text="&#xEB51;" FontFamily="{StaticResource IconFont}" FontSize="14" />
-                    </Button>
+                    <TextBlock Grid.Column="5" Text="{Binding WhenText}" Style="{StaticResource Mute}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="6" Orientation="Horizontal">
+                        <Button Style="{StaticResource BtnIcon}" Click="TileRead_Click" ToolTip="{Binding ReadTip}"
+                                Visibility="{Binding CanRead, Converter={StaticResource Vis}}">
+                            <TextBlock Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="14" />
+                        </Button>
+                        <Button Style="{StaticResource BtnIcon}" Click="Heart_Click" ToolTip="Favorite">
+                            <TextBlock x:Name="heart" Text="&#xEB51;" FontFamily="{StaticResource IconFont}" FontSize="14" />
+                        </Button>
+                    </StackPanel>
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
@@ -193,7 +227,11 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <WrapPanel Margin="0,4,0,0">
+                <DockPanel Margin="0,4,0,0">
+                <!-- the Read page: tile size (Ctrl + wheel, Ctrl + plus / minus) -->
+                <v:ZoomBar DockPanel.Dock="Right" VerticalAlignment="Top" Level="{Binding Zoom}" Max="{Binding ZoomMax}" Margin="12,0,0,6"
+                           Visibility="{Binding ShowZoom, Converter={StaticResource Vis}}" />
+                <WrapPanel>
                     <ToggleButton Style="{StaticResource Chip}" Content="Favorites" c:Ui.Icon="&#xEB52;" IsChecked="{Binding FavoritesOnly}" />
                     <ToggleButton Style="{StaticResource Chip}" Content="Group by category" c:Ui.Icon="&#xE81E;" IsChecked="{Binding Grouped}"
                                   Visibility="{Binding IsCatalogs, Converter={StaticResource Vis}}" />
@@ -213,9 +251,13 @@
                     <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ComicStateChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
                               SelectedValue="{Binding ComicState}" ToolTip="Ongoing or completed, or with new chapters on their site"
                               Visibility="{Binding IsComics, Converter={StaticResource Vis}}" />
+                    <ComboBox Width="186" Margin="0,0,6,6" ItemsSource="{Binding ReadingChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                              SelectedValue="{Binding Reading}" ToolTip="How far you've read them"
+                              Visibility="{Binding IsComics, Converter={StaticResource Vis}}" />
                     <Button Style="{StaticResource BtnGhost}" Content="Clear filters" c:Ui.Icon="&#xE894;" Command="{Binding ClearFiltersCommand}" Margin="0,0,6,6"
                             Visibility="{Binding HasFilters, Converter={StaticResource Vis}}" />
                 </WrapPanel>
+                </DockPanel>
                 <ItemsControl ItemsSource="{Binding TagChips}" Focusable="False" Margin="0,2,0,0"
                               Visibility="{Binding TagChips.Count, Converter={StaticResource Vis}}">
                     <ItemsControl.ItemsPanel>
@@ -346,6 +388,8 @@
                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=150}" />
                 <ComboBox Width="168" Margin="8,0,0,0" ItemsSource="{Binding SortChoices}" SelectedValuePath="Key" DisplayMemberPath="Value"
                           SelectedValue="{Binding Sort}" ToolTip="Sort" />
+                <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="{Binding SortDirGlyph}" Margin="4,0,0,0" Command="{Binding ReverseSortCommand}"
+                        ToolTip="{Binding SortDirTip}" Visibility="{Binding IsComics, Converter={StaticResource Vis}}" />
                 <Border Style="{StaticResource SegmentHost}" Margin="8,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton Style="{StaticResource Segment}" c:Ui.Icon="&#xE8B9;" ToolTip="Posters"
@@ -357,7 +401,7 @@
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource SegmentHost}" Margin="8,0,0,0"
-                        Visibility="{Binding IsTiles, Converter={StaticResource Vis}}">
+                        Visibility="{Binding ShowSizes, Converter={StaticResource Vis}}">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton Style="{StaticResource Segment}" Content="S" ToolTip="Small tiles" Padding="9,5"
                                      IsChecked="{Binding TileSize, Converter={StaticResource Eq}, ConverterParameter=sm}" />
@@ -397,6 +441,8 @@
                 <Button Content="Mark read" c:Ui.Icon="&#xE73E;" Click="ComicsRead_Click" ToolTip="Mark every chapter of the picked comics read" />
                 <Button Content="Mark unread" Style="{StaticResource BtnGhost}" Click="ComicsUnread_Click" Margin="6,0,0,0"
                         ToolTip="Mark every chapter of the picked comics unread: they start over" />
+                <Button Content="Export" c:Ui.Icon="&#xE74E;" Click="ComicsExport_Click" Margin="6,0,0,0"
+                        ToolTip="Copies of the picked comics' chapters anyone can open, properly named (.cbz files or folders of pictures)" />
                 <Button Content="All" Style="{StaticResource BtnGhost}" Click="ComicsAll_Click" Margin="6,0,0,0" ToolTip="Pick every comic shown (Ctrl + A)" />
                 <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE711;" ToolTip="Clear the selection (Esc)" Click="ComicsClear_Click" Margin="6,0,0,0" />
             </StackPanel>
