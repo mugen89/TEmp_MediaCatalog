@@ -11,6 +11,11 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New in 0.14.1
+
+- Side by side on the Rankings page and in a tournament's match: every tile has a Pick (or Wins) button, and the
+  next clips load in the window; Skip these and Another match are in its bar.
+
 ## New in 0.14.0
 
 - Clips play inside their cards on the Rankings page and in a tournament's match (**In the cards**), several at once.
