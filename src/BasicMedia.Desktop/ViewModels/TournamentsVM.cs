@@ -27,11 +27,13 @@ public sealed class EntrantVM(TournamentEntrant entrant)
 }
 
 /// <summary>One side of the match being played: 1 on the left (keys 1 and ←), 2 on the right (2 and →).</summary>
-public sealed class ContenderVM(EntrantVM entrant, int number)
+public sealed partial class ContenderVM(EntrantVM entrant, int number) : ObservableObject
 {
     public EntrantVM Entrant { get; } = entrant;
     public ClipVM? Clip => Entrant.Clip;
     public int Number { get; } = number;
+    /// <summary>Playing in its card (In the cards).</summary>
+    [ObservableProperty] private bool _isPlaying;
 }
 
 /// <summary>A match in the bracket picture.</summary>
@@ -204,6 +206,9 @@ public sealed partial class TournamentsVM : PageVM
     [ObservableProperty] private TournamentMatch? _currentMatch;
     [ObservableProperty] private ContenderVM? _sideA;
     [ObservableProperty] private ContenderVM? _sideB;
+    /// <summary>A click on a card's picture plays the clip right there, in its card; both can play at once.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ThumbTip), nameof(ShowPlayBoth))] private bool _inCard;
+    [ObservableProperty] private bool _anyPlaying;
     [ObservableProperty] private EntrantVM? _champion;
     /// <summary>"match" (the match, or the results at the end) or "bracket".</summary>
     [ObservableProperty] private string _sub = "match";
@@ -239,6 +244,12 @@ public sealed partial class TournamentsVM : PageVM
     public bool IsMatchSub => Sub == "match";
     public bool IsBracketSub => Sub == "bracket";
     public bool ShowMatch => HasTournament && !IsComplete && IsMatchSub && SideA is not null;
+    public string ThumbTip => InCard
+        ? "Play it here, in its card (both can play at once) · Ctrl+click: add it to the player's queue"
+        : "Watch it in the player · Ctrl+click: add it to the player's queue";
+    public bool ShowPlayBoth => InCard && SideA is not null;
+    /// <summary>The match's clips, in order: the run "open in the player" queues from a card.</summary>
+    public IReadOnlyList<ClipVM> MatchClips => new[] { SideA?.Clip, SideB?.Clip }.OfType<ClipVM>().ToList();
     public bool ShowResults => HasTournament && IsComplete && IsMatchSub;
     public bool ShowBracket => HasTournament && IsBracketSub;
     public string MatchSubLabel => IsComplete ? "Results" : "Match";
@@ -278,8 +289,56 @@ public sealed partial class TournamentsVM : PageVM
         _startCatalog = catalogId;
         _size = Prefs.Pick("tourn.size", "16", "8", "16", "32", "64", "128");
         _mode = Prefs.Pick("tourn.mode", "single", "single", "double");
+        _inCard = Prefs.Flag("tourn.incard", false);
         foreach (var s in TournamentRepo.Sizes) Sizes.Add(new SizeChoiceVM(s, this));
         _ready = true;
+    }
+
+    /// <summary>Leaving the page stops the clips playing in their cards (Back doesn't start them again).</summary>
+    public override void Deactivate() => StopAll();
+
+    partial void OnInCardChanged(bool value)
+    {
+        if (!_ready) return;
+        Prefs.Set("tourn.incard", value);
+        if (!value) StopAll();
+    }
+
+    /// <summary>Both clips play in their cards; side 1 is heard (the last one started is).</summary>
+    [RelayCommand]
+    public void PlayBothHere()
+    {
+        if (SideB is { Clip: not null } b) b.IsPlaying = true;
+        if (SideA is { Clip: not null } a) a.IsPlaying = true;
+    }
+
+    [RelayCommand]
+    public void StopAll()
+    {
+        if (SideA is { } a) a.IsPlaying = false;
+        if (SideB is { } b) b.IsPlaying = false;
+    }
+
+    // a side that goes (a pick, another match) stops playing before its card shows the next clip
+    partial void OnSideAChanged(ContenderVM? oldValue, ContenderVM? newValue) => SideChanged(oldValue, newValue);
+    partial void OnSideBChanged(ContenderVM? oldValue, ContenderVM? newValue) => SideChanged(oldValue, newValue);
+
+    private void SideChanged(ContenderVM? oldValue, ContenderVM? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.PropertyChanged -= OnSidePlaying;
+            oldValue.IsPlaying = false;
+        }
+        if (newValue is not null) newValue.PropertyChanged += OnSidePlaying;
+        AnyPlaying = SideA?.IsPlaying == true || SideB?.IsPlaying == true;
+        OnPropertyChanged(nameof(MatchClips));
+        OnPropertyChanged(nameof(ShowPlayBoth));
+    }
+
+    private void OnSidePlaying(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ContenderVM.IsPlaying)) AnyPlaying = SideA?.IsPlaying == true || SideB?.IsPlaying == true;
     }
 
     public override async Task ActivateAsync()
@@ -586,6 +645,7 @@ public sealed partial class TournamentsVM : PageVM
     {
         var clips = new[] { SideA?.Clip, SideB?.Clip }.OfType<ClipVM>().ToList();
         if (clips.Count == 0) return;
+        StopAll(); // the grid plays them now
         GridWindow.Open(clips, null, MatchLabel.Length > 0 ? $"Play together · {MatchLabel}" : null, slots: 2);
     }
 
@@ -597,6 +657,7 @@ public sealed partial class TournamentsVM : PageVM
             return;
         }
         var queue = new[] { SideA?.Clip, SideB?.Clip }.OfType<ClipVM>().ToList();
+        StopAll(); // the player plays it now
         PlayerWindow.Play(queue, Math.Max(0, queue.IndexOf(clip)), null);
     }
 

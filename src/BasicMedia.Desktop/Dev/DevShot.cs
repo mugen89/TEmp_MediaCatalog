@@ -33,7 +33,7 @@ public static partial class DevShot
                                      "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
                                      "read-home,read-comic,reader,reader-panel,reader-seams," +
                                      "read-comic-tiles,read-comic-picked,read-comic-marked,read-home-select,read-home-marked,reader-dim,reader-auto," +
-                                     "catalog-frozen,catalog-frozen-start,catalog-frozen-series,home-frozen,rankings-incard," +
+                                     "catalog-frozen,catalog-frozen-start,catalog-frozen-series,home-frozen,nav-place,rankings-incard,tournaments-incard," +
                                      "catalog-tags,catalog-tag-filter,clip-edit-tags,catalog-tag-bulk,catalog-tag-home";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
@@ -69,6 +69,7 @@ public static partial class DevShot
                     if (shot == "getnew") { log.Add(await GetNewShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "save") { log.Add(await SaveShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "rankings-incard") { log.Add(await InCardShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
+                    if (shot == "tournaments-incard") { log.Add(await MatchInCardShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -218,6 +219,28 @@ public static partial class DevShot
             pw.DevPanel("queue");
             await Task.Delay(500);
             log.Add(await pw.DevCaptureAsync(Path.ChangeExtension(file, null) + "-queue.png"));
+
+            // Web links, the Dump and Folders: a play button's Ctrl+click queues the clip its page builds (once)
+            foreach (var page in new[] { "web", "dump", "folders" })
+            {
+                ShellVM.Instance.NavToCommand.Execute(page);
+                ClipVM? c = null;
+                for (var i = 0; i < 60 && c is null; i++)
+                {
+                    await Task.Delay(100);
+                    c = ShellVM.Instance.Page switch
+                    {
+                        WebLinksVM w => w.Items.FirstOrDefault() is { } x ? new ClipVM(x.ToClip()) : null,
+                        DumpVM d => d.View.FirstOrDefault(x => x.Playable)?.ToClipVM(),
+                        FoldersVM f => f.Files.FirstOrDefault(x => !x.IsImage) is { } x ? new ClipVM(x.ToClip()) : null,
+                        _ => null,
+                    };
+                }
+                if (c is null) { log.Add($"{page}: nothing to queue"); continue; }
+                var once = PlayerWindow.Enqueue([c], next: false);
+                var twice = PlayerWindow.Enqueue([c], next: false);
+                log.Add($"{page}: \"{c.Title}\" {once?.Added.Count} added, again {twice?.Added.Count}, {pw.DevQueue.Split(", ").Length} in the run");
+            }
         }
         finally
         {
@@ -431,6 +454,7 @@ public static partial class DevShot
         "catalog-frozen-start" => ("catalog-general", "freeze-top-start"),
         "catalog-frozen-series" => ("catalog-series", "freeze-top"),
         "home-frozen" => ("home", "freeze-filters"),
+        "nav-place" => ("home", "nav-place"),
         "catalog-tags" => ("catalog-general", "tags-shown"),
         "catalog-tag-filter" => ("catalog-general", "tag-filter"),
         "clip-edit-tags" => ("catalog-general", "edit-tags"),
@@ -1201,6 +1225,35 @@ public static partial class DevShot
                 return $"frozen top {view.FrozenBox.ActualHeight:0} px (shown {view.FrozenBox.IsVisible}), list at {sv.VerticalOffset:0} of {sv.ScrollableHeight:0}, " +
                        $"header still in the list: {view.List.Items.OfType<PageRow>().Any(r => r.Kind == "header")}";
             }
+            case "nav-place" when page is HomeVM h:
+            {
+                // where each page opens: a new one at the top (even after a page of its kind), one shown again with
+                // Back where it was left
+                var ids = h.Tiles.Select(t => t.Id).Take(2).ToList();
+                if (ids.Count < 2) return "needs two catalogs";
+                static System.Windows.Controls.ScrollViewer? Scroll<TView>() where TView : FrameworkElement =>
+                    Find<TView>(Application.Current.MainWindow, _ => true) is { } v && v.FindName("List") is System.Windows.Controls.ItemsControl list ? Behave.FindScroll(list) : null;
+                async Task<double> At<TView>(double? scrollTo = null) where TView : FrameworkElement
+                {
+                    await Task.Delay(900);
+                    if (Scroll<TView>() is not { } sv) return -1;
+                    if (scrollTo is { } y) { sv.ScrollToVerticalOffset(Math.Min(y, sv.ScrollableHeight)); await Task.Delay(400); }
+                    return Math.Round(sv.VerticalOffset);
+                }
+                var log = new List<string> { $"Catalogs scrolled to {await At<HomeView>(400)}" };
+                ShellVM.Instance.Go(new CatalogVM(ids[0]));
+                log.Add($"catalog A opens at {await At<CatalogView>()}");
+                log.Add($"A scrolled to {await At<CatalogView>(700)}");
+                ShellVM.Instance.Go(new CatalogVM(ids[1]));
+                log.Add($"catalog B opens at {await At<CatalogView>()}");
+                ShellVM.Instance.BackCommand.Execute(null);
+                log.Add($"Back: A at {await At<CatalogView>()}");
+                ShellVM.Instance.BackCommand.Execute(null);
+                log.Add($"Back: Catalogs at {await At<HomeView>()}");
+                ShellVM.Instance.NavToCommand.Execute("playlists");
+                log.Add($"Playlists open at {await At<HomeView>()}");
+                return string.Join(", ", log);
+            }
             case "freeze-filters" when page is HomeVM h:
             {
                 h.FreezeFilters = true;
@@ -1483,6 +1536,57 @@ public static partial class DevShot
         await Task.Delay(300);
         notes.Add($"after Stop them: {InlinePlayer.DevActive.Count} playing, cards playing {r.Cards.Count(c => c.IsPlaying)}");
         r.InCard = false;
+        return $"ok   {file} | " + string.Join(" | ", notes);
+    }
+
+    /// <summary>
+    /// tournaments-incard: an 8-clip tournament starts; the match's two clips are relinked to <c>--play</c> and play in
+    /// their cards (Play both here, clip 1 heard). Logged: each card's state, that ← pressed in a playing card doesn't
+    /// pick (the video keeps its keys), and that 2 posted back by the page does pick, which stops the cards.
+    /// </summary>
+    private static async Task<string> MatchInCardShot(ShellWindow shell, StartupArgs args, string file, string theme)
+    {
+        if (args.Play is not { Length: > 0 } target || !File.Exists(target)) return "skip tournaments-incard: give --play <video file>";
+        if (!await Navigate(ShellVM.Instance, "tournaments")) return "skip tournaments-incard: nothing to show";
+        ThemeManager.Apply(theme);
+        await Settle(shell);
+        if (ShellVM.Instance.Page is not TournamentsVM t) return "fail tournaments-incard: no tournaments page";
+        for (var i = 0; i < 100 && !(t.IsLoaded && t.Pool is not null); i++) await Task.Delay(50);
+        t.Mode = "single";
+        t.Size = "8";
+        t.Tab = "new";
+        await t.StartCommand.ExecuteAsync(null);
+        await Settle(shell);
+        if (t.SideA?.Clip is not { } a || t.SideB?.Clip is not { } b) return "skip tournaments-incard: no match to play";
+        var path = Path.GetFullPath(target);
+        foreach (var c in new[] { a, b })
+        {
+            App.Lib.Clips.Relink(c.Id, path);
+            if (App.Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+        }
+        t.InCard = true;
+        Prefs.Set("tourn.incard", false); // this run only
+        t.PlayBothHereCommand.Execute(null);
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(4, args.Wait)));
+        await Settle(shell);
+        var notes = new List<string>();
+        foreach (var p in InlinePlayer.DevActive.ToList()) notes.Add($"{p.Item?.Title}: {await p.DevStateAsync()} heard={p.DevHeard}");
+        var frames = new List<(Rect, BitmapSource)>();
+        foreach (var p in InlinePlayer.DevActive.ToList())
+            if (await p.DevCaptureAsync() is { } bmp && shell.Content is Visual root)
+                frames.Add((p.TransformToAncestor(root).TransformBounds(new Rect(0, 0, p.ActualWidth, p.ActualHeight)), bmp));
+        Save(shell, file, frames);
+
+        var done = t.Done;
+        var card = InlinePlayer.DevActive.FirstOrDefault();
+        card?.DevKey(System.Windows.Input.Key.Left);
+        await Task.Delay(500);
+        notes.Add($"← in a playing card: matches played {done} -> {t.Done}, playing {InlinePlayer.DevActive.Count}");
+        card?.DevPostedKey("2");
+        for (var i = 0; i < 40 && t.Done == done; i++) await Task.Delay(100);
+        await Task.Delay(300);
+        notes.Add($"2 from the page: matches played {done} -> {t.Done}, playing {InlinePlayer.DevActive.Count}, any playing {t.AnyPlaying}");
+        t.InCard = false;
         return $"ok   {file} | " + string.Join(" | ", notes);
     }
 

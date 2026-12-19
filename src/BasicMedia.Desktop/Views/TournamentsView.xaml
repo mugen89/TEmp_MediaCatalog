@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:BasicMedia.Desktop.Controls"
              xmlns:vm="clr-namespace:BasicMedia.Desktop.ViewModels"
+             xmlns:p="clr-namespace:BasicMedia.Desktop.Player"
              Focusable="True" FocusVisualStyle="{x:Null}">
     <UserControl.Resources>
         <SolidColorBrush x:Key="Amber" Color="#FFF59E0B" />
@@ -14,14 +15,18 @@
             <Border Margin="8" Padding="6" CornerRadius="12" Background="{DynamicResource B.Surface2}" BorderBrush="{DynamicResource B.Border}" BorderThickness="1"
                     MouseRightButtonUp="Side_Menu">
                 <StackPanel Width="{Binding ThumbWidth, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                    <Grid x:Name="thumb" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Watch_Click" ToolTip="Watch it in the player"
+                    <Grid x:Name="thumb" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Watch_Click"
+                          ToolTip="{Binding DataContext.ThumbTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                           Height="{Binding ThumbHeight, RelativeSource={RelativeSource AncestorType=UserControl}}">
                         <c:CoverView Source="{Binding Clip.Thumb}" Radius="8" Fallback="{Binding Clip.Fallback}" Initials="{Binding Clip.FallbackGlyph}" IsIcon="True" />
                         <Border CornerRadius="8" Style="{StaticResource LinkFrame}" DataContext="{Binding Clip}" />
+                        <!-- In the cards: the clip plays right here -->
+                        <p:InlinePlayer Item="{Binding Clip}" IsPlaying="{Binding IsPlaying}" Radius="8"
+                                        Run="{Binding DataContext.MatchClips, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                         <Border Background="#99000000" CornerRadius="4" Padding="7,1" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
                             <TextBlock Text="{Binding Number}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
                         </Border>
-                        <Border Background="#99000000" CornerRadius="4" Padding="5,1" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                        <Border x:Name="length" Background="#99000000" CornerRadius="4" Padding="5,1" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False"
                                 Visibility="{Binding Clip.DurationText, Converter={StaticResource Vis}}">
                             <TextBlock Text="{Binding Clip.DurationText}" FontSize="10.5" Foreground="White" />
                         </Border>
@@ -61,6 +66,13 @@
                 <Trigger SourceName="thumb" Property="IsMouseOver" Value="True">
                     <Setter TargetName="play" Property="Opacity" Value="1" />
                 </Trigger>
+                <!-- playing in the card: the video's own controls, no play button or length over them -->
+                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                    <Setter TargetName="play" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="length" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="thumb" Property="Cursor" Value="{x:Null}" />
+                    <Setter TargetName="thumb" Property="ToolTip" Value="{x:Null}" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -533,13 +545,21 @@
                             <TextBlock Grid.Column="1" Text="VS" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource B.TextMute}" VerticalAlignment="Center" Margin="10,0" />
                             <ContentControl Grid.Column="2" Content="{Binding SideB}" Focusable="False" />
                         </Grid>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                            <Button Content="Side by side" c:Ui.Icon="&#xF0E2;" Style="{StaticResource BtnGhost}" Click="SideBySide_Click" Margin="0,0,8,0"
+                        <WrapPanel HorizontalAlignment="Center" Margin="0,8,0,0">
+                            <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE714;" Content="In the cards" Padding="10,5" Margin="0,0,8,6" IsChecked="{Binding InCard}"
+                                          ToolTip="A click on a picture plays the clip right in its card, instead of the player; both can play at once" />
+                            <Button Content="Play both here" c:Ui.Icon="&#xE768;" Style="{StaticResource BtnGhost}" Command="{Binding PlayBothHereCommand}" Margin="0,0,8,6"
+                                    ToolTip="Both clips play in their cards; you hear clip 1 (each card's sound button picks the other)"
+                                    Visibility="{Binding ShowPlayBoth, Converter={StaticResource Vis}}" />
+                            <Button Content="Stop them" c:Ui.Icon="&#xE71A;" Style="{StaticResource BtnGhost}" Command="{Binding StopAllCommand}" Margin="0,0,8,6"
+                                    ToolTip="Stop the clips playing in their cards" Visibility="{Binding AnyPlaying, Converter={StaticResource Vis}}" />
+                            <Button Content="Side by side" c:Ui.Icon="&#xF0E2;" Style="{StaticResource BtnGhost}" Click="SideBySide_Click" Margin="0,0,8,6"
                                     ToolTip="Play both clips at once, side by side" />
-                            <Button Content="Another match" c:Ui.Icon="&#xE893;" Style="{StaticResource BtnGhost}" Command="{Binding NextMatchCommand}"
+                            <Button Content="Another match" c:Ui.Icon="&#xE893;" Style="{StaticResource BtnGhost}" Command="{Binding NextMatchCommand}" Margin="0,0,0,6"
                                     IsEnabled="{Binding CanNextMatch}" ToolTip="Play another ready match first (Space)" />
-                            <TextBlock Text="Click a picture to watch it first · 1 or ← and 2 or → pick the winner" Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                        </StackPanel>
+                            <TextBlock Text="Click a picture to watch it first · 1 or ← and 2 or → pick the winner · Ctrl+click adds to the player's queue"
+                                       Style="{StaticResource Mute}" VerticalAlignment="Center" Margin="12,0,0,6" />
+                        </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
 

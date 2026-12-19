@@ -20,6 +20,7 @@ public partial class CatalogView : UserControl
     private const double Gap = 16;
     private readonly System.Collections.ObjectModel.ObservableCollection<object> _rows = [];
     private readonly Debouncer _rebuild;
+    private readonly PagePlace _place;
     private readonly HashSet<long> _collapsed = [];
     private CatalogVM? _vm;
     private PageRow? _header, _cards, _gallery, _shots, _toolbar, _seasons, _journal, _comicbar;
@@ -29,6 +30,7 @@ public partial class CatalogView : UserControl
     {
         InitializeComponent();
         _rebuild = new Debouncer(Rebuild);
+        _place = new PagePlace(List);
         List.ItemsSource = _rows;
         DataContextChanged += (_, _) => Attach(DataContext as CatalogVM);
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as CatalogVM); };
@@ -48,6 +50,7 @@ public partial class CatalogView : UserControl
             _vm.Shots.PropertyChanged -= OnShots;
         }
         _vm = vm;
+        _place.Attach(vm);
         if (vm is null) { Frozen.Content = null; return; }
         vm.Groups.CollectionChanged += OnCollection;
         vm.Chapters.CollectionChanged += OnCollection;
@@ -168,6 +171,7 @@ public partial class CatalogView : UserControl
             rows.Add(_journal!);
             rows.Add(new SpacerRow(96));
             Rows.Sync(_rows, rows);
+            _place.RowsReady();
             return;
         }
         var shots = vm.Shots.Count > 0; // the Screenshots strip, apart from the gallery's pictures
@@ -206,6 +210,7 @@ public partial class CatalogView : UserControl
         if (!vm.IsPlaylist) rows.Add(_journal!);
         rows.Add(new SpacerRow(96)); // room for the selection bar
         Rows.Sync(_rows, rows);
+        _place.RowsReady();
     }
 
     private static EmptyRow Empty(CatalogVM vm) => vm.All.Count == 0

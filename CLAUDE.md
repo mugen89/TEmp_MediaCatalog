@@ -31,9 +31,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   web playback against synthetic pages served from 127.0.0.1, never real sites.
   Editing where clips play (`--play <video file>`, which becomes a clip of the first catalog): `player-edit` rates and
   renames it from the player's bar, plays from a screenshot in the side panel (seek), changes the run with Add to the
-  queue, Play next and Undo, and saves it as a playlist (`-queue.png` shows the Queue tab); `grid-edit` renames a tile
+  queue, Play next and Undo, and saves it as a playlist (`-queue.png` shows the Queue tab), then queues a clip from Web
+  links, the Dump and Folders as their play buttons' Ctrl+click does (once each; again adds nothing); `grid-edit` renames a tile
   in the page (double-click, Enter), opens its screenshots beside the tiles and jumps the tile to one;
-  `rankings-incard` plays two battle cards in place at once, takes a screenshot in one, then Stop them. Pinned tops:
+  `rankings-incard` plays two battle cards in place at once, takes a screenshot in one, then Stop them;
+  `tournaments-incard` starts an 8-clip tournament and plays the match's two clips in their cards (Play both here): ←
+  in a playing card must not pick, a 2 the page posts back must (and stops both). `nav-place`: a catalog opened after
+  scrolling another starts at the top, and Back returns to each page's place. Pinned tops:
   `catalog-frozen`, `catalog-frozen-series`, `home-frozen` log the pinned part's height and that it left the list
   (`catalog-frozen-start` keeps the list at its start, where the cards under the About come first). Tags:
   `catalog-tags`, `catalog-tag-filter`, `clip-edit-tags`, `catalog-tag-bulk` (add, take off, Undo) and
@@ -328,22 +332,31 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `Views/ClipActions`: a clip's edits wherever it shows or plays (`Rate`, `Rename`/`RenameAsync`, `Refresh` after a
     screenshot, `EditItems` = Rating, Rename…, Screenshots… for menus) and the queue (`QueueItems` = Play next and Add
     to the queue, only while the player plays; `QueueClick`: Ctrl+click on a clip that plays on a click goes into the
-    queue while the player plays, except on a catalog page in Select mode, where Ctrl picks; `Enqueue`, toast with
-    Undo). Its static `Edited` event keeps the player and the grid showing a clip's new name and rating.
+    queue while the player plays, except on a catalog page in Select mode, where Ctrl picks; on Web links, the Dump and
+    Folders a click on a row picks it, so there the play buttons take Ctrl+click; `Enqueue`, toast with Undo). Clips
+    built from links and files have no id (`CanEdit` false: no rating, rename or screenshots); the queue keys them by
+    link id or path. Its static `Edited` event keeps the player and the grid showing a clip's new name and rating.
   - Grid tiles rename in place (pencil, or double-click the name: `rename`; `state` carries the `title`) and open their
     screenshots beside the tiles (pictures button: `shots`; `_shotsFor` is the tile, a click posts it `seek`).
-  - `Player/InlinePlayer` (Rankings' **In the cards**, pref `rank.incard`): a clip plays inside its card, several at
+  - `Player/InlinePlayer` (**In the cards** on Rankings and a tournament's match, prefs `rank.incard`, `tourn.incard`):
+    a clip plays inside its card, several at
     once, each in a `WebView2CompositionControl` (drawn as a WPF element, so it clips to the card and scrolls with it)
     on `player.html` with `inline` in the `load` message (a compact bar; digits are posted back as `key` so 1–9 still
     pick). One shared `MediaServer`; the clip started last is heard (dev runs are muted). Page, external and missing
     plans show a message with Open in the player; fullscreen and Open in the player hand over to `PlayerWindow` at the
     current second (`window.__bmNow()`). A screenshot saves the frame as it is (no crop step). It stops when the card
-    unloads or hides, and on a new draw.
+    unloads or hides, on a new draw or match (a tournament side that goes is set not playing), and when the page is
+    left (`Deactivate`: Back doesn't start it again). Keys pressed in a playing card are the video's: those pages skip
+    Space (and the tournament's ← / →) when they come from inside an `InlinePlayer`.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
     `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
   - `ShellVM` handles navigation and toasts. A toast can carry an action (`Toast(text, kind, "Undo", action)`); it then
-    stays 8 s. Navigation calls the old page's `PageVM.Deactivate()`.
+    stays 8 s. Navigation calls the old page's `PageVM.Deactivate()`. Every page gets a fresh view:
+    `ShellWindow.ShowPage` wraps it in a new `ContentControl`, as WPF's implicit `DataTemplate` would reuse the view
+    of a page of the same type, scroll and all. `Views/PagePlace` (ViewKit) records the list's scroll in
+    `PageVM.ScrollOffset` and puts it back once the rows are in (`RowsReady`), so Back returns to the place and a new
+    page starts at the top; a wheel, click or key meanwhile cancels the restore.
   - `UpdatesVM` is the updater UI and logic.
   - `AboutEditor`: the About card's dialogs (Edit the About, Add a piece, Arrange, Remove, Save as a set, Make pieces
     of one description or of every catalog's). `PieceRows` is the piece-list editor shared with `FieldSetManager`
@@ -373,7 +386,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     ready one, or one clicked in the bracket), the bracket (each round a `UniformGrid` column as tall as its section,
     so a match sits beside the two that feed it) and the results. `TournamentsVM(catalogId)` opens New with that
     catalog chosen. After a click on a pick button the view takes focus back, as the button goes with the old cards
-    (Rankings too).
+    (Rankings too). **In the cards** (`InCard`, `PlayBothHere`, `StopAll`; `ContenderVM.IsPlaying`) plays the match's
+    clips in their cards; a pick, another match, Watch and Side by side stop them.
   - `GalleryVM`/`GalleryView`: justified rows (`GalleryView.Justify`: aspect ratios clamped to 0.4–3, unknown = 1.5)
     and a seeded "spread" shuffle. `DumpVM`/`DumpView`: links and files of the Dump in one list or grid.
   - `FoldersVM`/`FoldersView`: library folders (a folder's `recursive` flag, **Include sub-folders**) and their files
@@ -387,7 +401,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
   - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.zoom`, `catalog.strip.zoom`, `grid.*`, `web.layout`, `web.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
-    `assign.*`, `folders.*`, `catalog.gallery.open`, `catalog.shots.open`, `player.queue`, `player.panel`, `rank.incard`, `catalog.freeze`, `freeze`/`pl.freeze`/`rd.freeze`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
+    `assign.*`, `folders.*`, `catalog.gallery.open`, `catalog.shots.open`, `player.queue`, `player.panel`, `rank.incard`, `tourn.incard`, `catalog.freeze`, `freeze`/`pl.freeze`/`rd.freeze`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
   - `KeyMap`: every customizable shortcut (`KeyAction`: id, group, label, default; kind `App` = WPF gesture string
     "Ctrl+Shift+C" from `Key.ToString()`, kind `Player` = one browser `e.key` for `player.html`), user keys in the setting

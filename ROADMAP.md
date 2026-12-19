@@ -11,6 +11,18 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
+## New since 0.13.0 (in the next release)
+
+- Clips play inside their cards on the Rankings page and in a tournament's match (**In the cards**), several at once.
+- Rating, renaming and screenshots wherever a clip plays: the player's bar, Play together tiles, cards.
+- The player's queue: Ctrl+click or Play next / Add to the queue from any page that plays clips, move and remove in
+  the queue's menu, and Save as a playlist.
+- Tags: a chip editor with suggestions, tags on clip tiles and rows, a filter by tags, and tags for several clips at
+  once.
+- Pin the top of a catalog page (down to the cover) or the filters of the Catalogs, Playlists and Read pages.
+- A renamed link clip shows its new name. A catalog opened after scrolling another starts at the top, and Back
+  returns to where you were.
+
 ## New in 0.13.0
 
 - Settings › Storage › Move comics into the library: every chapter is encrypted into the data folder (checked before
@@ -125,10 +137,9 @@ A possible order:
 4. **Home shelves and activity** (M, web app, groundwork).
 5. **Undo the last ranking pick or tournament result** (S).
 6. **Relink missing files** (M). The next step after the clean-up: find moved files instead of forgetting them.
-7. **Reorder and remove in the player's queue** (S).
-8. **Scheduled backups and Restore** (M).
-9. **Release automation** (S).
-10. **Core tests** (M).
+7. **Scheduled backups and Restore** (M).
+8. **Release automation** (S).
+9. **Core tests** (M).
 
 ## Home and discovery
 
@@ -186,9 +197,7 @@ A possible order:
 
 ## Playlists and the queue
 
-- **Reorder and remove in the queue panel** (S). The panel jumps and finds; dragging to reorder and removing a clip
-  come next.
-- **Play next, add to queue** (S). From any clip's menu.
+- **Drag to reorder in the queue panel** (S). The queue's menu moves and removes; dragging would be quicker.
 - **Shuffle and repeat** (S, web app). Shuffle, repeat one and repeat all for the queue.
 - **Smart playlists** (M). They fill themselves from rules: catalog, tag, rating, watched, duration.
 - **M3U import and export** (S).

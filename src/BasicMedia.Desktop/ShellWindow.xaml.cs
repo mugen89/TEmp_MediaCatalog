@@ -16,12 +16,21 @@ public partial class ShellWindow : Window
         InitializeComponent();
         DataContext = VM;
         Dialogs.Layer = DialogLayer;
+        VM.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShellVM.Page)) ShowPage(VM.Page); };
         StateChanged += (_, _) => SyncState();
         PreviewKeyDown += OnKey;
         PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1 && Dialogs.OpenCount == 0) VM.BackCommand.Execute(null); };
     }
 
     private bool _quitOk;
+
+    /// <summary>
+    /// A page in a view of its own. Bound straight to the page, the host would keep the view when the next page is of
+    /// the same type (a catalog after a catalog, Playlists after Catalogs) and hand it over with its scroll position,
+    /// folded sections and the like.
+    /// </summary>
+    private void ShowPage(ViewModels.PageVM? page) =>
+        PageHost.Content = page is null ? null : new System.Windows.Controls.ContentControl { Content = page, Focusable = false };
 
     /// <summary>The Downloads button of the title bar (dev shots draw its list).</summary>
     internal DownloadsButton Downloads => DlBtn;

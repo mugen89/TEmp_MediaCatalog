@@ -74,7 +74,7 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   the list button in its bar (Ctrl+L) shows them beside the video, like a media player's playlist: the one playing is
   marked, a click plays another, and the search box finds one by title. It stays out of fullscreen, and the app
   remembers if you hide it. While the player plays, Ctrl+click a clip (on a catalog page, in Continue watching, the
-  rankings or a tournament) to add it to the queue, or right-click › **Play next** / **Add to the queue** (the
+  rankings or a tournament; on Web links, the Dump and Folders, its play button) to add it to the queue, or right-click › **Play next** / **Add to the queue** (the
   selection bar's **Play** does both for several); each comes with Undo. Right-click a clip in the queue to move it or
   take it out. **Save as a playlist** keeps the queue, in its order, as a new playlist or adds it to one.
 - **Edit while it plays.** The player's bar rates the clip, renames it (F2) and shows its screenshots beside the video
@@ -130,7 +130,8 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   seeded by rating, then ELO, so the best meet late. **Direct** elimination puts a clip out after one loss; **Double**
   gives every clip a second chance in a losers bracket, whose winner meets the unbeaten clip in the grand final (played
   again if the unbeaten one loses it). Matches come one at a time: click a picture to watch the clip first, rate it or
-  open its screenshots, then pick the winner (1 or ←, 2 or →; Space plays another ready match first). **Bracket** shows
+  open its screenshots, then pick the winner (1 or ←, 2 or →; Space plays another ready match first). **In the cards** plays the two clips
+  right in their cards, as on the Rankings page: click a picture to start it, or **Play both here**. **Bracket** shows
   every round, and a click on a ready match plays it; at the end come the champion and the final places. **Standings**
   add up every tournament by clip and by catalog, and **History** carries one on or deletes it. A catalog's menu ›
   **Tournament of these clips…** sets one up with that catalog chosen.

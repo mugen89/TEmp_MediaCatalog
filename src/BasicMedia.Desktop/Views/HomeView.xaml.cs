@@ -15,6 +15,7 @@ public partial class HomeView : UserControl
     private const double Gap = 16;
     private readonly System.Collections.ObjectModel.ObservableCollection<object> _rows = [];
     private readonly Debouncer _rebuild;
+    private readonly PagePlace _place;
     private HomeVM? _vm;
     private PageRow? _filters, _continue, _continueRead;
     private double _lastWidth;
@@ -23,6 +24,7 @@ public partial class HomeView : UserControl
     {
         InitializeComponent();
         _rebuild = new Debouncer(Rebuild);
+        _place = new PagePlace(List);
         List.ItemsSource = _rows;
         DataContextChanged += (_, _) => Attach(DataContext as HomeVM);
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as HomeVM); };
@@ -44,6 +46,7 @@ public partial class HomeView : UserControl
             _vm.PropertyChanged -= OnVm;
         }
         _vm = vm;
+        _place.Attach(vm);
         if (vm is null) { Frozen.Content = null; return; }
         vm.Tiles.CollectionChanged += OnCollection;
         vm.Groups.CollectionChanged += OnCollection;
@@ -116,6 +119,7 @@ public partial class HomeView : UserControl
         }
         rows.Add(new SpacerRow(28));
         Rows.Sync(_rows, rows);
+        _place.RowsReady(); // Back: the place is taken once the tiles are in
     }
 
     // ---- input ------------------------------------------------------------------------------------

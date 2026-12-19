@@ -200,7 +200,7 @@ public partial class DumpView : UserControl
 
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: DumpEntryVM entry }) _vm?.Play(entry);
+        if (sender is FrameworkElement { DataContext: DumpEntryVM entry } && !(entry.Playable && ClipActions.QueueClick(entry.ToClipVM()))) _vm?.Play(entry);
     }
 
     private void More_Click(object sender, RoutedEventArgs e)
@@ -234,6 +234,7 @@ public partial class DumpView : UserControl
         return
         [
             entry.Playable ? Menus.Item("Play", Glyph.Play, () => vm.Play(entry), gesture: "Enter") : null,
+            .. ClipActions.QueueItems(sel.Where(x => x.Playable).Select(x => x.ToClipVM()).ToList()),
             openIn,
             Menus.Item(many ? $"File {DumpVM.Noun(links.Count, files.Count)} into…" : "File into…", Glyph.Collection, FocusStrip, gesture: "Ctrl+K"),
             Menus.Sep(),

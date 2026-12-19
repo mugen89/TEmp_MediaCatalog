@@ -154,7 +154,8 @@
                     </DockPanel>
                 </Border>
 
-                <ContentControl Grid.Column="1" Content="{Binding Page}" Focusable="False" />
+                <!-- each page gets a view of its own (set in code): two catalogs in a row never share one, nor its scroll position -->
+                <ContentControl x:Name="PageHost" Grid.Column="1" Focusable="False" />
             </Grid>
 
             <!-- toasts -->

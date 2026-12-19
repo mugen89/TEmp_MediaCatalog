@@ -70,6 +70,8 @@ public partial class TournamentsView : UserControl
     {
         if (_vm is not { IsPlay: true, ShowMatch: true } vm || Keyboard.Modifiers != ModifierKeys.None
             || Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem) return;
+        // a clip playing in its card keeps its own keys (arrows seek, Space pauses): only the digits it hands on pick
+        if (e.Key is Key.Left or Key.Right or Key.Space && InPlayer(e.OriginalSource)) return;
         switch (e.Key)
         {
             case Key.D1 or Key.NumPad1 or Key.Left:
@@ -89,13 +91,19 @@ public partial class TournamentsView : UserControl
 
     private static T? Item<T>(object sender) where T : class => (sender as FrameworkElement)?.DataContext as T;
 
+    private static bool InPlayer(object source) =>
+        source is DependencyObject d && (d is Player.InlinePlayer || Behave.FindAncestor<Player.InlinePlayer>(d) is not null);
+
     // ---- the match ----
 
     private void SideBySide_Click(object sender, RoutedEventArgs e) => _vm?.WatchTogether();
 
     private void Watch_Click(object sender, MouseButtonEventArgs e)
     {
-        if (Item<ContenderVM>(sender) is { } side && !(side.Clip is { } c && ClipActions.QueueClick(c))) _vm?.Watch(side);
+        if (Item<ContenderVM>(sender) is not { } side || _vm is not { } vm || side.IsPlaying) return; // a playing card's clicks are the video's
+        if (side.Clip is { } c && ClipActions.QueueClick(c)) return; // Ctrl+click while the player plays: into its queue
+        if (vm.InCard && side.Clip is not null) side.IsPlaying = true;
+        else vm.Watch(side);
     }
 
     private async void Pick_Click(object sender, RoutedEventArgs e)
@@ -122,7 +130,10 @@ public partial class TournamentsView : UserControl
         var clip = side.Clip;
         Menus.Show(fe,
         [
-            clip is null ? null : Menus.Item("Watch", Glyph.Play, () => vm.Watch(side)),
+            clip is null ? null : side.IsPlaying
+                ? Menus.Item("Stop it here", Glyph.Close, () => side.IsPlaying = false)
+                : Menus.Item("Play it here, in its card", Glyph.Video, () => side.IsPlaying = true),
+            clip is null ? null : Menus.Item("Watch in the player", Glyph.Play, () => vm.Watch(side)),
             .. (clip is null ? [] : ClipActions.QueueItems([clip])),
             Menus.Item("Wins this match", Glyph.Trophy, () => _ = vm.Pick(side), vm.CanPick),
             Menus.Sep(),

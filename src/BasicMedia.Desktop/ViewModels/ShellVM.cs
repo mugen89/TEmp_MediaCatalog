@@ -20,6 +20,9 @@ public abstract partial class PageVM : ObservableObject
     /// <summary>Navigated away from (the page may come back with Back): let go of app-wide events.</summary>
     public virtual void Deactivate() { }
 
+    /// <summary>How far down its list the page was scrolled (kept for Back: <see cref="Views.PagePlace"/>).</summary>
+    public double ScrollOffset { get; set; }
+
     protected static Library Lib => App.Lib;
     protected static ShellVM Shell => ShellVM.Instance;
     protected static long ProfileId => Shell.Profile?.Id ?? 0;

@@ -227,6 +227,7 @@ public partial class WebLinksView : UserControl
         if (sender is not FrameworkElement { DataContext: WebLinkVM w }) return;
         e.Handled = true;
         _tileDown = null;
+        if (ClipActions.QueueClick(new ClipVM(w.ToClip()))) return; // Ctrl: into the playing queue
         VM?.Play(w);
     }
 
@@ -316,7 +317,7 @@ public partial class WebLinksView : UserControl
 
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: WebLinkVM w }) VM?.Play(w);
+        if (sender is FrameworkElement { DataContext: WebLinkVM w } && !ClipActions.QueueClick(new ClipVM(w.ToClip()))) VM?.Play(w);
     }
 
     private void More_Click(object sender, RoutedEventArgs e)
@@ -344,6 +345,7 @@ public partial class WebLinksView : UserControl
         return
         [
             Menus.Item("Play", Glyph.Play, () => vm.Play(w)),
+            .. ClipActions.QueueItems(target.Select(x => new ClipVM(x.ToClip())).ToList()),
             many ? null : Menus.Item("Edit…", Glyph.Edit, () => _ = vm.Edit(w)),
             Menus.Item(many ? $"File {sel.Count} links into…" : "File into…", Glyph.Collection, () =>
             {

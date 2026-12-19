@@ -537,4 +537,14 @@ public sealed class InlinePlayer : Grid
     }
 
     internal void DevShot() => TakeScreenshot();
+
+    /// <summary>For dev checks: a key pressed in the playing card (as the web view hands on arrows), or a digit the page posts back.</summary>
+    internal void DevKey(Key key)
+    {
+        if (PresentationSource.FromVisual(this) is not { } source) return;
+        var down = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        RaiseEvent(down);
+        if (!down.Handled) RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = Keyboard.KeyDownEvent });
+    }
+    internal void DevPostedKey(string k) => ForwardKey(k);
 }

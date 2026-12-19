@@ -250,6 +250,7 @@ public partial class FoldersView : UserControl
         if (sender is not FrameworkElement { DataContext: MediaFileVM f }) return;
         e.Handled = true;
         _tileDown = null;
+        if (!f.IsImage && ClipActions.QueueClick(new ClipVM(f.ToClip()))) return; // Ctrl: into the playing queue
         VM?.Play(f);
     }
 
@@ -339,7 +340,7 @@ public partial class FoldersView : UserControl
 
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: MediaFileVM f }) VM?.Play(f);
+        if (sender is FrameworkElement { DataContext: MediaFileVM f } && !(!f.IsImage && ClipActions.QueueClick(new ClipVM(f.ToClip())))) VM?.Play(f);
     }
 
     private void More_Click(object sender, RoutedEventArgs e)
@@ -379,6 +380,7 @@ public partial class FoldersView : UserControl
         return
         [
             f.IsImage ? null : Menus.Item("Play", Glyph.Play, () => vm.Play(f)),
+            .. ClipActions.QueueItems(target.Where(x => !x.IsImage).Select(x => new ClipVM(x.ToClip())).ToList()),
             Menus.Item(many ? $"File {n} files into…" : "File into…", Glyph.Collection, () =>
             {
                 if (vm.ShowStrip) FileInto();

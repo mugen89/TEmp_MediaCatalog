@@ -116,6 +116,9 @@ public sealed partial class RankingsVM : PageVM
         _ = Draw();
     }
 
+    /// <summary>Leaving the page stops the clips playing in their cards (Back doesn't start them again).</summary>
+    public override void Deactivate() => StopAll();
+
     partial void OnInCardChanged(bool value)
     {
         if (!_ready) return;

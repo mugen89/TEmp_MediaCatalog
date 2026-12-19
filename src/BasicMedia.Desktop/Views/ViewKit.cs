@@ -321,3 +321,60 @@ public static class Behave
         return null;
     }
 }
+
+/// <summary>
+/// A page's place in its list. The offset is kept on the page while it scrolls (<see cref="PageVM.ScrollOffset"/>), so
+/// a page shown again with Back goes back there once its rows are in. Until then (or until the user scrolls, clicks or
+/// types) nothing is recorded, as rows come and go while the page loads.
+/// </summary>
+public sealed class PagePlace
+{
+    private readonly ItemsControl _list;
+    private ScrollViewer? _sv;
+    private PageVM? _page;
+    private double? _goTo;
+    private long _since;
+
+    public PagePlace(ItemsControl list)
+    {
+        _list = list;
+        // the user moves the list: their place wins over one still to be restored
+        list.PreviewMouseWheel += (_, _) => _goTo = null;
+        list.PreviewMouseLeftButtonDown += (_, _) => _goTo = null;
+        list.PreviewKeyDown += (_, _) => _goTo = null;
+        list.Loaded += (_, _) => Hook();
+    }
+
+    /// <summary>The view shows <paramref name="page"/> now (null: none).</summary>
+    public void Attach(PageVM? page)
+    {
+        _page = page;
+        _goTo = page?.ScrollOffset is > 0 and var y ? y : null;
+        _since = Environment.TickCount64;
+        Hook();
+    }
+
+    /// <summary>The view's rows changed: a place still to be restored is taken once they are laid out.</summary>
+    public void RowsReady()
+    {
+        Hook(); // the list's scroll viewer exists once its template is in: from then on the place is recorded
+        if (_goTo is null || _page is null) return;
+        var page = _page;
+        _list.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (!ReferenceEquals(page, _page) || _goTo is not { } y || _sv is null) return;
+            _sv.ScrollToVerticalOffset(y);
+            // rows are measured as they come into view, so the list may not reach that far yet: try again with the
+            // next rows, for a moment (a page reloading on Back rebuilds its rows once or twice)
+            if (_sv.ScrollableHeight + 1 >= y && Environment.TickCount64 - _since > 1500 || Environment.TickCount64 - _since > 4000)
+                _goTo = null;
+        });
+    }
+
+    private void Hook()
+    {
+        if (_sv is not null) return;
+        _sv = Behave.FindScroll(_list);
+        if (_sv is not null) _sv.ScrollChanged += (_, _) => { if (_goTo is null && _page is { } p) p.ScrollOffset = _sv.VerticalOffset; };
+    }
+}
