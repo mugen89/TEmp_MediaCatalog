@@ -34,9 +34,11 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   queue, Play next and Undo, and saves it as a playlist (`-queue.png` shows the Queue tab), then queues a clip from Web
   links, the Dump and Folders as their play buttons' Ctrl+click does (once each; again adds nothing); `grid-edit` renames a tile
   in the page (double-click, Enter), opens its screenshots beside the tiles and jumps the tile to one;
-  `rankings-incard` plays two battle cards in place at once, takes a screenshot in one, then Stop them;
-  `tournaments-incard` starts an 8-clip tournament and plays the match's two clips in their cards (Play both here): ←
-  in a playing card must not pick, a 2 the page posts back must (and stops both). `nav-place`: a catalog opened after
+  `rankings-incard` plays two battle cards in place at once, takes a screenshot in one, plays a third whose file is
+  gone (a message, Stop alone on its bar, no screenshot), then Stop them; `tournaments-incard` starts an 8-clip
+  tournament and plays a match's two clips in their cards (Play both here): ←
+  in a playing card must not pick, a 2 the page posts back must (and stops both). Both play file clips only (a link
+  clip would be looked up on its site; `Relink` leaves link clips alone). `nav-place`: a catalog opened after
   scrolling another starts at the top, and Back returns to each page's place. Pinned tops:
   `catalog-frozen`, `catalog-frozen-series`, `home-frozen` log the pinned part's height and that it left the list
   (`catalog-frozen-start` keeps the list at its start, where the cards under the About come first). Tags:
@@ -343,7 +345,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     once, each in a `WebView2CompositionControl` (drawn as a WPF element, so it clips to the card and scrolls with it)
     on `player.html` with `inline` in the `load` message (a compact bar; digits are posted back as `key` so 1–9 still
     pick). One shared `MediaServer`; the clip started last is heard (dev runs are muted). Page, external and missing
-    plans show a message with Open in the player; fullscreen and Open in the player hand over to `PlayerWindow` at the
+    plans show a message with Open in the player (the bar then keeps only Stop: no sound, screenshot or hand-over
+    without a video; a file clip no resolver found says the file is missing); fullscreen and Open in the player hand over to `PlayerWindow` at the
     current second (`window.__bmNow()`). A screenshot saves the frame as it is (no crop step). It stops when the card
     unloads or hides, on a new draw or match (a tournament side that goes is set not playing), and when the page is
     left (`Deactivate`: Back doesn't start it again). Keys pressed in a playing card are the video's: those pages skip

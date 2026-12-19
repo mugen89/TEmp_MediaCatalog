@@ -68,6 +68,8 @@ public sealed class InlinePlayer : Grid
     private Action? _msgAction;
     private readonly StackPanel _bar = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(6), Visibility = Visibility.Collapsed };
     private readonly Button _soundBtn;
+    /// <summary>The bar's buttons that need a video: hidden while the frame shows a message (Stop stays).</summary>
+    private readonly Button[] _videoButtons;
     private readonly Border _flash = new() { Background = Brushes.White, Opacity = 0, IsHitTestVisible = false };
 
     public InlinePlayer()
@@ -85,9 +87,13 @@ public sealed class InlinePlayer : Grid
         Children.Add(_flash);
 
         _soundBtn = BarButton(VolumeGlyph, "", ToggleSound);
-        _bar.Children.Add(_soundBtn);
-        _bar.Children.Add(BarButton(Glyph.Camera, "Screenshot (saved on the clip; S in the video)", TakeScreenshot));
-        _bar.Children.Add(BarButton(Glyph.Fullscreen, "Open it in the player, from this moment (F in the video)", () => _ = OpenInPlayerAsync()));
+        _videoButtons =
+        [
+            _soundBtn,
+            BarButton(Glyph.Camera, "Screenshot (saved on the clip; S in the video)", TakeScreenshot),
+            BarButton(Glyph.Fullscreen, "Open it in the player, from this moment (F in the video)", () => _ = OpenInPlayerAsync()),
+        ];
+        foreach (var b in _videoButtons) _bar.Children.Add(b);
         _bar.Children.Add(BarButton(Glyph.Close, "Stop: back to the picture", () => IsPlaying = false));
         Children.Add(_bar);
 
@@ -201,7 +207,8 @@ public sealed class InlinePlayer : Grid
                     ShowMessage("Opens outside the app", plan.Note ?? "This item opens in your browser or system player.", "Open it", () => OpenExternal(plan.Target));
                     break;
                 default:
-                    ShowMessage("Can't play this item", plan.Note ?? "Nothing to play.", null, null);
+                    if (!clip.IsWeb) ShowMessage("The file is missing", plan.Note ?? "It was moved, renamed or deleted, or its drive isn't connected.", null, null); // no resolver found it
+                    else ShowMessage("Can't play this item", plan.Note ?? "Nothing to play.", null, null);
                     break;
             }
             return;
@@ -212,6 +219,7 @@ public sealed class InlinePlayer : Grid
         node["keys"] = JsonSerializer.SerializeToNode(KeyMap.PlayerPageMap());
         var json = node.ToJsonString();
         _message.Visibility = Visibility.Collapsed;
+        foreach (var b in _videoButtons) b.Visibility = Visibility.Visible;
         if (_ready) core.PostWebMessageAsJson(json);
         else
         {
@@ -245,6 +253,7 @@ public sealed class InlinePlayer : Grid
         _msgButton.Content = button;
         _msgButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
         _message.Visibility = Visibility.Visible;
+        foreach (var b in _videoButtons) b.Visibility = Visibility.Collapsed; // no video: nothing to hear, capture or hand over
     }
 
     // ---- sound: one frame is heard --------------------------------------------------------------------
@@ -449,6 +458,7 @@ public sealed class InlinePlayer : Grid
 
     private void TakeScreenshot()
     {
+        if (_message.Visibility == Visibility.Visible) return; // no video here (a page, a missing file…): the frame would be empty or an earlier clip's
         if (Item is not { Id: > 0 }) { NotKept(false); return; }
         if (_ready) Post(new { type = "shot" }); // the page reads the video's own pixels (it pauses, then plays on)
         else _ = NativeShotAsync(Item, false);
@@ -547,4 +557,5 @@ public sealed class InlinePlayer : Grid
         if (!down.Handled) RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = Keyboard.KeyDownEvent });
     }
     internal void DevPostedKey(string k) => ForwardKey(k);
+    internal int DevBarButtons => _bar.Children.OfType<Button>().Count(b => b.Visibility == Visibility.Visible);
 }

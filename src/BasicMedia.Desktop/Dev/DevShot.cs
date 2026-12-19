@@ -1503,20 +1503,26 @@ public static partial class DevShot
         await Settle(shell);
         if (ShellVM.Instance.Page is not RankingsVM r) return "fail rankings-incard: no rankings page";
         r.Size = "4";
-        await r.Draw();
-        await Settle(shell);
-        if (r.Cards.Count < 2) return "skip rankings-incard: fewer than 2 clips";
+        // file clips only: a link clip would be looked up on its site (dev runs stay off real sites)
+        var files = new List<BattleCardVM>();
+        for (var i = 0; i < 8 && files.Count < 3; i++)
+        {
+            await r.Draw();
+            await Settle(shell);
+            files = r.Cards.Where(c => !c.Clip.IsWeb).ToList();
+        }
+        if (files.Count < 2) return "skip rankings-incard: no draw with 2 file clips";
         var path = Path.GetFullPath(target);
-        foreach (var card in r.Cards.Take(2))
+        foreach (var card in files.Take(2))
         {
             App.Lib.Clips.Relink(card.Clip.Id, path);
             if (App.Lib.Clips.Get(card.Clip.Id) is { } fresh) card.Clip.Reload(fresh);
         }
         r.InCard = true;
         Prefs.Set("rank.incard", false); // this run only
-        r.Cards[0].IsPlaying = true;
+        files[0].IsPlaying = true;
         await Task.Delay(800);
-        r.Cards[1].IsPlaying = true; // started last: the one heard
+        files[1].IsPlaying = true; // started last: the one heard
         await Task.Delay(TimeSpan.FromSeconds(Math.Max(4, args.Wait)));
         await Settle(shell);
         var notes = new List<string>();
@@ -1527,11 +1533,27 @@ public static partial class DevShot
                 frames.Add((p.TransformToAncestor(root).TransformBounds(new Rect(0, 0, p.ActualWidth, p.ActualHeight)), bmp));
         Save(shell, file, frames);
 
-        var first = r.Cards[0].Clip;
+        var first = files[0].Clip;
         var shotsBefore = first.ShotCount;
         InlinePlayer.DevActive.FirstOrDefault(p => ReferenceEquals(p.Item, first))?.DevShot();
         for (var i = 0; i < 40 && first.ShotCount == shotsBefore; i++) await Task.Delay(100);
         notes.Add($"screenshot in card 1: {shotsBefore} -> {first.ShotCount}; toast: {ShellVM.Instance.Toasts.LastOrDefault()?.Text}");
+        if (files.Count > 2)
+        {
+            // a frame with no video (here a missing file) shows a message: its bar keeps Stop only, and takes no screenshot
+            var gone = files[2];
+            App.Lib.Clips.Relink(gone.Clip.Id, Path.Combine(Path.GetDirectoryName(path)!, "gone-" + Guid.NewGuid().ToString("N")[..8] + ".mp4"));
+            if (App.Lib.Clips.Get(gone.Clip.Id) is { } fresh) gone.Clip.Reload(fresh);
+            gone.IsPlaying = true;
+            await Task.Delay(1500);
+            if (InlinePlayer.DevActive.FirstOrDefault(p => ReferenceEquals(p.Item, gone.Clip)) is { } p)
+            {
+                var before = gone.Clip.ShotCount;
+                p.DevShot();
+                await Task.Delay(800);
+                notes.Add($"missing file: {await p.DevStateAsync()}; bar buttons {p.DevBarButtons}; screenshot {before} -> {gone.Clip.ShotCount}");
+            }
+        }
         r.StopAll();
         await Task.Delay(300);
         notes.Add($"after Stop them: {InlinePlayer.DevActive.Count} playing, cards playing {r.Cards.Count(c => c.IsPlaying)}");
@@ -1557,7 +1579,9 @@ public static partial class DevShot
         t.Tab = "new";
         await t.StartCommand.ExecuteAsync(null);
         await Settle(shell);
-        if (t.SideA?.Clip is not { } a || t.SideB?.Clip is not { } b) return "skip tournaments-incard: no match to play";
+        // a match of two file clips: a link clip would be looked up on its site (dev runs stay off real sites)
+        for (var i = 0; i < 8 && !(t.SideA?.Clip is { IsWeb: false } && t.SideB?.Clip is { IsWeb: false }); i++) t.NextMatchCommand.Execute(null);
+        if (t.SideA?.Clip is not { IsWeb: false } a || t.SideB?.Clip is not { IsWeb: false } b) return "skip tournaments-incard: no match of two file clips";
         var path = Path.GetFullPath(target);
         foreach (var c in new[] { a, b })
         {
