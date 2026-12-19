@@ -554,7 +554,7 @@
                             <Button Content="Stop them" c:Ui.Icon="&#xE71A;" Style="{StaticResource BtnGhost}" Command="{Binding StopAllCommand}" Margin="0,0,8,6"
                                     ToolTip="Stop the clips playing in their cards" Visibility="{Binding AnyPlaying, Converter={StaticResource Vis}}" />
                             <Button Content="Side by side" c:Ui.Icon="&#xF0E2;" Style="{StaticResource BtnGhost}" Click="SideBySide_Click" Margin="0,0,8,6"
-                                    ToolTip="Play both clips at once, side by side" />
+                                    ToolTip="Play both clips at once, side by side, and pick the winner there: each tile has a Wins button, and the next match follows" />
                             <Button Content="Another match" c:Ui.Icon="&#xE893;" Style="{StaticResource BtnGhost}" Command="{Binding NextMatchCommand}" Margin="0,0,0,6"
                                     IsEnabled="{Binding CanNextMatch}" ToolTip="Play another ready match first (Space)" />
                             <TextBlock Text="Click a picture to watch it first · 1 or ← and 2 or → pick the winner · Ctrl+click adds to the player's queue"

@@ -35,7 +35,7 @@ public sealed class StandingVM(ClipVM clip, int rank)
 /// with a plain random draw, and its picks change no score: they are kept for this visit, to play afterwards.
 /// One catalog can battle on its own (scope). Standings list the ranked clips, best first.
 /// </summary>
-public sealed partial class RankingsVM : PageVM
+public sealed partial class RankingsVM : PageVM, IGridBattle
 {
     public override string NavKey => "rankings";
     public override string Title => "Rankings";
@@ -207,6 +207,7 @@ public sealed partial class RankingsVM : PageVM
             : scope is not null ? "This catalog needs at least two clips to battle."
             : "Battles need at least two clips in your catalogs.";
         OnPropertyChanged(nameof(HasCards));
+        BattleChanged?.Invoke(); // Side by side shows these now
     }
 
     public async Task LoadStandings()
@@ -263,13 +264,35 @@ public sealed partial class RankingsVM : PageVM
 
     public void Play(ClipVM clip) => PlayerWindow.Play([clip], 0, null);
 
-    /// <summary>The drawn clips at once, side by side.</summary>
+    /// <summary>The drawn clips at once, side by side, each with a pick button; the window follows the next battles.</summary>
     public void WatchTogether()
     {
-        StopAll();
-        var clips = Cards.Select(c => c.Clip).ToList();
-        if (clips.Count > 0) GridWindow.Open(clips, null, slots: clips.Count);
+        if (Cards.Count == 0) return;
+        StopAll(); // the grid plays them now
+        GridWindow.OpenBattle(this);
     }
+
+    // ---- side by side (GridWindow) ----
+
+    public event Action? BattleChanged;
+    IReadOnlyList<ClipVM> IGridBattle.BattleClips => CardClips;
+    string IGridBattle.BattleTitle => IsRandom ? "Play together · Random clips" : "Play together · Rankings";
+    string IGridBattle.BattlePrompt => IsRandom
+        ? "Random clips: pick one on its tile (picks don't change the rankings)" + (Picks.Count > 0 ? $" · {Picks.Count} picked" : "")
+        : (BattleSize > 2 ? "Which is the best? Pick it on its tile" : "Which is better? Pick it on its tile") + (Voted > 0 ? $" · {Voted} voted this visit" : "");
+    string IGridBattle.BattlePickLabel => PickLabel;
+    string IGridBattle.BattlePickTip => IsRandom ? "Pick it: it waits on the picks list, to play afterwards"
+        : BattleSize > 2 ? "The best: it beats every other clip shown" : "This one is better";
+    string? IGridBattle.BattleSkipLabel => "Skip these";
+    string IGridBattle.BattleOverText => EmptyText.Length > 0 ? EmptyText : "No clips to battle";
+
+    async Task IGridBattle.BattlePickAsync(ClipVM clip)
+    {
+        if (Cards.FirstOrDefault(c => ReferenceEquals(c.Clip, clip)) is { } card) await Pick(card);
+        else BattleChanged?.Invoke(); // the page drew others meanwhile: the window shows them
+    }
+
+    void IGridBattle.BattleSkip() => _ = Draw();
 
     public void Rate(ClipVM clip, int value) => Views.ClipActions.Rate(clip, value);
 

@@ -32,9 +32,12 @@
                     <TextBlock x:Name="SubText" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource B.TextMute}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- a battle (Rankings, a tournament's match): draw others / play another match -->
+                    <Button x:Name="SkipBtn" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xE893;" Padding="10,5" Margin="0,0,4,0" Visibility="Collapsed"
+                            Click="Skip_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Button x:Name="LayoutBtn" Style="{StaticResource BtnGhost}" c:Ui.Icon="&#xF0E2;" Content="4 tiles" Padding="10,5" Margin="0,0,4,0"
                             ToolTip="How many clips play at once" Click="Layout_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
-                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8B1;" ToolTip="Other clips: a random pick from the list" Click="Shuffle_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="ShuffleBtn" Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8B1;" ToolTip="Other clips: a random pick from the list" Click="Shuffle_Click" WindowChrome.IsHitTestVisibleInChrome="True" />
                     <ToggleButton x:Name="LoopBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8EE;" Click="Loop_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True"
                                   ToolTip="Loop: a clip starts over when it ends. Off: the next clip from the list takes its tile" />
                     <ToggleButton x:Name="ClipsBtn" Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE8FD;" Click="Clips_Click" Margin="2,0" WindowChrome.IsHitTestVisibleInChrome="True"

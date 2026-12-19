@@ -18,6 +18,31 @@ using Microsoft.Web.WebView2.Core;
 namespace BasicMedia.Desktop.Player;
 
 /// <summary>
+/// A battle played side by side (Rankings, a tournament's match): every tile gets a pick button, and the window
+/// follows the page's battles (a pick here or on the page, a skip, another match).
+/// </summary>
+public interface IGridBattle
+{
+    /// <summary>The clips of the battle now, in order; empty when there is none (the tournament is over).</summary>
+    IReadOnlyList<ClipVM> BattleClips { get; }
+    string BattleTitle { get; }
+    /// <summary>The line under the title: what to do.</summary>
+    string BattlePrompt { get; }
+    /// <summary>The tiles' pick button ("Pick", "Best", "Wins") and its tooltip.</summary>
+    string BattlePickLabel { get; }
+    string BattlePickTip { get; }
+    /// <summary>The bar's button for another battle ("Skip these", "Another match"); null hides it.</summary>
+    string? BattleSkipLabel { get; }
+    /// <summary>Why there is no battle (too few clips, the tournament is over).</summary>
+    string BattleOverText { get; }
+    /// <summary><paramref name="clip"/> wins; the next battle comes through <see cref="BattleChanged"/>.</summary>
+    Task BattlePickAsync(ClipVM clip);
+    void BattleSkip();
+    /// <summary>Another battle is drawn (or none is left).</summary>
+    event Action? BattleChanged;
+}
+
+/// <summary>
 /// Play together: 2 to 9 clips at once, each in a tile of one page (grid.html on https://bm.local, fed by the same
 /// local stream server as the player). Every tile is silent except the one you choose to hear (1–9). A tile has its
 /// own rating, favorite, watched, screenshot, "another clip here", next and "open in the player" buttons. The clips
@@ -47,6 +72,9 @@ public partial class GridWindow : Window
     private bool _fullscreen;
     private FullscreenHelper? _fs;
     private int _pickFor = -1, _shotsFor = -1, _roundRobin; // _shotsFor: the tile whose screenshots the panel shows
+    /// <summary>The battle the tiles show (null: plain Play together); <see cref="_picking"/> while a pick is saved.</summary>
+    private IGridBattle? _battle;
+    private bool _picking;
 
     private readonly List<string> _adFilters = [];
     private readonly HashSet<string> _embedSites = new(StringComparer.OrdinalIgnoreCase);
@@ -58,7 +86,21 @@ public partial class GridWindow : Window
     /// Plays <paramref name="pool"/> together (or puts it in the open window): <paramref name="slots"/> tiles, else as
     /// many as the clips need up to the last layout chosen. <paramref name="owner"/> hears about ratings and screenshots.
     /// </summary>
-    public static void Open(IReadOnlyList<ClipVM> pool, CatalogVM? owner, string? title = null, int? slots = null)
+    public static void Open(IReadOnlyList<ClipVM> pool, CatalogVM? owner, string? title = null, int? slots = null) =>
+        Open(pool, owner, title, slots, null);
+
+    /// <summary>
+    /// Plays <paramref name="battle"/>'s clips side by side, each tile with a pick button; the window then follows its
+    /// battles until it is opened for something else or closed.
+    /// </summary>
+    public static void OpenBattle(IGridBattle battle)
+    {
+        var clips = battle.BattleClips;
+        if (clips.Count == 0) { ShellVM.Instance?.Toast(battle.BattleOverText, "info"); return; }
+        Open(clips, null, battle.BattleTitle, clips.Count, battle);
+    }
+
+    private static void Open(IReadOnlyList<ClipVM> pool, CatalogVM? owner, string? title, int? slots, IGridBattle? battle)
     {
         var list = pool.Distinct().ToList();
         if (list.Count == 0)
@@ -85,7 +127,7 @@ public partial class GridWindow : Window
         }
         if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
         _instance.Activate();
-        _ = _instance.Start(list, owner, title, slots);
+        _ = _instance.Start(list, owner, title, slots, battle);
     }
 
     /// <summary>The open window (dev screenshots).</summary>
@@ -110,6 +152,7 @@ public partial class GridWindow : Window
         Shots.Changed += c => ClipActions.Refresh(c, _owner);
         Closed += (_, _) =>
         {
+            if (_battle is not null) _battle.BattleChanged -= OnBattleChanged;
             AdBlocker.Changed -= OnBlockListChanged;
             SignInWindow.Finished -= OnSignInFinished;
             ClipActions.Edited -= PostState;
@@ -124,7 +167,7 @@ public partial class GridWindow : Window
             if (_tiles[i] is { IsWeb: true } c) _ = Load(i, c);
     }
 
-    private async Task Start(List<ClipVM> pool, CatalogVM? owner, string? title, int? slots)
+    private async Task Start(List<ClipVM> pool, CatalogVM? owner, string? title, int? slots, IGridBattle? battle = null)
     {
         _pool = pool;
         _owner = owner;
@@ -132,6 +175,7 @@ public partial class GridWindow : Window
         _roundRobin = 0;
         TitleText.Text = title ?? (owner?.Name is { Length: > 0 } name ? $"Play together · {name}" : "Play together");
         Title = $"{TitleText.Text} — BasicMedia";
+        SetBattle(battle);
         ClosePanel();
         try { await EnsureWebAsync(); }
         catch (WebView2RuntimeNotFoundException)
@@ -173,7 +217,69 @@ public partial class GridWindow : Window
     }
 
     private void UpdateSub() =>
-        SubText.Text = $"{_pool.Count} {(_pool.Count == 1 ? "clip" : "clips")} to choose from · 1–9 hear one tile · Space pauses all";
+        SubText.Text = _battle is { } b
+            ? $"{b.BattlePrompt} · 1–9 hear one tile · Space pauses all"
+            : $"{_pool.Count} {(_pool.Count == 1 ? "clip" : "clips")} to choose from · 1–9 hear one tile · Space pauses all";
+
+    // ---- a battle (Rankings, a tournament's match) --------------------------------------------------------------
+
+    private void SetBattle(IGridBattle? battle)
+    {
+        if (!ReferenceEquals(_battle, battle))
+        {
+            if (_battle is not null) _battle.BattleChanged -= OnBattleChanged;
+            _battle = battle;
+            if (battle is not null) battle.BattleChanged += OnBattleChanged;
+        }
+        _picking = false;
+        PaintBattle();
+    }
+
+    /// <summary>The tiles' pick buttons (waiting while a pick is saved) and the bar: skip instead of layout and shuffle.</summary>
+    private void PaintBattle()
+    {
+        var b = _battle;
+        Post(new { type = "battle", label = b?.BattlePickLabel, tip = b?.BattlePickTip, busy = _picking });
+        SkipBtn.Content = b?.BattleSkipLabel;
+        SkipBtn.Visibility = b?.BattleSkipLabel is null ? Visibility.Collapsed : Visibility.Visible;
+        LayoutBtn.Visibility = ShuffleBtn.Visibility = b is null ? Visibility.Visible : Visibility.Collapsed; // every clip of a battle has its tile
+        UpdateSub();
+    }
+
+    /// <summary>The page drew another battle (a pick here or there, a skip, other filters): the tiles show it.</summary>
+    private void OnBattleChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnBattleChanged)); return; }
+        if (_battle is not { } b) return;
+        var clips = b.BattleClips;
+        if (clips.Count == 0)
+        {
+            Toast(b.BattleOverText);
+            SetBattle(null); // the tiles play on, without pick buttons
+            return;
+        }
+        _ = Start(clips.ToList(), null, b.BattleTitle, clips.Count, b);
+    }
+
+    private async Task PickAsync(IGridBattle b, ClipVM clip)
+    {
+        _picking = true;
+        PaintBattle(); // the pick buttons wait for the next battle
+        Toast($"Picked “{clip.Title}”");
+        try { await b.BattlePickAsync(clip); }
+        catch (Exception e)
+        {
+            App.Log(e);
+            Toast($"Could not save the result: {e.Message}");
+        }
+        finally
+        {
+            // no new battle came (the page was busy, or it reported an error): the buttons work again
+            if (_picking && ReferenceEquals(_battle, b)) { _picking = false; PaintBattle(); }
+        }
+    }
+
+    private void Skip_Click(object sender, RoutedEventArgs e) => _battle?.BattleSkip();
 
     /// <summary>The next clip of the list that no tile shows (after the last one taken), or null. Clips known to be missing are passed over.</summary>
     private ClipVM? NextFromPool()
@@ -388,6 +494,7 @@ public partial class GridWindow : Window
                 _outbox.Clear();
                 break;
             case "pick": OpenPanel(i); break;
+            case "win": if (_battle is { } battle && clip is not null && !_picking) _ = PickAsync(battle, clip); break;
             case "next":
                 if (NextFromPool() is { } next) _ = Load(i, next);
                 else Toast("Every clip of the list is already playing");
@@ -804,6 +911,9 @@ public partial class GridWindow : Window
 
     /// <summary>For dev checks: shows tile <paramref name="i"/>'s bar without the mouse, or takes its screenshot.</summary>
     internal void DevPin(int i) => Post(new { type = "pin", i });
+    internal bool DevBattle => _battle is not null;
+    internal string DevBar => $"{TitleText.Text} / {SubText.Text}" + (SkipBtn.Visibility == Visibility.Visible ? $" / [{SkipBtn.Content}]" : "");
+    internal void DevSkip() => _battle?.BattleSkip();
     internal void DevShot(int i) => Post(new { type = "shot", i });
     internal void DevOpenPanel(int slot) => OpenPanel(slot);
     internal void DevOpenShots(int slot) => OpenShots(slot);

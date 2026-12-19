@@ -121,6 +121,8 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   cards instead of the player, several at once: click a picture to start it, or **Play them all here**. The clip
   started last is heard (each card's sound button switches), and each card's bar takes a screenshot or opens the
   player at that moment. Right-click a card to rate it, rename it, see its screenshots or add it to the queue.
+  **Side by side** plays the clips at once in the Play together window, each tile with its own **Pick** button: pick
+  there and the next clips load in the tiles (**Skip these** draws others).
   **Random** is the same screen with clips drawn at random: picks change no score, and they wait in a list to play
   afterwards. **Standings** lists the ranked clips, best
   first. A catalog's menu › **Rank the clips…** battles that catalog's clips alone; catalogs marked "Exclude from
@@ -131,7 +133,8 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   gives every clip a second chance in a losers bracket, whose winner meets the unbeaten clip in the grand final (played
   again if the unbeaten one loses it). Matches come one at a time: click a picture to watch the clip first, rate it or
   open its screenshots, then pick the winner (1 or ←, 2 or →; Space plays another ready match first). **In the cards** plays the two clips
-  right in their cards, as on the Rankings page: click a picture to start it, or **Play both here**. **Bracket** shows
+  right in their cards, as on the Rankings page: click a picture to start it, or **Play both here**. **Side by side**
+  plays both in the Play together window with a **Wins** button on each tile, and the next match loads there. **Bracket** shows
   every round, and a click on a ready match plays it; at the end come the champion and the final places. **Standings**
   add up every tournament by clip and by catalog, and **History** carries one on or deletes it. A catalog's menu ›
   **Tournament of these clips…** sets one up with that catalog chosen.

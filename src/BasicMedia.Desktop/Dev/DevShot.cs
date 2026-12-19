@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -33,7 +34,7 @@ public static partial class DevShot
                                      "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
                                      "read-home,read-comic,reader,reader-panel,reader-seams," +
                                      "read-comic-tiles,read-comic-picked,read-comic-marked,read-home-select,read-home-marked,reader-dim,reader-auto," +
-                                     "catalog-frozen,catalog-frozen-start,catalog-frozen-series,home-frozen,nav-place,rankings-incard,tournaments-incard," +
+                                     "catalog-frozen,catalog-frozen-start,catalog-frozen-series,home-frozen,nav-place,rankings-incard,tournaments-incard,rankings-together,tournaments-together," +
                                      "catalog-tags,catalog-tag-filter,clip-edit-tags,catalog-tag-bulk,catalog-tag-home";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
@@ -70,6 +71,8 @@ public static partial class DevShot
                     if (shot == "save") { log.Add(await SaveShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "rankings-incard") { log.Add(await InCardShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
                     if (shot == "tournaments-incard") { log.Add(await MatchInCardShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
+                    if (shot == "rankings-together") { log.Add(await RankingsTogetherShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
+                    if (shot == "tournaments-together") { log.Add(await TournamentTogetherShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -1611,6 +1614,166 @@ public static partial class DevShot
         await Task.Delay(300);
         notes.Add($"2 from the page: matches played {done} -> {t.Done}, playing {InlinePlayer.DevActive.Count}, any playing {t.AnyPlaying}");
         t.InCard = false;
+        return $"ok   {file} | " + string.Join(" | ", notes);
+    }
+
+    /// <summary>Catalogs of the open profile with no link clips (dev runs stay off real sites).</summary>
+    private static List<CatalogCard> FileOnlyCatalogs()
+    {
+        var lib = App.Lib;
+        return ShellVM.Instance.Profile is not { } p ? []
+            : lib.Catalogs.Cards(p.Id).Where(c => c.ItemCount > 0 && lib.Clips.ForCatalog(c.Id).All(x => x.WebItemId is null)).OrderByDescending(c => c.ItemCount).ToList();
+    }
+
+    /// <summary>The titles in the Play together tiles, and the tiles' pick buttons (shown ones).</summary>
+    private static async Task<(string[] Titles, string Wins)> GridTiles(GridWindow gw)
+    {
+        var json = await gw.DevEval("""
+            JSON.stringify([...document.querySelectorAll('.tile')].filter(t => !t.classList.contains('empty')).map(t => [
+              t.querySelector('.title b').textContent,
+              getComputedStyle(t.querySelector('.win')).display === 'none' ? '' : t.querySelector('.win').textContent]))
+            """);
+        var rows = JsonSerializer.Deserialize<string>(json) is { } inner ? JsonSerializer.Deserialize<string[][]>(inner) ?? [] : [];
+        return (rows.Select(r => r[0]).ToArray(), string.Join(",", rows.Select(r => r[1].Length == 0 ? "-" : r[1].Trim())));
+    }
+
+    private static async Task<bool> Until(Func<bool> done, int ms = 6000)
+    {
+        for (var i = 0; i < ms / 100 && !done(); i++) await Task.Delay(100);
+        return done();
+    }
+
+    /// <summary>
+    /// rankings-together: Rankings › Side by side, on a catalog with no links (a link would be looked up on its site).
+    /// Every tile has a Pick button; a pick on tile 2 counts and the next battle loads in the tiles; Skip these (the
+    /// window's bar) and a pick on the page reach the window too. Saved: the window with its pick buttons. With
+    /// <c>--play &lt;video file&gt;</c> the first battle plays it.
+    /// </summary>
+    private static async Task<string> RankingsTogetherShot(ShellWindow shell, StartupArgs args, string file, string theme)
+    {
+        if (!await Navigate(ShellVM.Instance, "rankings")) return "skip rankings-together: nothing to show";
+        ThemeManager.Apply(theme);
+        await Settle(shell);
+        if (ShellVM.Instance.Page is not RankingsVM r) return "fail rankings-together: no rankings page";
+        if (FileOnlyCatalogs().FirstOrDefault(c => c.ItemCount >= 4) is not { } scope) return "skip rankings-together: no catalog without links";
+        r.Mode = "ranked";
+        r.Size = "2";
+        r.Scope = scope.Id;
+        await r.Draw();
+        await Settle(shell);
+        if (r.Cards.Count < 2) return "skip rankings-together: fewer than 2 clips";
+        if (args.Play is { Length: > 0 } target && File.Exists(target))
+            foreach (var card in r.Cards)
+            {
+                App.Lib.Clips.Relink(card.Clip.Id, Path.GetFullPath(target));
+                if (App.Lib.Clips.Get(card.Clip.Id) is { } fresh) card.Clip.Reload(fresh);
+            }
+        r.WatchTogether();
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, args.Wait)));
+        if (GridWindow.Instance is not { } gw) return "fail rankings-together: no window";
+        var notes = new List<string>();
+        string Page() => string.Join(" vs ", r.CardClips.Select(c => c.Title));
+        async Task<string> Tiles(string what)
+        {
+            var (titles, wins) = await GridTiles(gw);
+            return $"{what}: tiles {string.Join(" vs ", titles)} [{wins}] (same as the page: {string.Join(" vs ", titles) == Page()})";
+        }
+        try
+        {
+            notes.Add($"{scope.Name}: {gw.DevBar}");
+            notes.Add(await Tiles("opened"));
+            gw.DevPin(1); // tile 2's bar, as on hover: its name clears the number and the pick button
+            await Task.Delay(300);
+            notes.Add(await gw.DevCaptureAsync(file));
+            gw.DevPin(-1);
+
+            var voted = r.Voted;
+            var second = r.CardClips[1].Title;
+            await gw.DevEval("document.querySelectorAll('.tile')[1].querySelector('.win').click(), 'clicked'");
+            await Until(() => r.Voted > voted);
+            await Task.Delay(1200);
+            notes.Add($"Pick on tile 2 (\"{second}\"): voted {voted} -> {r.Voted}; " + await Tiles("next battle") + $"; waiting: {await gw.DevEval("document.body.classList.contains('busy')")}");
+
+            var before = Page();
+            gw.DevSkip();
+            await Until(() => Page() != before);
+            await Task.Delay(1200);
+            notes.Add(await Tiles("Skip these"));
+
+            voted = r.Voted;
+            r.PickNumber(1);
+            await Until(() => r.Voted > voted);
+            await Task.Delay(1200);
+            notes.Add($"pick on the page: voted {voted} -> {r.Voted}; " + await Tiles("window"));
+            notes.Add(gw.DevBar);
+        }
+        finally { gw.Close(); }
+        return $"ok   {file} | " + string.Join(" | ", notes);
+    }
+
+    /// <summary>
+    /// tournaments-together: an 8-clip tournament of catalogs with no links, played in Side by side to the end: the
+    /// tiles' Wins buttons decide every match and the next one loads; Another match (the bar) shows another ready one.
+    /// At the end the window keeps its tiles without pick buttons. Saved: the window at the first match.
+    /// </summary>
+    private static async Task<string> TournamentTogetherShot(ShellWindow shell, StartupArgs args, string file, string theme)
+    {
+        if (!await Navigate(ShellVM.Instance, "tournaments")) return "skip tournaments-together: nothing to show";
+        ThemeManager.Apply(theme);
+        await Settle(shell);
+        if (ShellVM.Instance.Page is not TournamentsVM t) return "fail tournaments-together: no tournaments page";
+        await Until(() => t.IsLoaded && t.Pool is not null);
+        var files = FileOnlyCatalogs().Select(c => c.Id).ToHashSet();
+        t.Tab = "new";
+        t.Mode = "single";
+        t.Size = "8";
+        t.Scope = "catalogs";
+        foreach (var c in t.Catalogs) c.IsChecked = files.Contains(c.Id);
+        await Until(() => t.Pool is >= 8);
+        if (t.Pool is not >= 8) return $"skip tournaments-together: {t.Pool} clips without links";
+        await t.StartCommand.ExecuteAsync(null);
+        await Settle(shell);
+        if (t.SideA?.Clip is not { } a || t.SideB?.Clip is not { } b) return "skip tournaments-together: no match";
+        if (args.Play is { Length: > 0 } target && File.Exists(target))
+            foreach (var c in new[] { a, b })
+            {
+                App.Lib.Clips.Relink(c.Id, Path.GetFullPath(target));
+                if (App.Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+            }
+        t.WatchTogether();
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, args.Wait)));
+        if (GridWindow.Instance is not { } gw) return "fail tournaments-together: no window";
+        var notes = new List<string>();
+        string Page() => string.Join(" vs ", t.MatchClips.Select(c => c.Title));
+        try
+        {
+            var (titles, wins) = await GridTiles(gw);
+            notes.Add($"{gw.DevBar} | tiles {string.Join(" vs ", titles)} [{wins}] (same as the page: {string.Join(" vs ", titles) == Page()})");
+            notes.Add(await gw.DevCaptureAsync(file));
+
+            var shown = Page();
+            gw.DevSkip();
+            await Until(() => Page() != shown);
+            await Task.Delay(800);
+            (titles, _) = await GridTiles(gw);
+            notes.Add($"Another match: {shown} -> {string.Join(" vs ", titles)} (same as the page: {string.Join(" vs ", titles) == Page()})");
+
+            var played = new List<string>();
+            for (var k = 0; k < 10 && !t.IsComplete; k++)
+            {
+                var done = t.Done;
+                var winner = t.MatchClips.ElementAtOrDefault(k % 2)?.Title;
+                await gw.DevEval($"document.querySelectorAll('.tile')[{k % 2}].querySelector('.win').click(), 'clicked'");
+                if (!await Until(() => t.Done > done)) { played.Add($"no result for \"{winner}\""); break; }
+                await Task.Delay(900);
+                (titles, wins) = await GridTiles(gw);
+                played.Add($"{t.Done}: {winner}" + (t.IsComplete ? "" : $" -> {string.Join(" vs ", titles)} [{wins}]{(string.Join(" vs ", titles) == Page() ? "" : " (NOT the page's)")}"));
+            }
+            notes.Add("played in the window: " + string.Join("; ", played));
+            (titles, wins) = await GridTiles(gw);
+            notes.Add($"complete {t.IsComplete}, champion {t.Champion?.Title}; window battle {gw.DevBattle}, pick buttons [{wins}], tiles {titles.Length}; {gw.DevBar}");
+        }
+        finally { gw.Close(); }
         return $"ok   {file} | " + string.Join(" | ", notes);
     }
 

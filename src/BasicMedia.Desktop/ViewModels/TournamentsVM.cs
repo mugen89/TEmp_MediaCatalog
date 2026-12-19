@@ -153,7 +153,7 @@ public sealed partial class SizeChoiceVM(int size, TournamentsVM owner) : Observ
 /// elimination. New sets one up; Play shows the current match, the bracket and, at the end, the results; Standings add
 /// up every tournament by clip and by catalog; History resumes or deletes them. Tournament results don't change ELO.
 /// </summary>
-public sealed partial class TournamentsVM : PageVM
+public sealed partial class TournamentsVM : PageVM, IGridBattle
 {
     public override string NavKey => "tournaments";
     public override string Title => "Tournaments";
@@ -517,6 +517,7 @@ public sealed partial class TournamentsVM : PageVM
         if (Current is not { } st)
         {
             NotifyPlay();
+            BattleChanged?.Invoke(); // no match: Side by side stops picking
             return;
         }
         var entrants = st.Entrants.ToDictionary(e => e.Id, e => new EntrantVM(e));
@@ -550,6 +551,7 @@ public sealed partial class TournamentsVM : PageVM
             Champion = Placings.FirstOrDefault(e => e.IsChampion);
         }
         NotifyPlay();
+        BattleChanged?.Invoke(); // Side by side shows this match now
     }
 
     private static int LastRound(TournamentState st, string bracket) =>
@@ -643,11 +645,30 @@ public sealed partial class TournamentsVM : PageVM
     /// <summary>Both clips of the match at once, side by side.</summary>
     public void WatchTogether()
     {
-        var clips = new[] { SideA?.Clip, SideB?.Clip }.OfType<ClipVM>().ToList();
-        if (clips.Count == 0) return;
+        if (MatchClips.Count == 0) return;
         StopAll(); // the grid plays them now
-        GridWindow.Open(clips, null, MatchLabel.Length > 0 ? $"Play together · {MatchLabel}" : null, slots: 2);
+        GridWindow.OpenBattle(this); // each tile with a Wins button; the window follows the next matches
     }
+
+    // ---- side by side (GridWindow) ----
+
+    public event Action? BattleChanged;
+    IReadOnlyList<ClipVM> IGridBattle.BattleClips => MatchClips;
+    string IGridBattle.BattleTitle => MatchLabel.Length > 0 ? $"Play together · {MatchLabel}" : "Play together";
+    string IGridBattle.BattlePrompt => $"Pick the winner on its tile · {ProgressText}";
+    string IGridBattle.BattlePickLabel => "Wins";
+    string IGridBattle.BattlePickTip => "This clip wins the match";
+    string? IGridBattle.BattleSkipLabel => CanNextMatch ? "Another match" : null;
+    string IGridBattle.BattleOverText => IsComplete ? $"{Champion?.Title ?? "The champion"} wins the tournament" : "No match is ready";
+
+    async Task IGridBattle.BattlePickAsync(ClipVM clip)
+    {
+        var side = ReferenceEquals(SideA?.Clip, clip) ? SideA : ReferenceEquals(SideB?.Clip, clip) ? SideB : null;
+        if (side is not null) await Pick(side);
+        else BattleChanged?.Invoke(); // another match is on the page now: the window shows it
+    }
+
+    void IGridBattle.BattleSkip() => NextMatchCommand.Execute(null);
 
     public void Watch(ContenderVM side)
     {

@@ -39,13 +39,22 @@
   .s.on { color: #fbbf24; }
   .s:hover { color: #fde68a; }
 
-  /* the tile's number (press it to hear that tile): always shown */
-  .n { position: absolute; left: 7px; top: 8px; z-index: 4; height: 26px; min-width: 26px; padding: 0 8px; box-sizing: border-box; border-radius: 13px; border: 0;
+  /* the tile's number (press it to hear that tile) and, in a battle, its pick button: always shown */
+  .corner { position: absolute; left: 7px; top: 8px; z-index: 4; display: flex; align-items: center; gap: 6px; }
+  .n { height: 26px; min-width: 26px; padding: 0 8px; box-sizing: border-box; border-radius: 13px; border: 0;
        background: rgba(0,0,0,.6); color: #e5e7eb; font: 600 12px "Segoe UI", sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .n:hover { background: rgba(0,0,0,.85); }
   .n .g { font-size: 12px; }
   .tile.heard .n { background: var(--accent); color: #fff; }
   .tile.empty .n { display: none; }
+  .win { display: none; height: 26px; padding: 0 12px 0 9px; box-sizing: border-box; border-radius: 13px; border: 0; background: #f8fafc; color: #0f172a;
+         font: 600 12px "Segoe UI", sans-serif; cursor: pointer; align-items: center; gap: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.55); }
+  .win .g { font-size: 13px; color: #b45309; }
+  .win:hover { background: #fde68a; }
+  body.battle .tile:not(.empty) .win { display: flex; }
+  body.battle.busy .win { opacity: .45; pointer-events: none; }
+  body.battle .top { padding-left: 128px; }
+  body.battle .i.swap, body.battle .i.next, body.battle .i.close, body.battle .tile.empty .msg { display: none; } /* a battle keeps its clips */
 
   .msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 16px 22px; }
   .msg b { font-size: 15px; }
@@ -56,7 +65,7 @@
   .msg .spin { width: 22px; height: 22px; border: 2px solid #3f3f46; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  .tile.capturing .top, .tile.capturing .n { opacity: 0 !important; transition: none; }
+  .tile.capturing .top, .tile.capturing .corner { opacity: 0 !important; transition: none; }
   .tile.capturing::after { display: none; }
   .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; animation: flash .35s ease-out; }
   @keyframes flash { from { opacity: .55; } to { opacity: 0; } }
@@ -82,9 +91,10 @@
   const post = (m) => window.chrome?.webview?.postMessage(m);
   const G = { vol: '', star: '', starOn: '', heart: '', heartOn: '', check: '', cam: '',
               swap: '', next: '', open: '', close: '', add: '',
-              edit: '\uE70F', pics: '\uEB9F' };
+              edit: '\uE70F', pics: '\uEB9F', trophy: '\uEA8E' };
   const tiles = []; // { i, el, media, data, video, yt, ... }
   let heard = -1, loop = true, lastPlaying = null, toastTimer = 0;
+  let battle = null; // a battle's pick button: { label, tip }, or null
   const ASPECT = 16 / 9, GAP = 4;
   // The player's volume, read only: the grid never changes what the player remembers.
   const baseVolume = (() => { const v = parseFloat(localStorage.getItem('bm.volume') || '1'); return isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; })();
@@ -143,8 +153,20 @@
     t.open = iconButton('open', G.open, 'Open in the player', () => post({ type: 'open', i: t.i, t: timeOf(t) }));
     t.close = iconButton('close', G.close, 'Empty this tile', () => post({ type: 'remove', i: t.i }));
     t.top.append(t.title, t.stars, t.fav, t.watched, t.shot, t.pics, t.ren, t.swap, t.next, t.open, t.close);
-    t.el.append(t.media, t.top, t.n);
+    t.win = el('button', 'win');
+    t.win.addEventListener('click', (e) => { e.stopPropagation(); if (t.data && battle) post({ type: 'win', i: t.i }); });
+    t.corner = el('div', 'corner');
+    t.corner.append(t.n, t.win);
+    t.el.append(t.media, t.top, t.corner);
+    paintWin(t);
     return t;
+  }
+
+  function paintWin(t) {
+    t.win.textContent = '';
+    if (!battle) return;
+    t.win.append(el('span', 'g', G.trophy), document.createTextNode(battle.label));
+    t.win.title = battle.tip || battle.label;
   }
 
   // The column count that shows the most picture for this window (16:9 clips).
@@ -573,6 +595,12 @@
       case 'shot-done': if (t) { t.el.classList.remove('capturing'); if (m.ok) flash(t); } break;
       case 'accent': if (m.color) document.documentElement.style.setProperty('--accent', m.color); break;
       case 'pin': for (const x of tiles) x.el.classList.toggle('pinned', x.i === m.i); break; // dev screenshots: a bar without the mouse
+      case 'battle':
+        battle = m.label ? { label: m.label, tip: m.tip } : null;
+        document.body.classList.toggle('battle', !!battle);
+        document.body.classList.toggle('busy', !!(battle && m.busy));
+        for (const x of tiles) paintWin(x);
+        break;
       case 'toast': toast(m.text); break;
     }
   });

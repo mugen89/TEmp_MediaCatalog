@@ -38,7 +38,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   gone (a message, Stop alone on its bar, no screenshot), then Stop them; `tournaments-incard` starts an 8-clip
   tournament and plays a match's two clips in their cards (Play both here): ←
   in a playing card must not pick, a 2 the page posts back must (and stops both). Both play file clips only (a link
-  clip would be looked up on its site; `Relink` leaves link clips alone). `nav-place`: a catalog opened after
+  clip would be looked up on its site; `Relink` leaves link clips alone). `rankings-together` opens Side by side on a
+  catalog with no links: a pick on tile 2 counts and the next battle loads in the tiles, and Skip these and a pick on
+  the page reach the window (each time the tiles must match the page); `tournaments-together` plays a whole 8-clip
+  tournament of such catalogs with the tiles' Wins buttons (Another match once), ending without pick buttons. `nav-place`: a catalog opened after
   scrolling another starts at the top, and Back returns to each page's place. Pinned tops:
   `catalog-frozen`, `catalog-frozen-series`, `home-frozen` log the pinned part's height and that it left the list
   (`catalog-frozen-start` keeps the list at its start, where the cards under the About come first). Tags:
@@ -318,6 +321,13 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     Video screenshots are a canvas JPEG saved as is; embeds hide the tile's overlay (`capturing`) and the app crops
     `CapturePreviewAsync` to the tile (CSS px × zoom × pixels per DIP). The clips panel sits beside the web view (WPF
     can't draw over it). Blocking as in the player, with each embed's site exempt. Prefs: `grid.slots`, `grid.loop`.
+  - Battles in the grid (`IGridBattle`, implemented by `RankingsVM` and `TournamentsVM`; Side by side calls
+    `GridWindow.OpenBattle`): every tile gets a pick button beside its number (the page's `battle` message, `win`
+    back → `BattlePickAsync`), the bar a skip button (Skip these / Another match) in place of the layout and shuffle,
+    and "another clip here", next and empty are hidden. The window follows the page's `BattleChanged` (raised at the
+    end of `RankingsVM.Draw` and `TournamentsVM.Rebuild`: a pick in the window or on the page, a skip, other filters,
+    another match) and, when none is left (a finished tournament), keeps its tiles without pick buttons. Opening it
+    for anything else, or closing it, lets the battle go.
   - The player's queue panel (`QueuePanel`, beside the web view like the grid's clips panel) lists the run when it has
     more than one clip, the playing one marked. A click or Enter plays one through `Step` (progress is saved first);
     Enter in its search box plays the first match. `pw.queue` (Ctrl+L) or the bar's list button toggles it (pref
