@@ -11,7 +11,7 @@ Tags:
 - **web app**: the Docker web app has it and this app doesn't yet.
 - **groundwork**: the tables or code it needs already exist.
 
-## New since 0.13.0 (in the next release)
+## New in 0.14.0
 
 - Clips play inside their cards on the Rankings page and in a tournament's match (**In the cards**), several at once.
 - Rating, renaming and screenshots wherever a clip plays: the player's bar, Play together tiles, cards.
