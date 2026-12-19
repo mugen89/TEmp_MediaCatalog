@@ -8,11 +8,13 @@ using CommunityToolkit.Mvvm.Input;
 namespace BasicMedia.Desktop.ViewModels;
 
 /// <summary>One clip of a battle.</summary>
-public sealed class BattleCardVM(ClipVM clip, int number)
+public sealed partial class BattleCardVM(ClipVM clip, int number) : ObservableObject
 {
     public ClipVM Clip { get; } = clip;
     /// <summary>1-based: the key that picks it.</summary>
     public int Number { get; } = number;
+    /// <summary>Playing in its card (In the cards).</summary>
+    [ObservableProperty] private bool _isPlaying;
     public string EloText => $"ELO {Math.Round(Clip.Clip.Elo):0}";
     public string MatchesText => Clip.Clip.EloMatches switch { 0 => "No matches yet", 1 => "1 match", var n => $"{n} matches" };
 }
@@ -66,6 +68,9 @@ public sealed partial class RankingsVM : PageVM
     [ObservableProperty] private string _emptyText = "";
     [ObservableProperty] private int _columns = 2;
     [ObservableProperty] private bool _isLoaded;
+    /// <summary>A click on a card's picture plays the clip right there, in its card; several can play at once.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ThumbTip), nameof(ShowPlayAll))] private bool _inCard;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowPlayAll))] private bool _anyPlaying;
 
     public bool IsBattle => Tab == "battle";
     public bool IsStandings => Tab == "standings";
@@ -81,6 +86,12 @@ public sealed partial class RankingsVM : PageVM
         : Voted == 0 ? "The picked clip beats the others shown" : $"{Voted} voted this visit";
     public string PickLabel => IsRandom ? "Pick" : BattleSize > 2 ? "Best" : "Pick";
     public string PicksText => Picks.Count == 1 ? "1 pick" : $"{Picks.Count} picks";
+    public string ThumbTip => InCard
+        ? "Play it here, in its card (several can play at once) · Ctrl+click: add it to the player's queue"
+        : "Watch it in the player · Ctrl+click: add it to the player's queue";
+    public bool ShowPlayAll => InCard && HasCards;
+    /// <summary>The clips shown, in order: the run "open in the player" queues.</summary>
+    public IReadOnlyList<ClipVM> CardClips { get; private set; } = [];
 
     /// <param name="catalogId">Battle the clips of one catalog.</param>
     public RankingsVM(long? catalogId = null)
@@ -88,6 +99,7 @@ public sealed partial class RankingsVM : PageVM
         _mode = Prefs.Pick("rank.mode", "ranked", "ranked", "random");
         _size = Prefs.Pick("rank.size", "2", "2", "4", "6", "8");
         _scope = catalogId ?? 0;
+        _inCard = Prefs.Flag("rank.incard", false);
         Picks.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasPicks));
@@ -102,6 +114,31 @@ public sealed partial class RankingsVM : PageVM
         if (!_ready) return;
         Prefs.Set("rank.mode", value);
         _ = Draw();
+    }
+
+    partial void OnInCardChanged(bool value)
+    {
+        if (!_ready) return;
+        Prefs.Set("rank.incard", value);
+        if (!value) StopAll();
+    }
+
+    /// <summary>Every card plays in place (the first one heard).</summary>
+    [RelayCommand]
+    public void PlayAllHere()
+    {
+        for (var i = Cards.Count - 1; i >= 0; i--) Cards[i].IsPlaying = true; // the last started is heard: start the first one last
+    }
+
+    [RelayCommand]
+    public void StopAll()
+    {
+        foreach (var c in Cards) c.IsPlaying = false;
+    }
+
+    private void OnCardChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(BattleCardVM.IsPlaying)) AnyPlaying = Cards.Any(c => c.IsPlaying);
     }
 
     partial void OnSizeChanged(string value)
@@ -148,10 +185,19 @@ public sealed partial class RankingsVM : PageVM
         var (pid, n, filter, random, scope) = (ProfileId, BattleSize, Filter, IsRandom, ScopeId);
         var clips = await Task.Run(() => Lib.Clips.DrawBattle(pid, n, filter, random, scope));
         if (seq != _drawSeq) return; // a newer draw is on its way
+        foreach (var old in Cards) old.PropertyChanged -= OnCardChanged;
         Cards.Clear();
         if (clips.Count >= 2)
             for (var i = 0; i < clips.Count; i++)
-                Cards.Add(new BattleCardVM(new ClipVM(clips[i]), i + 1));
+            {
+                var card = new BattleCardVM(new ClipVM(clips[i]), i + 1);
+                card.PropertyChanged += OnCardChanged;
+                Cards.Add(card);
+            }
+        CardClips = Cards.Select(c => c.Clip).ToList();
+        OnPropertyChanged(nameof(CardClips));
+        AnyPlaying = false;
+        OnPropertyChanged(nameof(ShowPlayAll));
         Columns = n switch { <= 4 => 2, 6 => 3, _ => 4 };
         EmptyText = clips.Count >= 2 ? ""
             : !filter.IsAny ? "Fewer than two clips match these filters: loosen them."
@@ -207,6 +253,7 @@ public sealed partial class RankingsVM : PageVM
     /// <summary>Watch a contender in the player; the others follow in its queue.</summary>
     public void Watch(BattleCardVM card)
     {
+        StopAll(); // the player plays it now
         var queue = Cards.Select(c => c.Clip).ToList();
         PlayerWindow.Play(queue, Math.Max(0, queue.IndexOf(card.Clip)), null);
     }
@@ -216,15 +263,12 @@ public sealed partial class RankingsVM : PageVM
     /// <summary>The drawn clips at once, side by side.</summary>
     public void WatchTogether()
     {
+        StopAll();
         var clips = Cards.Select(c => c.Clip).ToList();
         if (clips.Count > 0) GridWindow.Open(clips, null, slots: clips.Count);
     }
 
-    public void Rate(ClipVM clip, int value)
-    {
-        clip.Rating = value;
-        Lib.Clips.Patch(clip.Id, new ClipPatch { Rating = value });
-    }
+    public void Rate(ClipVM clip, int value) => Views.ClipActions.Rate(clip, value);
 
     public void OpenCatalog(ClipVM clip) => Shell.Go(new CatalogVM(clip.Clip.CatalogId));
 

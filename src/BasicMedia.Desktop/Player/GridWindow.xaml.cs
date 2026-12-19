@@ -46,7 +46,7 @@ public partial class GridWindow : Window
     private bool _loop;
     private bool _fullscreen;
     private FullscreenHelper? _fs;
-    private int _pickFor = -1, _roundRobin;
+    private int _pickFor = -1, _shotsFor = -1, _roundRobin; // _shotsFor: the tile whose screenshots the panel shows
 
     private readonly List<string> _adFilters = [];
     private readonly HashSet<string> _embedSites = new(StringComparer.OrdinalIgnoreCase);
@@ -105,10 +105,14 @@ public partial class GridWindow : Window
         };
         PreviewKeyDown += (_, e) => { if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         SignInWindow.Finished += OnSignInFinished;
+        ClipActions.Edited += PostState;
+        Shots.Seek += t => { if (_shotsFor >= 0) Post(new { type = "seek", i = _shotsFor, t }); };
+        Shots.Changed += c => ClipActions.Refresh(c, _owner);
         Closed += (_, _) =>
         {
             AdBlocker.Changed -= OnBlockListChanged;
             SignInWindow.Finished -= OnSignInFinished;
+            ClipActions.Edited -= PostState;
             _server.Dispose();
         };
     }
@@ -390,7 +394,9 @@ public partial class GridWindow : Window
                 break;
             case "remove": _ = Load(i, null); break;
             case "open": if (clip is not null) OpenInPlayer(clip, Num(m, "t")); break;
-            case "rate": if (clip is { Id: > 0 }) Rate(clip, (int)Num(m, "v")); break;
+            case "rate": if (clip is { Id: > 0 }) ClipActions.Rate(clip, (int)Num(m, "v"), _owner); break;
+            case "rename": if (clip is { Id: > 0 }) Rename(clip, m.TryGetProperty("name", out var nm) ? nm.GetString() : null); break;
+            case "shots": OpenShots(i); break;
             case "fav": if (clip is { Id: > 0 }) ToggleFavorite(clip); break;
             case "watched": if (clip is { Id: > 0 }) ToggleWatched(clip); break;
             case "shot": SaveFrame(clip, m.TryGetProperty("data", out var data) ? data.GetString() : null, Num(m, "t"), i); break;
@@ -422,12 +428,11 @@ public partial class GridWindow : Window
 
     // ---- a clip's state ------------------------------------------------------------------------
 
-    private void Rate(ClipVM c, int value)
+    private void Rename(ClipVM c, string? name)
     {
-        value = Math.Clamp(value, 0, 5);
-        App.Lib.Clips.Patch(c.Id, new ClipPatch { Rating = value });
-        c.Rating = value;
-        Changed(c);
+        if (name is null || name.Trim() == c.Title) { PostState(c); return; } // the page shows the name it had
+        ClipActions.Rename(c, name, _owner); // tells every tile through PostState
+        Toast(ClipActions.RenamedText(c, name));
     }
 
     private void ToggleFavorite(ClipVM c)
@@ -452,9 +457,16 @@ public partial class GridWindow : Window
     /// <summary>Every tile showing <paramref name="c"/> shows its new state; the page it came from hears about it.</summary>
     private void Changed(ClipVM c)
     {
-        for (var k = 0; k < _tiles.Length; k++)
-            if (_tiles[k] == c) Post(new { type = "state", i = k, state = new { rating = c.Rating, fav = c.Favorite, watched = c.Watched } });
+        PostState(c);
         _owner?.ClipChanged(c.Id);
+    }
+
+    /// <summary>Tiles showing <paramref name="c"/> show its name, rating and marks as they are now (also after an edit elsewhere).</summary>
+    private void PostState(ClipVM c)
+    {
+        for (var k = 0; k < _tiles.Length; k++)
+            if (_tiles[k] == c) Post(new { type = "state", i = k, state = new { title = c.Title, rating = c.Rating, fav = c.Favorite, watched = c.Watched } });
+        if (_shotsFor >= 0 && ReferenceEquals(Shots.Clip, c)) PanelHint.Text = c.Title;
     }
 
     private void OpenInPlayer(ClipVM clip, double t)
@@ -517,7 +529,8 @@ public partial class GridWindow : Window
         try
         {
             await Task.Run(() => App.Lib.Clips.AddScreenshot(clip.Id, jpeg, t));
-            _owner?.ClipChanged(clip.Id);
+            ClipActions.Refresh(clip, _owner); // its count (and a first screenshot may be its picture now)
+            if (_shotsFor >= 0 && ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
             Toast("Screenshot saved");
             return true;
         }
@@ -534,6 +547,7 @@ public partial class GridWindow : Window
     private void OpenPanel(int slot)
     {
         if (_fullscreen) SetFullscreen(false);
+        ShowShotsMode(false);
         _pickFor = slot >= 0 && slot < _tiles.Length ? slot : -1;
         PanelTitle.Text = _pickFor >= 0 ? $"Tile {_pickFor + 1}: choose a clip" : "The clips";
         Panel.Visibility = Visibility.Visible;
@@ -548,6 +562,35 @@ public partial class GridWindow : Window
         Panel.Visibility = Visibility.Collapsed;
         ClipsBtn.IsChecked = false;
         _pickFor = -1;
+        ShowShotsMode(false);
+    }
+
+    /// <summary>The panel shows one tile's screenshots: a click plays that tile from the moment it was taken.</summary>
+    private void OpenShots(int slot)
+    {
+        if (slot < 0 || slot >= _tiles.Length || _tiles[slot] is not { } clip) return;
+        if (_fullscreen) SetFullscreen(false);
+        _pickFor = -1;
+        ShowShotsMode(true);
+        _shotsFor = slot;
+        PanelTitle.Text = $"Tile {slot + 1}: screenshots";
+        PanelHint.Text = clip.Title;
+        if (ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
+        else Shots.Clip = clip;
+        Panel.Visibility = Visibility.Visible;
+        ClipsBtn.IsChecked = false;
+    }
+
+    private void ShowShotsMode(bool on)
+    {
+        if (!on)
+        {
+            _shotsFor = -1;
+            Shots.Clip = null;
+        }
+        Shots.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        PanelSearch.Visibility = PanelList.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        if (on) PanelEmpty.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>The tile a click in the panel fills: the one asked for, else an empty one, else each in turn.</summary>
@@ -563,6 +606,14 @@ public partial class GridWindow : Window
 
     private void FillPanel()
     {
+        if (_shotsFor >= 0)
+        {
+            // the tile got another clip: its screenshots, or the panel goes when the tile is empty
+            if (_shotsFor >= _tiles.Length || _tiles[_shotsFor] is not { } shown) { ClosePanel(); return; }
+            Shots.Clip = shown;
+            PanelHint.Text = shown.Title;
+            return;
+        }
         var q = PanelSearch.Text.Trim();
         var items = _pool
             .Where(c => q.Length == 0 || c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || (c.CatalogName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
@@ -617,8 +668,8 @@ public partial class GridWindow : Window
 
     private void Clips_Click(object sender, RoutedEventArgs e)
     {
-        if (Panel.Visibility == Visibility.Visible) ClosePanel();
-        else OpenPanel(-1);
+        if (Panel.Visibility == Visibility.Visible && _shotsFor < 0) ClosePanel();
+        else OpenPanel(-1); // from a tile's screenshots: the clips
     }
 
     // ---- the bar ---------------------------------------------------------------------------------
@@ -755,6 +806,13 @@ public partial class GridWindow : Window
     internal void DevPin(int i) => Post(new { type = "pin", i });
     internal void DevShot(int i) => Post(new { type = "shot", i });
     internal void DevOpenPanel(int slot) => OpenPanel(slot);
+    internal void DevOpenShots(int slot) => OpenShots(slot);
+    internal int DevShotsCount => Shots.Count;
+    internal string DevPanelTitle => $"{PanelTitle.Text} / {PanelHint.Text}";
+    internal void DevSeek(double t) { if (_shotsFor >= 0) Post(new { type = "seek", i = _shotsFor, t }); }
+
+    /// <summary>For dev checks: runs a script in the grid's page and gives its JSON result.</summary>
+    internal async Task<string> DevEval(string script) => _webReady ? await Web.CoreWebView2.ExecuteScriptAsync(script) : "null";
 
     internal async Task<string> DevCaptureAsync(string file)
     {

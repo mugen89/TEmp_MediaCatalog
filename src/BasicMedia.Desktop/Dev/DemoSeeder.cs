@@ -262,10 +262,22 @@ public static class DemoSeeder
                     Progress = i == progressOn ? 0.35 + rnd.NextDouble() * 0.4 : null,
                     Rating = i < watched ? 3 + rnd.Next(3) : 0,
                     Favorite = i == 0 && watched > 0,
+                    Tags = DemoTags(catalogId, i),
                 });
                 if (cover) lib.Clips.SetCover(c.Id, Picture($"demo/clip-{c.Id}.jpg", 480, 270, Next()), isShot: false);
             }
             return added;
+        }
+
+        private static readonly string[] TagPool = ["night", "music", "rewatch", "slow burn", "funny", "rain", "best scene"];
+
+        /// <summary>Clip tags (every fourth clip has none): one or two from a small pool, the same for the same clip.</summary>
+        private static List<string> DemoTags(long catalogId, int i)
+        {
+            if (i % 4 == 3) return [];
+            var first = TagPool[(int)((catalogId * 3 + i * 2) % TagPool.Length)];
+            var second = TagPool[(int)((catalogId + i * 5 + 1) % TagPool.Length)];
+            return i % 3 == 0 && second != first ? [first, second] : [first];
         }
 
         private void Season(long catalogId, int n, string[] episodes, int watched, bool progress = false)

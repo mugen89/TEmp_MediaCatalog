@@ -421,9 +421,12 @@ public sealed class Clip
     public string? CatalogName { get; set; }
 
     public bool IsWeb => SourceType == "url";
-    public string DisplayTitle => IsWeb
-        ? (WTitle ?? Title ?? WUrl ?? Url ?? "(link)")
-        : (string.IsNullOrWhiteSpace(Title) ? System.IO.Path.GetFileName(Path ?? "") : Title!);
+    /// <summary>The clip's own name when it has one (renamed, imported), else its link's title or its file's name.</summary>
+    public string DisplayTitle => HasOwnTitle ? Title!.Trim()
+        : IsWeb ? (WTitle ?? WUrl ?? Url ?? "(link)")
+        : System.IO.Path.GetFileName(Path ?? "");
+    /// <summary>A name of its own: set, and not just the link's address.</summary>
+    public bool HasOwnTitle => !string.IsNullOrWhiteSpace(Title) && !(IsWeb && (Title == Url || Title == WUrl));
     public string? LinkUrl => WUrl ?? Url;
     public double EffectiveDuration => Duration > 0 ? Duration : WDuration;
     public string Ext => IsWeb ? "" : System.IO.Path.GetExtension(Path ?? "").TrimStart('.').ToLowerInvariant();

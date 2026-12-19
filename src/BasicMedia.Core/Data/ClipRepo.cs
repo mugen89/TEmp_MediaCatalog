@@ -24,6 +24,9 @@ public sealed record RankFilter(int MinRating = 0, string Watched = "any", strin
 /// <summary>How far the rankings are: clips with a match, clips that can battle, matches played.</summary>
 public sealed record RankStats(int Ranked, int Total, int Matches);
 
+/// <summary>A clip to put into a catalog (<see cref="ClipRepo.AddInOrder"/>): a catalog clip (its id), else a link or a file.</summary>
+public sealed record ClipSource(long ItemId, long? WebItemId = null, string? Path = null);
+
 public sealed class ClipPatch
 {
     public int? Rating { get; set; }
@@ -230,42 +233,98 @@ public sealed class ClipRepo(Db db, AppPaths paths, AssetVault vault)
         {
             var s = c.QueryFirstOrDefault<Clip>("SELECT * FROM items WHERE id=@srcId", new { srcId }, t);
             if (s is null) continue;
-            var newId = c.ExecuteScalar<long>("""
-                INSERT INTO items(catalog_id, position, source_type, path, url, web_item_id, title, rating, note, watched,
-                                  favorite, tags, reactions, progress, duration, elo, elo_matches, added_at)
-                VALUES(@targetCatalogId, @pos, @SourceType, @Path, @Url, @WebItemId, @Title, @Rating, @Note, @Watched,
-                       @Favorite, @Tags, @Reactions, @Progress, @Duration, @Elo, @EloMatches, @now) RETURNING id
-                """, new
-            {
-                targetCatalogId, pos = ++pos, s.SourceType, s.Path, s.Url, s.WebItemId, s.Title, s.Rating, s.Note, s.Watched,
-                s.Favorite, s.Tags, s.Reactions, s.Progress, s.Duration, s.Elo, s.EloMatches, now = Db.Now(),
-            }, t);
-
-            var map = new Dictionary<string, string>();
-            foreach (var sh in c.Query<Screenshot>("SELECT * FROM screenshots WHERE item_id=@srcId ORDER BY t, id", new { srcId }, t))
-            {
-                var newRel = sh.Path;
-                var abs = paths.AssetAbs(sh.Path);
-                if (abs is not null && File.Exists(abs))
-                {
-                    var ext = Path.GetExtension(AssetStore.NameOf(sh.Path, c, t));
-                    var (to, rel) = store.NewFile("screenshots", $"shot-{newId}{(ext.Length > 0 ? ext : ".jpg")}", c, t);
-                    vault.CopyIn(abs, to);
-                    newRel = rel;
-                }
-                map[sh.Path] = newRel;
-                c.Execute("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@newId, @targetCatalogId, @newRel, @T, @now)",
-                    new { newId, targetCatalogId, newRel, sh.T, now = Db.Now() }, t);
-            }
-            string? cover = null;
-            if (s.CoverPath is not null) cover = s.CoverIsShot ? map.GetValueOrDefault(s.CoverPath) : s.CoverPath;
-            if (cover is not null)
-                c.Execute("UPDATE items SET cover_path=@cover, cover_is_shot=@shot WHERE id=@newId", new { cover, shot = s.CoverIsShot, newId }, t);
-            c.Execute("INSERT INTO bookmarks(item_id, t, note, created_at) SELECT @newId, t, note, created_at FROM bookmarks WHERE item_id=@srcId", new { newId, srcId }, t);
+            CopyOne(c, t, store, s, targetCatalogId, ++pos);
             n++;
         }
         c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@targetCatalogId", new { targetCatalogId, now = Db.Now() }, t);
         return n;
+    });
+
+    /// <summary>One clip copied into a catalog at <paramref name="pos"/> with its screenshots (files duplicated), cover and bookmarks. Returns the new id.</summary>
+    private long CopyOne(SqliteConnection c, SqliteTransaction t, AssetStore store, Clip s, long targetCatalogId, long pos)
+    {
+        var srcId = s.Id;
+        var newId = c.ExecuteScalar<long>("""
+            INSERT INTO items(catalog_id, position, source_type, path, url, web_item_id, title, rating, note, watched,
+                              favorite, tags, reactions, progress, duration, elo, elo_matches, added_at)
+            VALUES(@targetCatalogId, @pos, @SourceType, @Path, @Url, @WebItemId, @Title, @Rating, @Note, @Watched,
+                   @Favorite, @Tags, @Reactions, @Progress, @Duration, @Elo, @EloMatches, @now) RETURNING id
+            """, new
+        {
+            targetCatalogId, pos, s.SourceType, s.Path, s.Url, s.WebItemId, s.Title, s.Rating, s.Note, s.Watched,
+            s.Favorite, s.Tags, s.Reactions, s.Progress, s.Duration, s.Elo, s.EloMatches, now = Db.Now(),
+        }, t);
+
+        var map = new Dictionary<string, string>();
+        foreach (var sh in c.Query<Screenshot>("SELECT * FROM screenshots WHERE item_id=@srcId ORDER BY t, id", new { srcId }, t))
+        {
+            var newRel = sh.Path;
+            var abs = paths.AssetAbs(sh.Path);
+            if (abs is not null && File.Exists(abs))
+            {
+                var ext = Path.GetExtension(AssetStore.NameOf(sh.Path, c, t));
+                var (to, rel) = store.NewFile("screenshots", $"shot-{newId}{(ext.Length > 0 ? ext : ".jpg")}", c, t);
+                vault.CopyIn(abs, to);
+                newRel = rel;
+            }
+            map[sh.Path] = newRel;
+            c.Execute("INSERT INTO screenshots(item_id, catalog_id, path, t, created_at) VALUES(@newId, @targetCatalogId, @newRel, @T, @now)",
+                new { newId, targetCatalogId, newRel, sh.T, now = Db.Now() }, t);
+        }
+        string? cover = null;
+        if (s.CoverPath is not null) cover = s.CoverIsShot ? map.GetValueOrDefault(s.CoverPath) : s.CoverPath;
+        if (cover is not null)
+            c.Execute("UPDATE items SET cover_path=@cover, cover_is_shot=@shot WHERE id=@newId", new { cover, shot = s.CoverIsShot, newId }, t);
+        c.Execute("INSERT INTO bookmarks(item_id, t, note, created_at) SELECT @newId, t, note, created_at FROM bookmarks WHERE item_id=@srcId", new { newId, srcId }, t);
+        return newId;
+    }
+
+    /// <summary>What plays a clip: its link, else its file, else its address (a catalog holds each once).</summary>
+    private static string SourceKey(long? webItemId, string? path, string? url) =>
+        webItemId is long w ? $"w:{w}" : !string.IsNullOrEmpty(path) ? $"p:{path.ToUpperInvariant()}" : $"u:{url}";
+
+    /// <summary>
+    /// Puts clips at the end of a catalog in the order given (a saved player queue): a catalog clip is copied with all
+    /// it has (as <see cref="CopyTo"/> does), a link or a file not in a catalog becomes a new clip. A link or a file the
+    /// catalog has already, or that came earlier in the list, is skipped. Returns the new clips' ids, in order.
+    /// </summary>
+    public List<long> AddInOrder(long catalogId, IReadOnlyList<ClipSource> clips) => db.Tx((c, t) =>
+    {
+        var have = c.Query<Clip>("SELECT web_item_id, path, url FROM items WHERE catalog_id=@catalogId", new { catalogId }, t)
+            .Select(x => SourceKey(x.WebItemId, x.Path, x.Url)).ToHashSet(StringComparer.Ordinal);
+        var pos = c.ExecuteScalar<long>("SELECT COALESCE(MAX(position), 0) FROM items WHERE catalog_id=@catalogId", new { catalogId }, t);
+        var store = new AssetStore(db, paths);
+        var now = Db.Now();
+        var added = new List<long>();
+        foreach (var src in clips)
+        {
+            if (src.ItemId > 0)
+            {
+                var s = c.QueryFirstOrDefault<Clip>("SELECT * FROM items WHERE id=@id", new { id = src.ItemId }, t);
+                if (s is null || !have.Add(SourceKey(s.WebItemId, s.Path, s.Url))) continue;
+                added.Add(CopyOne(c, t, store, s, catalogId, ++pos));
+            }
+            else if (src.WebItemId is long wid)
+            {
+                var url = c.ExecuteScalar<string?>("SELECT url FROM web_items WHERE id=@wid", new { wid }, t);
+                if (url is null || !have.Add(SourceKey(wid, null, url))) continue;
+                added.Add(c.ExecuteScalar<long>("""
+                    INSERT INTO items(catalog_id, position, source_type, web_item_id, url, added_at)
+                    VALUES(@catalogId, @pos, 'url', @wid, @url, @now) RETURNING id
+                    """, new { catalogId, pos = ++pos, wid, url, now }, t));
+            }
+            else if (!string.IsNullOrEmpty(src.Path))
+            {
+                var full = Path.GetFullPath(src.Path);
+                if (!have.Add(SourceKey(null, full, null))) continue;
+                added.Add(c.ExecuteScalar<long>("""
+                    INSERT INTO items(catalog_id, position, source_type, path, title, added_at)
+                    VALUES(@catalogId, @pos, 'file', @full, @title, @now) RETURNING id
+                    """, new { catalogId, pos = ++pos, full, title = Path.GetFileName(full), now }, t));
+            }
+        }
+        if (added.Count > 0) c.Execute("UPDATE catalogs SET updated_at=@now WHERE id=@catalogId", new { catalogId, now }, t);
+        return added;
     });
 
     public void Open(long itemId)

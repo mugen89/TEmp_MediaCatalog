@@ -14,6 +14,7 @@ using BasicMedia.Core.Web;
 using BasicMedia.Desktop.Controls;
 using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.ViewModels;
+using BasicMedia.Desktop.Views;
 using Microsoft.Web.WebView2.Core;
 
 namespace BasicMedia.Desktop.Player;
@@ -62,6 +63,23 @@ public partial class PlayerWindow : Window
     // site pages: fill the window with the video
     private string? _focusScript;
     private string? _focusScriptId;
+
+    // the side panel: "queue" or "shots" (the clip's screenshots)
+    private string _tab = Prefs.Pick("player.panel", "queue", "queue", "shots");
+    private bool _painting;
+
+    /// <summary>The player plays a run of clips (Ctrl+click, Add to the queue and Play next put clips into it).</summary>
+    public static bool IsOpen => _instance is { IsVisible: true } w && w._queue.Count > 0;
+
+    /// <summary>
+    /// Puts clips into the playing run: at its end, or right after the clip playing (<paramref name="next"/>, which also
+    /// moves up one already in it). Null when no player plays; else the clips added, how many moved up and the run's length.
+    /// </summary>
+    public static (List<ClipVM> Added, int Moved, int Total)? Enqueue(IReadOnlyList<ClipVM> clips, bool next) =>
+        IsOpen ? _instance!.AddToQueue(clips, next) : null;
+
+    /// <summary>Takes clips out of the playing run (the undo of <see cref="Enqueue"/>); the one playing stays.</summary>
+    public static void Dequeue(IReadOnlyList<ClipVM> clips) => _instance?.RemoveFromQueue(clips);
 
     /// <summary>Play <paramref name="queue"/> from <paramref name="index"/>; <paramref name="at"/> (seconds) starts that clip there, not at its resume point.</summary>
     public static void Play(IReadOnlyList<ClipVM> queue, int index, CatalogVM? owner, double? at = null)
@@ -112,6 +130,9 @@ public partial class PlayerWindow : Window
         SignInWindow.Finished += OnSignInFinished;
         KeyMap.Changed += OnKeysChanged;
         DownloadsVM.Instance.PageSaveEnded += OnPageSaveEnded;
+        ClipActions.Edited += OnClipEdited;
+        Shots.Seek += SeekTo;
+        Shots.Changed += c => _owner?.ClipChanged(c.Id);
         Closed += (_, _) =>
         {
             Cropper.Cancel();
@@ -119,8 +140,22 @@ public partial class PlayerWindow : Window
             SignInWindow.Finished -= OnSignInFinished;
             KeyMap.Changed -= OnKeysChanged;
             DownloadsVM.Instance.PageSaveEnded -= OnPageSaveEnded;
+            ClipActions.Edited -= OnClipEdited;
             _server.Dispose();
         };
+    }
+
+    /// <summary>A clip of the run was renamed or rated elsewhere (a page's menu, the grid): show it.</summary>
+    private void OnClipEdited(ClipVM c)
+    {
+        if (!_queue.Contains(c)) return;
+        if (ReferenceEquals(c, Current))
+        {
+            TitleText.Text = c.Title;
+            Title = $"{c.Title} — BasicMedia";
+            Stars.Value = c.Rating;
+        }
+        if (QueuePanel.IsVisible && QueuePane.IsVisible) FillQueue(scroll: false);
     }
 
     /// <summary>Hidden while a page's download finishes: silent, and off the screen and taskbar.</summary>
@@ -319,10 +354,14 @@ public partial class PlayerWindow : Window
         _note = null;
         _blocked = 0;
         UpdateBlocked();
+        EndRename(save: false);
         TitleText.Text = clip.Title;
         Title = $"{clip.Title} — BasicMedia";
         WatchedBtn.IsChecked = clip.Watched;
         FavBtn.IsChecked = clip.Favorite;
+        var own = ClipActions.CanEdit(clip); // rating, name and screenshots belong to catalog clips
+        Stars.Value = clip.Rating;
+        Stars.Visibility = RenameBtn.Visibility = own ? Visibility.Visible : Visibility.Collapsed;
         PrevBtn.IsEnabled = _index > 0;
         NextBtn.IsEnabled = _index < _queue.Count - 1;
         UpdateQueue(scroll: true);
@@ -757,7 +796,8 @@ public partial class PlayerWindow : Window
                 enc.Save(outMs);
                 var jpeg = outMs.ToArray();
                 await Task.Run(() => App.Lib.Clips.AddScreenshot(clip.Id, jpeg, t));
-                _owner?.ClipChanged(clip.Id);
+                ClipActions.Refresh(clip, _owner); // its count, on the page it came from too
+                if (ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
                 Toast(whole ? "Screenshot saved" : $"Screenshot saved ({r.Width} × {r.Height})");
             }
             catch (Exception e)
@@ -776,6 +816,13 @@ public partial class PlayerWindow : Window
             Web.CoreWebView2.PostWebMessageAsJson("{\"type\":\"resume\"}");
     }
 
+    /// <summary>A note in the player's own page only (the main window says it already).</summary>
+    private void PageToast(string text)
+    {
+        if (_webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin))
+            Web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "toast", text }));
+    }
+
     private void Toast(string text)
     {
         if (_webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin))
@@ -789,7 +836,7 @@ public partial class PlayerWindow : Window
     {
         if (Cropper.IsOpen) return Cropper.HandleKey(key) || key is not (Key.Tab or Key.Space); // the crop step has the keys
         if (key == Key.Escape && _fullscreen) { SetFullscreen(false); return true; }
-        if (QueuePanel.IsVisible && QueueSearch.IsKeyboardFocusWithin && IsTextKey(key, mods)) return false; // typing in the queue's search
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox && IsTextKey(key, mods)) return false; // typing: a search, a name
         var g = KeyMap.Gesture(key, mods);
         if (g is null) return false;
         if (g == KeyMap.Get("pw.fullscreen")) { SetFullscreen(!_fullscreen); return true; }
@@ -798,6 +845,8 @@ public partial class PlayerWindow : Window
         if (g == KeyMap.Get("pw.shot")) { Shot_Click(this, new RoutedEventArgs()); return true; }
         if (g == KeyMap.Get("pw.watched")) { ToggleWatched(); return true; }
         if (g == KeyMap.Get("pw.queue") && _queue.Count > 1) { ToggleQueue(); return true; }
+        if (g == KeyMap.Get("pw.shots") && Current is { Id: > 0 }) { ToggleShots(); return true; }
+        if (g == KeyMap.Get("pw.rename") && !_fullscreen) { BeginRename(); return true; }
         return false;
     }
 
@@ -848,15 +897,34 @@ public partial class PlayerWindow : Window
         public string Number => (Index + 1).ToString(System.Globalization.CultureInfo.CurrentCulture);
     }
 
-    /// <summary>The panel shows when there is more than one clip, unless it was hidden (remembered) or in fullscreen.</summary>
+    /// <summary>
+    /// The side panel shows unless it was hidden (remembered as <c>player.queue</c>) or in fullscreen: the queue for a
+    /// run of two clips or more, the screenshots of a catalog clip (the tab last chosen, <c>player.panel</c>).
+    /// </summary>
     private void UpdateQueue(bool scroll = false)
     {
         var many = _queue.Count > 1;
+        var shotsOk = Current is { Id: > 0 };
         QueueBtn.Visibility = many ? Visibility.Visible : Visibility.Collapsed;
-        var show = many && !_fullscreen && Prefs.Flag("player.queue", true);
-        QueuePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        QueueBtn.IsChecked = show;
-        if (show) FillQueue(scroll);
+        ShotsBtn.Visibility = shotsOk ? Visibility.Visible : Visibility.Collapsed;
+        var tab = _tab == "shots" && shotsOk ? "shots" : "queue";
+        var show = !_fullscreen && Prefs.Flag("player.queue", true) && (tab == "shots" || many);
+        _painting = true;
+        try
+        {
+            QueuePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            QueueBtn.IsChecked = show && tab == "queue";
+            ShotsBtn.IsChecked = show && tab == "shots";
+            QueueTab.IsChecked = tab == "queue";
+            ShotsTab.IsChecked = tab == "shots";
+            ShotsTab.IsEnabled = shotsOk;
+            QueuePane.Visibility = tab == "queue" ? Visibility.Visible : Visibility.Collapsed;
+            Shots.Visibility = tab == "shots" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { _painting = false; }
+        if (!show) return;
+        if (tab == "queue") FillQueue(scroll);
+        else Shots.Clip = Current;
     }
 
     private void FillQueue(bool scroll)
@@ -881,11 +949,30 @@ public partial class PlayerWindow : Window
     private static string QueueSub(ClipVM c, bool several) =>
         string.Join(" · ", new[] { c.StatusText, several ? c.CatalogName : null }.Where(s => !string.IsNullOrEmpty(s)));
 
-    private void ToggleQueue()
+    /// <summary>Shows the panel on <paramref name="tab"/>, or hides it when it shows that tab already.</summary>
+    private void TogglePanel(string tab)
     {
-        Prefs.Set("player.queue", QueuePanel.Visibility != Visibility.Visible);
+        var showing = QueuePanel.Visibility == Visibility.Visible && (tab == "shots" ? Shots.IsVisible : QueuePane.IsVisible);
+        if (showing) Prefs.Set("player.queue", false);
+        else
+        {
+            _tab = tab;
+            Prefs.Set(("player.queue", "true"), ("player.panel", tab));
+        }
         UpdateQueue(scroll: true);
-        if (QueuePanel.Visibility == Visibility.Visible) QueueList.Focus();
+        if (QueuePanel.Visibility != Visibility.Visible) Web.Focus();
+        else if (tab == "queue") QueueList.Focus();
+    }
+
+    private void ToggleQueue() => TogglePanel("queue");
+    private void ToggleShots() => TogglePanel("shots");
+
+    private void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_painting) return;
+        _tab = ReferenceEquals(sender, ShotsTab) ? "shots" : "queue";
+        Prefs.Set("player.panel", _tab);
+        UpdateQueue(scroll: true);
     }
 
     /// <summary>Play the queue's clip at <paramref name="index"/> (the one playing now keeps its place).</summary>
@@ -896,11 +983,243 @@ public partial class PlayerWindow : Window
     }
 
     private void Queue_Click(object sender, RoutedEventArgs e) => ToggleQueue();
+    private void Shots_Click(object sender, RoutedEventArgs e) => ToggleShots();
 
     private void QueueClose_Click(object sender, RoutedEventArgs e)
     {
         Prefs.Set("player.queue", false);
         UpdateQueue();
+        Web.Focus();
+    }
+
+    // ---- changing the run: clips added from the app's pages, moved, taken out -----------------------
+
+    /// <summary>What plays a clip: one clip, link or file is in a run once.</summary>
+    private static string KeyOf(ClipVM c) => c.Id > 0 ? $"i:{c.Id}" : c.Clip.WebItemId is long w ? $"w:{w}" : $"p:{c.Location}";
+
+    private (List<ClipVM> Added, int Moved, int Total) AddToQueue(IReadOnlyList<ClipVM> clips, bool next)
+    {
+        var current = Current;
+        var added = new List<ClipVM>();
+        var moved = 0;
+        var insert = new List<ClipVM>();
+        foreach (var c in clips.DistinctBy(KeyOf))
+        {
+            var at = _queue.FindIndex(x => KeyOf(x) == KeyOf(c));
+            if (at < 0)
+            {
+                added.Add(c);
+                insert.Add(c);
+                continue;
+            }
+            if (!next || at == _index) continue;
+            // Play next: one already in the run moves up to play after the one playing
+            var have = _queue[at];
+            _queue.RemoveAt(at);
+            if (at < _index) _index--;
+            insert.Add(have);
+            moved++;
+        }
+        if (insert.Count > 0)
+        {
+            _queue.InsertRange(next ? _index + 1 : _queue.Count, insert);
+            if (current is not null) _index = _queue.IndexOf(current);
+            QueueChanged();
+            PageToast(next ? (insert.Count == 1 ? $"“{insert[0].Title}” plays next" : $"{insert.Count} clips play next")
+                           : added.Count == 1 ? $"Added “{added[0].Title}” to the queue" : $"Added {added.Count} clips to the queue");
+        }
+        return (added, moved, _queue.Count);
+    }
+
+    private void RemoveFromQueue(IReadOnlyList<ClipVM> clips)
+    {
+        var current = Current;
+        var n = _queue.RemoveAll(c => !ReferenceEquals(c, current) && clips.Contains(c));
+        if (n == 0) return;
+        _index = current is null ? 0 : _queue.IndexOf(current);
+        QueueChanged();
+    }
+
+    private void MoveInQueue(int from, int to)
+    {
+        if (from == to || from < 0 || from >= _queue.Count || to < 0 || to >= _queue.Count) return;
+        var current = Current;
+        var c = _queue[from];
+        _queue.RemoveAt(from);
+        _queue.Insert(to, c);
+        if (current is not null) _index = _queue.IndexOf(current);
+        QueueChanged();
+    }
+
+    /// <summary>After the run changed: Previous / Next, the "3 / 12" line and the panel.</summary>
+    private void QueueChanged()
+    {
+        PrevBtn.IsEnabled = _index > 0;
+        NextBtn.IsEnabled = _index < _queue.Count - 1;
+        UpdateSub();
+        UpdateQueue(scroll: false);
+    }
+
+    private void QueueList_Menu(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as DependencyObject) is not { } src || Views.Behave.FindAncestor<System.Windows.Controls.ListBoxItem>(src) is not { DataContext: QueueItem item } row) return;
+        e.Handled = true;
+        var c = item.Clip;
+        var i = _queue.IndexOf(c);
+        if (i < 0) return;
+        var isCurrent = i == _index;
+        Views.Menus.Show(row,
+        [
+            isCurrent ? null : Views.Menus.Item("Play", Glyph.Play, () => PlayAt(i)),
+            isCurrent || i == _index + 1 ? null : Views.Menus.Item("Play next", Glyph.Next, () => MoveInQueue(i, i < _index ? _index : _index + 1)),
+            i == 0 ? null : Views.Menus.Item("Move up", Glyph.Up, () => MoveInQueue(i, i - 1)),
+            i == _queue.Count - 1 ? null : Views.Menus.Item("Move down", Glyph.Down, () => MoveInQueue(i, i + 1)),
+            Views.Menus.Sep(),
+            ClipActions.CanEdit(c) ? Views.Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(r => (object?)Views.Menus.Check(r == 0 ? "No rating" : new string('★', r), c.Rating == r, () => ClipActions.Rate(c, r, _owner)))) : null,
+            isCurrent && ClipActions.CanEdit(c) ? Views.Menus.Item("Rename…", Glyph.Edit, BeginRename, gesture: KeyText.Of("pw.rename")) : null,
+            isCurrent && ClipActions.CanEdit(c) ? Views.Menus.Item("Screenshots", Glyph.Camera, () => TogglePanel("shots")) : null,
+            Views.Menus.Sep(),
+            isCurrent ? null : Views.Menus.Item("Take it out of the queue", Glyph.Remove, () => RemoveFromQueue([c])),
+        ]);
+    }
+
+    // ---- the queue kept: a new playlist, or added to one ----------------------------------------------
+
+    private long? _saveInto; // the playlist the save box adds to (null: a new one)
+
+    private void SaveQueue_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShellVM.Instance?.Profile is not { } profile) return;
+        var lists = App.Lib.Catalogs.Cards(profile.Id, "playlist").OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (lists.Count == 0) { ShowSaveBox(); return; }
+        Views.Menus.Drop(SaveQueueBtn,
+        [
+            Views.Menus.Item("New playlist…", Glyph.Add, ShowSaveBox),
+            Views.Menus.Sep(),
+            Views.Menus.Sub("Add to a playlist", Glyph.List, lists.Select(p => (object?)Views.Menus.Item(
+                $"{p.Name}  ({p.ItemCount:N0})", null, () => _ = SaveQueueAsync(p.Id, p.Name)))),
+        ]);
+    }
+
+    private void ShowSaveBox()
+    {
+        if (ShellVM.Instance?.Profile is not { } profile) return;
+        var name = $"Queue {DateTime.Now:d MMM yyyy}";
+        for (var n = 2; App.Lib.Catalogs.NameTaken(profile.Id, "playlist", name); n++) name = $"Queue {DateTime.Now:d MMM yyyy} ({n})";
+        _saveInto = null;
+        SaveTitle.Text = $"A new playlist with the {_queue.Count:N0} clips of the queue, in this order";
+        SaveName.Text = name;
+        SaveError.Visibility = Visibility.Collapsed;
+        SaveBox.Visibility = Visibility.Visible;
+        SaveName.Focus();
+        SaveName.SelectAll();
+    }
+
+    private void SaveBoxCancel_Click(object sender, RoutedEventArgs e) => SaveBox.Visibility = Visibility.Collapsed;
+    private void SaveBoxOk_Click(object sender, RoutedEventArgs e) => _ = SaveQueueAsync(_saveInto, SaveName.Text.Trim());
+
+    private void SaveName_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { _ = SaveQueueAsync(_saveInto, SaveName.Text.Trim()); e.Handled = true; }
+        else if (e.Key == Key.Escape) { SaveBox.Visibility = Visibility.Collapsed; QueueList.Focus(); e.Handled = true; }
+    }
+
+    /// <summary>The run's clips, in order, into a new playlist named <paramref name="name"/> or into the playlist <paramref name="into"/>.</summary>
+    private async Task SaveQueueAsync(long? into, string name)
+    {
+        if (ShellVM.Instance is not { Profile: { } profile } shell || _queue.Count == 0) return;
+        var sources = _queue.Select(c => c.Id > 0 ? new ClipSource(c.Id)
+            : c.IsWeb ? new ClipSource(0, c.Clip.WebItemId) : new ClipSource(0, null, c.Clip.Path)).ToList();
+        try
+        {
+            var (id, added) = await Task.Run(() =>
+            {
+                var id = into ?? App.Lib.Catalogs.Create(profile.Id, name, "playlist");
+                return (id, App.Lib.Clips.AddInOrder(id, sources).Count);
+            });
+            SaveBox.Visibility = Visibility.Collapsed;
+            var skipped = sources.Count - added;
+            var text = into is null
+                ? $"Saved the queue as the playlist “{name}” ({LinkActions.Count(added, "clip", "clips")})"
+                : $"Added {LinkActions.Count(added, "clip", "clips")} to “{name}”" + (skipped > 0 ? $" ({skipped:N0} there already)" : "");
+            PageToast(text);
+            shell.Toast(text, "ok", "Open", () =>
+            {
+                shell.Go(new CatalogVM(id));
+                Application.Current.MainWindow?.Activate();
+                return Task.CompletedTask;
+            });
+        }
+        catch (DuplicateNameException ex)
+        {
+            SaveError.Text = ex.Message;
+            SaveError.Visibility = Visibility.Visible;
+            SaveName.Focus();
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            SaveError.Text = $"Could not save the playlist: {ex.Message}";
+            SaveError.Visibility = Visibility.Visible;
+        }
+    }
+
+    // ---- the clip's own: rating, name, screenshots ---------------------------------------------------
+
+    private void Stars_Rated(object sender, RoutedEventArgs e)
+    {
+        if (Current is not { Id: > 0 } c) return;
+        ClipActions.Rate(c, Stars.Value, _owner);
+        Toast(Stars.Value == 0 ? "Rating cleared" : $"Rated {new string('★', Stars.Value)}");
+        Web.Focus();
+    }
+
+    private void Rename_Click(object sender, RoutedEventArgs e) => BeginRename();
+
+    private void BeginRename()
+    {
+        if (Current is not { Id: > 0 } c || _fullscreen) return;
+        TitleEdit.Text = c.Title;
+        TitleArea.Visibility = Visibility.Hidden;
+        TitleEdit.Visibility = Visibility.Visible;
+        TitleEdit.Focus();
+        TitleEdit.SelectAll();
+    }
+
+    private void EndRename(bool save)
+    {
+        if (TitleEdit.Visibility != Visibility.Visible) return;
+        TitleEdit.Visibility = Visibility.Collapsed;
+        TitleArea.Visibility = Visibility.Visible;
+        if (save && Current is { Id: > 0 } c && TitleEdit.Text.Trim() != c.Title)
+        {
+            ClipActions.Rename(c, TitleEdit.Text, _owner);
+            TitleText.Text = c.Title;
+            Title = $"{c.Title} — BasicMedia";
+            Toast(ClipActions.RenamedText(c, TitleEdit.Text));
+            if (QueuePanel.IsVisible && QueuePane.IsVisible) FillQueue(scroll: false);
+        }
+    }
+
+    private void TitleEdit_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Escape)) return;
+        e.Handled = true;
+        EndRename(save: e.Key == Key.Enter);
+        Web.Focus();
+    }
+
+    private void TitleEdit_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => EndRename(save: true);
+
+    /// <summary>Plays the clip from <paramref name="t"/> (a screenshot's moment).</summary>
+    private void SeekTo(double t)
+    {
+        if (_webReady && _ready && Web.CoreWebView2.Source.StartsWith(MediaServer.Origin))
+        {
+            Web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "seek", t }));
+            Web.Focus();
+        }
+        else Toast("A site's page plays on its own: it can't jump to a moment");
     }
 
     private void QueueList_Click(object sender, MouseButtonEventArgs e)
@@ -1069,6 +1388,16 @@ public partial class PlayerWindow : Window
     }
 
     /// <summary>For dev checks: the page's video elements (time, paused, duration, size).</summary>
+    /// <summary>For dev checks: the bar's rating and rename, the side panel, the queue and its save, as the user does them.</summary>
+    internal void DevRate(int v) { Stars.Value = v; Stars_Rated(Stars, new RoutedEventArgs()); }
+    internal void DevRename(string name) { BeginRename(); TitleEdit.Text = name; EndRename(true); }
+    internal string DevTitle => TitleText.Text;
+    internal string DevQueue => string.Join(", ", _queue.Select((c, i) => (i == _index ? "> " : "") + c.Title));
+    internal void DevPanel(string tab) { _tab = tab; Prefs.Set(("player.queue", "true"), ("player.panel", tab)); UpdateQueue(scroll: true); }
+    internal string DevPanelState => $"{(QueuePanel.IsVisible ? "shown" : "hidden")}, tab {(Shots.IsVisible ? "screenshots" : "queue")}, {Shots.Count} screenshots";
+    internal Task DevSaveQueue(string name) => SaveQueueAsync(null, name);
+    internal void DevSeek(double t) => SeekTo(t);
+
     internal async Task<string> DevVideoState() => await Web.CoreWebView2.ExecuteScriptAsync(
         "JSON.stringify([...document.querySelectorAll('video')].map(v => ({t: +v.currentTime.toFixed(1), paused: v.paused, d: +(v.duration || 0).toFixed(1), w: v.videoWidth, h: v.videoHeight})))");
 

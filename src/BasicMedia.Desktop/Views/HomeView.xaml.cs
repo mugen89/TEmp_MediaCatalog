@@ -28,6 +28,7 @@ public partial class HomeView : UserControl
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as HomeVM); };
         Unloaded += (_, _) => Attach(null);
         List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+        SizeChanged += (_, _) => FrozenScroll.MaxHeight = Math.Max(160, ActualHeight * 0.45); // frozen filters never take the page
         // the Read page: Ctrl + wheel zooms the tiles
         PreviewMouseWheel += (_, e) => { if (_vm is { ShowZoom: true } vm && ZoomBar.Wheel(e, vm.Zoom, vm.ZoomMax) is { } z) vm.Zoom = z; };
     }
@@ -43,7 +44,7 @@ public partial class HomeView : UserControl
             _vm.PropertyChanged -= OnVm;
         }
         _vm = vm;
-        if (vm is null) return;
+        if (vm is null) { Frozen.Content = null; return; }
         vm.Tiles.CollectionChanged += OnCollection;
         vm.Groups.CollectionChanged += OnCollection;
         vm.ContinueClips.CollectionChanged += OnCollection;
@@ -60,7 +61,8 @@ public partial class HomeView : UserControl
 
     private void OnVm(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(HomeVM.TileStyle) or nameof(HomeVM.TileSize) or nameof(HomeVM.Zoom) or nameof(HomeVM.Grouped) or nameof(HomeVM.HasFilters))
+        if (e.PropertyName is nameof(HomeVM.TileStyle) or nameof(HomeVM.TileSize) or nameof(HomeVM.Zoom) or nameof(HomeVM.Grouped) or nameof(HomeVM.HasFilters)
+            or nameof(HomeVM.FreezeFilters))
             _rebuild.Run();
     }
 
@@ -73,7 +75,19 @@ public partial class HomeView : UserControl
         _lastWidth = width;
         var avail = width - List.Padding.Left - List.Padding.Right - 14;
 
-        var rows = new List<object> { _filters };
+        // frozen filters sit above the list instead of in it
+        var rows = new List<object>();
+        if (vm.FreezeFilters)
+        {
+            if (!ReferenceEquals(Frozen.Content, _filters)) Frozen.Content = _filters;
+            FrozenBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FrozenBox.Visibility = Visibility.Collapsed;
+            Frozen.Content = null;
+            rows.Add(_filters);
+        }
         if (vm.IsCatalogs && vm.ContinueClips.Count > 0 && !vm.HasFilters) rows.Add(_continue);
         if (vm.IsComics && vm.ContinueChapters.Count > 0 && !vm.HasFilters) rows.Add(_continueRead!);
         if (vm.Tiles.Count == 0)
@@ -154,7 +168,7 @@ public partial class HomeView : UserControl
 
     private void Continue_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ClipVM c }) _vm?.PlayContinue(c);
+        if (sender is FrameworkElement { DataContext: ClipVM c } && !ClipActions.QueueClick(c)) _vm?.PlayContinue(c);
     }
 
     private void Continue_Menu(object sender, MouseButtonEventArgs e)
@@ -164,7 +178,10 @@ public partial class HomeView : UserControl
         Menus.Show(fe,
         [
             Menus.Item("Play", Glyph.Play, () => vm.PlayContinue(c)),
+            .. ClipActions.QueueItems([c]),
             Menus.Item("Open the catalog", Glyph.Forward, () => vm.OpenCatalogOf(c)),
+            Menus.Sep(),
+            .. ClipActions.EditItems(c),
             Menus.Sep(),
             Menus.Item("Remove from Continue watching", Glyph.Close, () => _ = vm.HideContinue([c])),
             Menus.Item("Clear Continue watching", Glyph.Delete, () => _ = vm.HideContinue()),

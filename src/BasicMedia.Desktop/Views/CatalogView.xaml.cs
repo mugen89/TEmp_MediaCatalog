@@ -22,7 +22,7 @@ public partial class CatalogView : UserControl
     private readonly Debouncer _rebuild;
     private readonly HashSet<long> _collapsed = [];
     private CatalogVM? _vm;
-    private PageRow? _header, _gallery, _shots, _toolbar, _seasons, _journal, _comicbar;
+    private PageRow? _header, _cards, _gallery, _shots, _toolbar, _seasons, _journal, _comicbar;
     private double _lastWidth;
 
     public CatalogView()
@@ -34,6 +34,8 @@ public partial class CatalogView : UserControl
         Loaded += (_, _) => { if (_vm is null) Attach(DataContext as CatalogVM); };
         Unloaded += (_, _) => Attach(null);
         List.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - _lastWidth) > 0.5) _rebuild.Run(); };
+        // a frozen top reaches the cover's bottom, but always leaves the clips some room (on a short window it scrolls by itself)
+        SizeChanged += (_, _) => FrozenScroll.MaxHeight = Math.Max(200, ActualHeight - 220);
     }
 
     private void Attach(CatalogVM? vm)
@@ -46,12 +48,13 @@ public partial class CatalogView : UserControl
             _vm.Shots.PropertyChanged -= OnShots;
         }
         _vm = vm;
-        if (vm is null) return;
+        if (vm is null) { Frozen.Content = null; return; }
         vm.Groups.CollectionChanged += OnCollection;
         vm.Chapters.CollectionChanged += OnCollection;
         vm.PropertyChanged += OnVm;
         vm.Shots.PropertyChanged += OnShots;
         _header = new PageRow(vm, "header");
+        _cards = new PageRow(vm, "cards");
         _gallery = new PageRow(vm, "gallery");
         _shots = new PageRow(vm, "shots");
         _toolbar = new PageRow(vm, "toolbar");
@@ -76,6 +79,45 @@ public partial class CatalogView : UserControl
         if (e.PropertyName is nameof(CatalogVM.PageStyle) or nameof(CatalogVM.ClipView) or nameof(CatalogVM.ClipSize)
             or nameof(CatalogVM.Season) or nameof(CatalogVM.Catalog) or nameof(CatalogVM.ChapterView) or nameof(CatalogVM.ChapterSize))
             _rebuild.Run();
+        else if (e.PropertyName == nameof(CatalogVM.FreezeTop)) Refreeze();
+    }
+
+    /// <summary>
+    /// The top goes into (or out of) the frozen box. The list's place is kept: what was at the top of the view stays
+    /// there, the header's height taken off (or put back).
+    /// </summary>
+    private void Refreeze()
+    {
+        if (_vm is not { } vm) return;
+        var sv = Behave.FindScroll(List);
+        var offset = sv?.VerticalOffset ?? 0;
+        var header = vm.FreezeTop
+            ? (List.ItemContainerGenerator.ContainerFromItem(_header!) as FrameworkElement)?.ActualHeight ?? 0
+            : FrozenBox.ActualHeight;
+        Rebuild();
+        if (sv is null || offset <= 0) return;
+        var to = vm.FreezeTop ? Math.Max(0, offset - header) : offset + header;
+        Dispatcher.BeginInvoke(() => sv.ScrollToVerticalOffset(to), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>The wheel over the frozen top scrolls the page, unless the top is taller than its box and has more to show.</summary>
+    private void Frozen_Wheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || Keyboard.Modifiers != ModifierKeys.None) return;
+        var canOwn = FrozenScroll.ScrollableHeight > 0
+            && (e.Delta < 0 ? FrozenScroll.VerticalOffset < FrozenScroll.ScrollableHeight : FrozenScroll.VerticalOffset > 0);
+        if (canOwn || IsInsideScroller(e.OriginalSource as DependencyObject)) return;
+        if (Behave.FindScroll(List) is not { } sv) return;
+        e.Handled = true;
+        sv.ScrollToVerticalOffset(sv.VerticalOffset - e.Delta);
+    }
+
+    /// <summary>A box inside the top that scrolls by itself (a long list in the About) keeps its wheel.</summary>
+    private bool IsInsideScroller(DependencyObject? d)
+    {
+        for (; d is not null && !ReferenceEquals(d, FrozenScroll); d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is ScrollViewer { ScrollableHeight: > 0 }) return true;
+        return false;
     }
 
     private static long KeyOf(SectionGroup g) => g.Id ?? -1;
@@ -91,7 +133,21 @@ public partial class CatalogView : UserControl
         foreach (var g in vm.Groups) g.Expanded = !_collapsed.Contains(KeyOf(g));
 
         // General pages show the gallery right under the header; series and course pages get to their episodes first.
-        var rows = new List<object> { _header };
+        // A frozen header sits above the list instead of in it.
+        var rows = new List<object>();
+        if (vm.FreezeTop)
+        {
+            if (!ReferenceEquals(Frozen.Content, _header)) Frozen.Content = _header;
+            FrozenBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FrozenBox.Visibility = Visibility.Collapsed;
+            Frozen.Content = null;
+            rows.Add(_header);
+        }
+        // frozen, the top ends at the cover's bottom: the cards under the About (spotlight, up next…) scroll, first
+        if (vm.FreezeTop && !vm.IsPlaylist) rows.Add(_cards!);
         if (vm.IsComic)
         {
             // a comic: its chapters, then its pictures and notes
@@ -561,6 +617,8 @@ public partial class CatalogView : UserControl
     private void Clip_Click(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: ClipVM c } || _vm is not { } vm) return;
+        // Ctrl+click: into the playing queue while the player plays (picking is Select's then), else it picks as before
+        if (!vm.SelectMode && ClipActions.QueueClick(c)) return;
         if (vm.SelectMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
             c.IsSelected = !c.IsSelected;
@@ -600,6 +658,8 @@ public partial class CatalogView : UserControl
         Menus.Show(fe,
         [
             Menus.Item("Play", Glyph.Play, () => vm.Play(c)),
+            many ? Menus.Item($"Play the {targets.Count} selected", Glyph.Play, vm.PlaySelected) : null,
+            .. ClipActions.QueueItems(vm.VisibleOrder().Where(targets.Contains).ToList()),
             Menus.Sep(),
             many
                 ? Menus.Item($"Mark {targets.Count} as watched", Glyph.Check, () => vm.Bulk(targets, new ClipPatch { Watched = true, Progress = 0 }))
@@ -608,6 +668,8 @@ public partial class CatalogView : UserControl
             many ? null : Menus.Sub("Rating", Glyph.Star, Enumerable.Range(0, 6).Select(i => (object?)Menus.Check(i == 0 ? "No rating" : new string('★', i), c.Rating == i, () => vm.Rate(c, i)))),
             Menus.Sep(),
             many ? null : Menus.Item("Edit…", Glyph.Edit, () => _ = vm.EditClip(c)),
+            many ? null : Menus.Item("Rename…", Glyph.Edit, () => _ = ClipActions.RenameAsync(c, vm)),
+            Menus.Item(many ? $"Tags of {targets.Count} clips…" : "Add tags…", Glyph.Tag, () => _ = vm.TagClips(targets)),
             many ? null : Menus.Item(c.ShotCount > 0 ? $"Screenshots ({c.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(c, vm)),
             vm.SectionList.Count == 0 ? null : Menus.Sub($"Move to {sectionWord}", Glyph.Section,
             [
@@ -668,6 +730,78 @@ public partial class CatalogView : UserControl
     private List<ClipVM> Selection() => _vm?.SelectedClips() ?? [];
 
     private void BulkTogether_Click(object sender, RoutedEventArgs e) => _vm?.PlaySelectedTogether();
+
+    /// <summary>The selection bar's Play: the selected clips as a new run, or into the playing queue.</summary>
+    private void BulkPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || _vm is not { } vm) return;
+        var sel = vm.VisibleOrder().Where(c => c.IsSelected).ToList();
+        if (sel.Count == 0) return;
+        if (!PlayerWindow.IsOpen) { vm.PlaySelected(); return; }
+        Menus.Drop(fe,
+        [
+            Menus.Item($"Play {(sel.Count == 1 ? "it" : $"the {sel.Count}")} now", Glyph.Play, vm.PlaySelected),
+            .. ClipActions.QueueItems(sel),
+        ]);
+    }
+
+    /// <summary>The selection bar's Tags: add tags to every selected clip, or take off one they carry.</summary>
+    private void BulkTags_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || _vm is not { } vm) return;
+        var sel = Selection();
+        if (sel.Count == 0) return;
+        var carried = sel.SelectMany(c => c.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase).ToList();
+        Menus.Drop(fe,
+        [
+            Menus.Item("Add tags…", Glyph.Tag, () => _ = vm.TagClips(sel)),
+            carried.Count == 0 ? null : Menus.Sub("Take a tag off", Glyph.Remove,
+                carried.Select(g => (object?)Menus.Item(g.Count() == sel.Count ? g.Key : $"{g.Key}  ({g.Count()} of {sel.Count})", null, () => vm.UntagClips(sel, g.Key)))),
+        ]);
+    }
+
+    /// <summary>The catalog's Tags box: a tag added or taken off.</summary>
+    private void CatalogTags_Changed(object sender, RoutedEventArgs e) => _vm?.SaveTags();
+
+    /// <summary>A tag's name in the catalog's Tags box: every catalog with that tag.</summary>
+    private void CatalogTag_Click(object sender, TagBox.TagClickedEventArgs e)
+    {
+        e.Handled = true;
+        if (_vm is not { } vm) return;
+        var home = new HomeVM(vm.IsPlaylist ? "playlist" : vm.IsComic ? CatalogKinds.Comic : "catalog");
+        home.ShowTag(e.Name);
+        ShellVM.Instance.Go(home);
+    }
+
+    /// <summary>A tag on a clip: only the clips with it (again: all), and the toolbar with its tag chips comes into view.</summary>
+    private void ClipTag_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: string tag } || _vm is not { } vm) return;
+        e.Handled = true;
+        var shown = vm.ShowTag(tag);
+        ShowToolbar();
+        if (shown == 0) ShellVM.Instance.Toast("Every clip again");
+        else ShellVM.Instance.Toast($"Only the clips tagged “{tag}” ({shown})", "info", "Show all", () => { vm.ClearTagFilter(); return Task.CompletedTask; });
+    }
+
+    /// <summary>Scrolls up to the clips' toolbar when it's above the view (its row may not exist yet: the top first, then the row).</summary>
+    private void ShowToolbar()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var i = _toolbar is null ? -1 : _rows.IndexOf(_toolbar);
+            if (i < 0 || Behave.FindScroll(List) is not { } sv) return;
+            if (List.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement row)
+            {
+                var top = row.TransformToAncestor(sv).Transform(new Point(0, 0)).Y;
+                if (top < 0) sv.ScrollToVerticalOffset(sv.VerticalOffset + top);
+                return;
+            }
+            sv.ScrollToTop();
+            Dispatcher.BeginInvoke(() => (List.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement)?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
     private void BulkWatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = true, Progress = 0 });
     private void BulkUnwatched_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Watched = false });
     private void BulkFavorite_Click(object sender, RoutedEventArgs e) => _vm?.Bulk(Selection(), new ClipPatch { Favorite = true });

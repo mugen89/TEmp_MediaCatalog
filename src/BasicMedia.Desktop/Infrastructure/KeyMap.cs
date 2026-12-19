@@ -77,6 +77,8 @@ public static class KeyMap
         new("pw.shot", PlayerWin, "Screenshot", "Ctrl+S"),
         new("pw.watched", PlayerWin, "Mark watched / unwatched", "Ctrl+D"),
         new("pw.queue", PlayerWin, "Show or hide the queue", "Ctrl+L"),
+        new("pw.shots", PlayerWin, "Show or hide the clip's screenshots", "Ctrl+J"),
+        new("pw.rename", PlayerWin, "Rename the clip", "F2"),
 
         new("toggle", PlayerPage, "Play / pause", " ", KeyKind.Player),
         new("toggle2", PlayerPage, "Play / pause (second key)", "k", KeyKind.Player),

@@ -4,6 +4,7 @@ using System.Windows.Media;
 using BasicMedia.Core.Data;
 using BasicMedia.Core.Models;
 using BasicMedia.Core.Web;
+using BasicMedia.Desktop.Controls;
 using BasicMedia.Desktop.Infrastructure;
 using BasicMedia.Desktop.Player;
 using BasicMedia.Desktop.Theming;
@@ -46,6 +47,13 @@ public sealed partial class CatalogVM : PageVM
     [ObservableProperty] private bool _shotsOpen = Prefs.Flag("catalog.shots.open", false);
     partial void OnGalleryOpenChanged(bool value) => Prefs.Set("catalog.gallery.open", value);
     partial void OnShotsOpenChanged(bool value) => Prefs.Set("catalog.shots.open", value);
+
+    /// <summary>The top of the page (backdrop, title, cover and About) stays put while the rest scrolls under it (one choice for every catalog).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreezeTip))] private bool _freezeTop = Prefs.Flag("catalog.freeze", false);
+    partial void OnFreezeTopChanged(bool value) => Prefs.Set("catalog.freeze", value);
+    public string FreezeTip => FreezeTop
+        ? "Frozen: the top of the page stays while the clips scroll. Click to let it scroll away"
+        : "Freeze the top: the title, cover and About stay while the clips scroll under them";
 
     [RelayCommand]
     private void ToggleGallery() => GalleryOpen = !GalleryOpen;
@@ -205,8 +213,15 @@ public sealed partial class CatalogVM : PageVM
     public ObservableCollection<GalleryImage> Gallery { get; } = [];
     public ObservableCollection<JournalEntry> Journal { get; } = [];
     [ObservableProperty] private string _journalText = "";
-    [ObservableProperty] private string _newTag = "";
     [ObservableProperty] private string _newSection = "";
+
+    /// <summary>The profile's tags, the most used first: what the tag boxes suggest.</summary>
+    [ObservableProperty] private IReadOnlyList<TagUse> _tagSuggestions = [];
+    /// <summary>The clips' tags as filter chips over the clips (each with how many clips carry it).</summary>
+    public ObservableCollection<ChipVM> ClipTagChips { get; } = [];
+    private readonly HashSet<string> _tagFilter = new(StringComparer.OrdinalIgnoreCase);
+    public bool HasClipTags => ClipTagChips.Count > 0;
+    public bool HasTagFilter => _tagFilter.Count > 0;
 
     public override async Task ActivateAsync()
     {
@@ -222,7 +237,8 @@ public sealed partial class CatalogVM : PageVM
             var shots = Lib.Clips.CatalogScreenshots(id).GroupBy(s => s.ItemId)
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.OrderBy(s => s.T).Select(s => s.Path).ToList());
             return (cat, clips, missing, Lib.Catalogs.Sections(id), Lib.Catalogs.Gallery(id), Lib.Catalogs.Journal(id),
-                Lib.Catalogs.TagsOf(id), Lib.Categories.ForProfile(cat.ProfileId), Lib.Catalogs.EffectivePageStyle(id), shots);
+                Lib.Catalogs.TagsOf(id), Lib.Categories.ForProfile(cat.ProfileId), Lib.Catalogs.EffectivePageStyle(id), shots,
+                Lib.Catalogs.TagUse(cat.ProfileId));
         });
         if (data.cat is null) { Shell.Toast("This catalog no longer exists.", "error"); Shell.BackCommand.Execute(null); return; }
 
@@ -242,6 +258,7 @@ public sealed partial class CatalogVM : PageVM
 
         Tags.Clear();
         foreach (var t in data.Item7) Tags.Add(t);
+        TagSuggestions = data.Item11;
         Gallery.Clear();
         foreach (var g in data.Item5) Gallery.Add(g);
         Journal.Clear();
@@ -260,6 +277,7 @@ public sealed partial class CatalogVM : PageVM
 
         _sections = data.Item4;
         _all = data.clips.Select(c => new ClipVM(c) { IsMissing = data.missing.Contains(c.Id), ShotPaths = data.shots.GetValueOrDefault(c.Id) ?? [] }).ToList();
+        BuildTagChips();
         _loading = false;
         Rebuild();
         PickSpotlight(keep: true);
@@ -442,6 +460,7 @@ public sealed partial class CatalogVM : PageVM
         var s = ClipSearch.Trim();
         bool Visible(ClipVM c) =>
             (!HideWatched || !c.Watched) &&
+            (_tagFilter.Count == 0 || _tagFilter.All(t => c.Tags.Contains(t, StringComparer.OrdinalIgnoreCase))) &&
             (s.Length == 0 || c.Title.Contains(s, StringComparison.CurrentCultureIgnoreCase) || (c.Note?.Contains(s, StringComparison.CurrentCultureIgnoreCase) ?? false)
                            || c.Tags.Any(t => t.Contains(s, StringComparison.CurrentCultureIgnoreCase)));
 
@@ -523,7 +542,7 @@ public sealed partial class CatalogVM : PageVM
 
     public void UpdateSelection() => SelectedCount = _all.Count(c => c.IsSelected);
     private List<ClipVM> Selected() => _all.Where(c => c.IsSelected).ToList();
-    private List<ClipVM> VisibleOrder() => IsSeries && Season is not null ? Season.Clips.ToList() : FlatClips.ToList();
+    public List<ClipVM> VisibleOrder() => IsSeries && Season is not null ? Season.Clips.ToList() : FlatClips.ToList();
 
     // ---- spotlight ----------------------------------------------------------------------------
 
@@ -592,6 +611,13 @@ public sealed partial class CatalogVM : PageVM
     /// <summary>Several clips at once (what the page shows), side by side.</summary>
     [RelayCommand]
     private void PlayTogether() => GridWindow.Open(VisibleOrder(), this);
+
+    /// <summary>The selected clips, in the page's order, as a new run in the player.</summary>
+    public void PlaySelected()
+    {
+        var picked = Selected();
+        if (picked.Count > 0) PlayerWindow.Play(VisibleOrder().Where(picked.Contains).ToList() is { Count: > 0 } q ? q : picked, 0, this);
+    }
 
     /// <summary>The selected clips at once, side by side (one selected: it comes first, then the page's other clips).</summary>
     public void PlaySelectedTogether()
@@ -703,21 +729,129 @@ public sealed partial class CatalogVM : PageVM
         ShowHeroTitle = o.ShowTitle;
     }
 
-    [RelayCommand]
-    private void AddTag()
+    // ---- tags: the catalog's own, and its clips' --------------------------------------------------------
+
+    /// <summary>The catalog's tags as its Tags box left them.</summary>
+    public void SaveTags()
     {
-        var t = NewTag.Trim().ToLowerInvariant();
-        if (t.Length == 0 || Tags.Contains(t, StringComparer.OrdinalIgnoreCase)) { NewTag = ""; return; }
-        Tags.Add(t);
         Lib.Catalogs.SetTags(Id, Tags);
-        NewTag = "";
+        _ = RefreshTagSuggestions();
+    }
+
+    private async Task RefreshTagSuggestions()
+    {
+        if (Catalog?.ProfileId is not long pid) return;
+        TagSuggestions = await Task.Run(() => Lib.Catalogs.TagUse(pid));
+    }
+
+    /// <summary>The filter chips: every tag of the catalog's clips, the most used first. A filter on a tag no clip has any more goes.</summary>
+    private void BuildTagChips()
+    {
+        var counts = _all.SelectMany(c => c.Tags.Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Name: g.First(), Count: g.Count()))
+            .OrderByDescending(x => x.Count).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        _tagFilter.RemoveWhere(t => !counts.Any(x => x.Name.Equals(t, StringComparison.OrdinalIgnoreCase)));
+        ClipTagChips.Clear();
+        foreach (var (name, count) in counts) ClipTagChips.Add(new ChipVM { Label = name, Count = count, IsChecked = _tagFilter.Contains(name) });
+        OnPropertyChanged(nameof(HasClipTags));
+        OnPropertyChanged(nameof(HasTagFilter));
     }
 
     [RelayCommand]
-    private void RemoveTag(string tag)
+    private void ToggleClipTag(ChipVM chip)
     {
-        Tags.Remove(tag);
-        Lib.Catalogs.SetTags(Id, Tags);
+        if (!_tagFilter.Remove(chip.Label)) _tagFilter.Add(chip.Label);
+        chip.IsChecked = _tagFilter.Contains(chip.Label);
+        OnPropertyChanged(nameof(HasTagFilter));
+        Rebuild();
+    }
+
+    [RelayCommand]
+    public void ClearTagFilter()
+    {
+        _tagFilter.Clear();
+        foreach (var c in ClipTagChips) c.IsChecked = false;
+        OnPropertyChanged(nameof(HasTagFilter));
+        Rebuild();
+    }
+
+    /// <summary>A tag clicked on a clip: only the clips with it; clicked again while it's the only one, all of them. How many show (0: all again).</summary>
+    public int ShowTag(string tag)
+    {
+        var only = _tagFilter.Count == 1 && _tagFilter.Contains(tag);
+        _tagFilter.Clear();
+        if (!only) _tagFilter.Add(tag);
+        foreach (var c in ClipTagChips) c.IsChecked = _tagFilter.Contains(c.Label);
+        OnPropertyChanged(nameof(HasTagFilter));
+        Rebuild();
+        return only ? 0 : FlatClips.Count;
+    }
+
+    /// <summary>The clips' tags were changed: their chips, the filter and the suggestions follow.</summary>
+    private void TagsChanged()
+    {
+        BuildTagChips();
+        Rebuild();
+        _ = RefreshTagSuggestions();
+    }
+
+    /// <summary>Tags added to every clip given (asked for in a dialog), with an Undo.</summary>
+    public async Task TagClips(IReadOnlyCollection<ClipVM> clips)
+    {
+        if (clips.Count == 0) return;
+        var box = new TagBox { Suggestions = TagSuggestions, AlwaysSuggest = true, MaxSuggestions = 16, Placeholder = "Type a tag, or pick one below" };
+        box.Loaded += (_, _) => box.FocusInput();
+        var f = new Form();
+        f.Add(null, box);
+        f.Note("Enter or a comma adds a tag to the list; Add puts them all on the clips. Tags the clips have already stay.");
+        var what = clips.Count == 1 ? $"“{clips.First().Title}”" : $"{clips.Count} clips";
+        if (!await Dialogs.Show($"Tag {what}", f.Panel, "Add", width: 520)) return;
+        var add = box.Value();
+        if (add.Count == 0) return;
+        var before = clips.ToDictionary(c => c.Id, c => c.Tags.ToList());
+        var changed = 0;
+        foreach (var c in clips)
+        {
+            var next = c.Tags.Concat(add.Where(t => !c.Tags.Contains(t, StringComparer.OrdinalIgnoreCase))).ToList();
+            if (next.Count == c.Tags.Count) continue;
+            Lib.Clips.Patch(c.Id, new ClipPatch { Tags = next });
+            if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+            changed++;
+        }
+        TagsChanged();
+        var tagsText = string.Join(", ", add.Select(t => $"“{t}”"));
+        if (changed == 0) { Shell.Toast($"Every clip had {tagsText} already"); return; }
+        Shell.Toast($"Tagged {(changed == 1 ? "1 clip" : $"{changed} clips")} {tagsText}", "ok", "Undo", () => { RestoreTags(clips, before); return Task.CompletedTask; });
+    }
+
+    /// <summary>A tag taken off every clip given, with an Undo.</summary>
+    public void UntagClips(IReadOnlyCollection<ClipVM> clips, string tag)
+    {
+        var before = clips.ToDictionary(c => c.Id, c => c.Tags.ToList());
+        var changed = 0;
+        foreach (var c in clips)
+        {
+            var next = c.Tags.Where(t => !t.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (next.Count == c.Tags.Count) continue;
+            Lib.Clips.Patch(c.Id, new ClipPatch { Tags = next });
+            if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+            changed++;
+        }
+        TagsChanged();
+        if (changed > 0)
+            Shell.Toast($"“{tag}” taken off {(changed == 1 ? "1 clip" : $"{changed} clips")}", "ok", "Undo", () => { RestoreTags(clips, before); return Task.CompletedTask; });
+    }
+
+    private void RestoreTags(IReadOnlyCollection<ClipVM> clips, Dictionary<long, List<string>> before)
+    {
+        foreach (var c in clips)
+        {
+            if (!before.TryGetValue(c.Id, out var tags)) continue;
+            Lib.Clips.Patch(c.Id, new ClipPatch { Tags = tags });
+            if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
+        }
+        TagsChanged();
     }
 
     public void SetCover(string? rel)
@@ -964,7 +1098,8 @@ public sealed partial class CatalogVM : PageVM
         var f = new Form();
         var title = f.Text("Title", c.Title);
         var note = f.Text("Note", c.Note, multiline: true);
-        var tags = f.Text("Tags", string.Join(", ", c.Tags), "comma separated");
+        var tagBox = new TagBox { Tags = c.Tags.ToList(), Suggestions = TagSuggestions, AlwaysSuggest = true, MaxSuggestions = 14 };
+        f.Add("Tags", tagBox, "Type a tag and press Enter (or a comma); a click on one below adds it. × takes one off.");
         Func<string?>? section = null;
         if (_sections.Count > 0)
             section = f.Combo(IsSeries ? "Season" : IsCourse ? "Module" : "Section",
@@ -977,12 +1112,12 @@ public sealed partial class CatalogVM : PageVM
         var patch = new ClipPatch
         {
             Title = title(), Note = note(), Rating = int.Parse(rating()), Watched = watched(), Favorite = fav(),
-            Tags = tags().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            Tags = tagBox.Value(),
         };
         if (section is not null) { patch.SetSection = true; patch.SectionId = long.TryParse(section(), out var sid) ? sid : null; }
         Lib.Clips.Patch(c.Id, patch);
         if (Lib.Clips.Get(c.Id) is { } fresh) c.Reload(fresh);
-        Rebuild();
+        TagsChanged();
     }
 
     public void MoveToSection(IReadOnlyCollection<ClipVM> clips, long? sectionId)

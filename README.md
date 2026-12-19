@@ -47,21 +47,38 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   volume, next, screenshot…).
 - **Catalog filters** on Home: category, tags, favorites, rating, and how many clips or gallery images a catalog has
   (none, 1–4, 5–9, 10–24, 25–49, 50 or more). Sort by most or fewest items or images too.
+- **Tags.** Type a tag and press Enter (or a comma) to add it; × or Backspace takes one off. Tags you used before are
+  suggested as you type, most used first, and a tag you type takes the spelling you used before. Catalogs and clips
+  both have tags. On a catalog page a clip's tags show under its name, and the row above the clips lists them all:
+  click one to show only the clips that have it (pick several to show the clips that have all of them). Select clips ›
+  **Tags** adds tags to them all or takes one off, with Undo. Click a catalog's tag to see every catalog that has it.
+- **Pin the top of a page.** The pin button next to a catalog's title keeps the top of the page (backdrop, title,
+  cover, About and details) in place, down to the cover's bottom, while the clips scroll under it. On the Catalogs,
+  Playlists and Read pages it keeps the filters in place. The app remembers your choice.
+- **Rename a clip** wherever it is: its menu › **Rename…** or **Edit…**, the player's pencil (F2), or a Play together
+  tile (double-click its name). A link clip keeps the name you give it. An empty name goes back to the link's title or
+  the file's name.
 - **Continue watching** on Home: clips you are partway through. **Clear** empties the strip, and right-click takes one
   clip off; resume positions are kept, and playing a clip again brings it back.
 - **Files stay where they are.** A clip is a shortcut to its file. **Delete the file from disk…** (on a clip, a Dump
   file or a Folders file) sends the original to the Recycle Bin and removes every clip that played it.
 - **Play together.** 2, 3, 4, 6 or 9 clips at once in one window, laid out to fill it. Only the tile you choose is
   heard (1–9, or its number badge); Space plays or pauses them all, F goes fullscreen. Each tile has its own rating,
-  favorite, watched mark, screenshot, **Another clip here…**, next clip and **Open in the player**; the clips panel
-  shows the list with a search. Loop on: a clip starts over when it ends; off: the next clip from the list takes its
+  favorite, watched mark, screenshot, rename (the pencil, or double-click the name), its screenshots beside the tiles
+  (click one to play that tile from there), **Another clip here…**, next clip and **Open in the player**; the clips
+  panel shows the list with a search. Loop on: a clip starts over when it ends; off: the next clip from the list takes its
   tile. Start it from a catalog (**Together**, or the selection bar's **Play together**), the Dump, a tournament
   match or the rankings battle (**Side by side**). Resume points and watched marks stay as they are unless you change
   them there.
 - **The player's queue.** When the player has several clips to play (a catalog, a section, a shuffle, a selection),
   the list button in its bar (Ctrl+L) shows them beside the video, like a media player's playlist: the one playing is
   marked, a click plays another, and the search box finds one by title. It stays out of fullscreen, and the app
-  remembers if you hide it.
+  remembers if you hide it. While the player plays, Ctrl+click a clip (on a catalog page, in Continue watching, the
+  rankings or a tournament) to add it to the queue, or right-click › **Play next** / **Add to the queue** (the
+  selection bar's **Play** does both for several); each comes with Undo. Right-click a clip in the queue to move it or
+  take it out. **Save as a playlist** keeps the queue, in its order, as a new playlist or adds it to one.
+- **Edit while it plays.** The player's bar rates the clip, renames it (F2) and shows its screenshots beside the video
+  (Ctrl+J): click one to play from that moment, right-click to make it the cover, save a copy or delete it.
 - **Gallery.** Every catalog's images and the pictures not in a catalog yet, in justified rows: shuffle (spread out
   so no catalog fills the screen), newest, oldest, by name or by catalog, a category filter and ten zoom steps (the
   zoom bar, Ctrl + mouse wheel or Ctrl + plus / minus; Ctrl + 0 resets). Click a picture to view it full-window with
@@ -100,8 +117,12 @@ It is the desktop successor of the BasicMedia web app (Docker), and imports that
   clip's picture on a catalog page and it runs through the clip's screenshots in time order, like a short preview.
 - **Rankings.** ELO battles between your clips: 2, 4, 6 or 8 clips from different catalogs, the least-played first so
   the standings settle. Pick the best and it beats every other clip shown. Filter by rating, watched and cover; click a
-  picture to watch the clip first; keys 1–8 pick and Space skips. **Random** is the same screen with clips drawn at
-  random: picks change no score, and they wait in a list to play afterwards. **Standings** lists the ranked clips, best
+  picture to watch the clip first; keys 1–8 pick and Space skips. **In the cards** plays the clips right in their
+  cards instead of the player, several at once: click a picture to start it, or **Play them all here**. The clip
+  started last is heard (each card's sound button switches), and each card's bar takes a screenshot or opens the
+  player at that moment. Right-click a card to rate it, rename it, see its screenshots or add it to the queue.
+  **Random** is the same screen with clips drawn at random: picks change no score, and they wait in a list to play
+  afterwards. **Standings** lists the ranked clips, best
   first. A catalog's menu › **Rank the clips…** battles that catalog's clips alone; catalogs marked "Exclude from
   rankings" stay out of All catalogs.
 - **Tournaments.** Bracket tournaments between your clips, a ranking of their own apart from ELO. A random draw of 8 to
@@ -283,7 +304,7 @@ Requirements: Windows and the .NET 9 SDK.
 
 ```powershell
 dotnet build BasicMediaDesktop.sln
-src\BasicMedia.Desktop\bin\Debug\net9.0-windows\BasicMedia.exe --data "$env:TEMP\bm-demo" --seed-demo
+src\BasicMedia.Desktop\bin\Debug\net9.0-windows10.0.17763.0\BasicMedia.exe --data "$env:TEMP\bm-demo" --seed-demo
 ```
 
 `--seed-demo` fills an empty library with made-up profiles, catalogs and images. Debug builds never install updates.

@@ -25,6 +25,15 @@
   #bar button:hover { background: #374151; }
   #bar button.x { background: transparent; border: 0; padding: 4px 8px; }
   audio-art { display: none; }
+  /* small views (a clip playing in its card): tighter messages and bar */
+  @media (max-width: 520px) {
+    .msg { padding: 10px 12px; line-height: 1.35; font-size: 12.5px; }
+    .msg b { font-size: 14px; margin-bottom: 4px; }
+    .msg button { margin: 8px 3px 0; padding: 5px 10px; }
+    #bar { top: 6px; padding: 5px 5px 5px 10px; gap: 5px; font-size: 12px; max-width: calc(100% - 16px); }
+    #bar button { padding: 4px 8px; }
+    #toast { top: 8px; padding: 5px 10px; font-size: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -54,6 +63,7 @@
     d.querySelector('b').textContent = title;
     d.querySelector('span').textContent = text;
     for (const [label, type] of buttons || []) {
+      if (type === 'next' && cfg && cfg.inline) continue; // a clip in its card has no run to go on with
       const b = document.createElement('button');
       b.textContent = label;
       b.onclick = () => post({ type });
@@ -97,6 +107,7 @@
     video.addEventListener('seeked', () => sendTime(true));
     video.addEventListener('ended', () => { sendTime(true); post({ type: 'ended' }); });
     video.addEventListener('volumechange', () => {
+      if (c.inline) return; // a clip in its card leaves the player's volume as it is
       localStorage.setItem('bm.volume', String(video.volume));
       localStorage.setItem('bm.muted', video.muted ? '1' : '0');
     });
@@ -114,7 +125,7 @@
       video = null;
     });
     stage.appendChild(video);
-    video.focus();
+    if (!c.inline) video.focus(); // in a card, the keys stay with the page around it until the video is clicked
   }
 
   // A bar over the top of the player with a short text and buttons (each posts its type to the app).
@@ -280,6 +291,9 @@
       [['Open on YouTube', 'page'], ['Sign in to YouTube', 'signin'], ['Open in the browser', 'external'], ['Next', 'next']]);
   }
 
+  // Where the clip is now (seconds), for the app (open a clip playing in its card in the player, at that moment).
+  window.__bmNow = () => video ? video.currentTime : yt ? yt.t : 0;
+
   // For the app's dev screenshots (--dev-shot): what the YouTube bridge knows.
   window.__bmEmbed = () => yt && { ready: yt.ready, played: yt.sawPlay, state: yt.state, t: +yt.t.toFixed(1), d: +yt.d.toFixed(1), errored: yt.errored };
 
@@ -354,6 +368,11 @@
     const k = e.key.toLowerCase();
     if (k === 'escape') { post({ type: 'escape' }); return; }
     const a = actionOf[k];
+    if (cfg && cfg.inline) {
+      // a clip in its card: 1-9 belong to the page around it (they pick a clip there); there is no run to step through
+      if (k.length === 1 && k >= '1' && k <= '9') { post({ type: 'key', key: k }); e.preventDefault(); return; }
+      if (a === 'next' || a === 'prev') return;
+    }
     if (a === 'next') { post({ type: 'next' }); e.preventDefault(); return; }
     if (a === 'prev') { post({ type: 'prev' }); e.preventDefault(); return; }
     if (a === 'shot') { screenshot(); e.preventDefault(); return; }
@@ -418,6 +437,18 @@
       if (yt) { ytTime(true); ytCommand('pauseVideo'); }
     }
     else if (m.type === 'toast') toast(m.text);
+    else if (m.type === 'seek' && typeof m.t === 'number') {
+      if (video && isFinite(video.duration)) {
+        video.currentTime = Math.max(0, Math.min(m.t, video.duration - 0.25));
+        video.play().catch(() => {});
+        toast('At ' + fmt(video.currentTime));
+      } else if (yt && yt.ready) {
+        ytCommand('seekTo', [m.t, true]);
+        ytCommand('playVideo');
+        yt.t = m.t;
+        toast('At ' + fmt(m.t));
+      } else toast("This player can't jump to a moment");
+    }
     else if (m.type === 'resume') {
       if (video) video.play().catch(() => {});
       else if (yt) ytCommand('playVideo');

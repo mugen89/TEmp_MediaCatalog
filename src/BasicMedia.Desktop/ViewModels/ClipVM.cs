@@ -39,6 +39,7 @@ public sealed partial class ClipVM : ObservableObject
     public string? Note => Clip.Note;
     public string? CatalogName => Clip.CatalogName;
     public IReadOnlyList<string> Tags => Clip.TagList;
+    public bool HasTags => Tags.Count > 0;
     public string? Location => IsWeb ? Clip.LinkUrl : Clip.Path;
     public int BookmarkCount => Clip.BookmarkCount;
     public int ShotCount => Clip.ShotCount;
@@ -73,6 +74,7 @@ public sealed partial class ClipVM : ObservableObject
     /// <summary>Re-read from the database after an edit made elsewhere (player, dialogs).</summary>
     public void Reload(Clip fresh)
     {
+        fresh.CatalogName ??= Clip.CatalogName; // a clip read on its own comes without it
         Clip = fresh;
         Title = fresh.DisplayTitle;
         Watched = fresh.Watched;
@@ -83,9 +85,11 @@ public sealed partial class ClipVM : ObservableObject
         OnPropertyChanged(nameof(IsDeadLink));
         OnPropertyChanged(nameof(Note));
         OnPropertyChanged(nameof(Tags));
+        OnPropertyChanged(nameof(HasTags));
         OnPropertyChanged(nameof(DurationText));
         OnPropertyChanged(nameof(HasDuration));
         OnPropertyChanged(nameof(Meta));
+        OnPropertyChanged(nameof(ShotCount));
     }
 }
 

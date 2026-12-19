@@ -180,6 +180,12 @@ public sealed partial class HomeVM : PageVM
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGrid), nameof(IsList))] private bool _grouped;
     [ObservableProperty] private long? _categoryId;
     [ObservableProperty] private string _summary = "";
+    /// <summary>The filters (categories, tags, the filter boxes) stay under the title while the tiles scroll.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreezeTip))] private bool _freezeFilters;
+    partial void OnFreezeFiltersChanged(bool value) { if (!_loading) Prefs.Set(P("freeze"), value); }
+    public string FreezeTip => FreezeFilters
+        ? "Frozen: the filters stay at the top while you scroll. Click to let them scroll away"
+        : "Freeze the filters: categories, tags and the filter boxes stay at the top while you scroll";
 
     public bool IsList => TileStyle == "list" && !Grouped;
     public bool IsGrid => TileStyle != "list" && !Grouped;
@@ -276,8 +282,11 @@ public sealed partial class HomeVM : PageVM
         if (CategoryId is long cid && CategoryChips.All(c => c.Key != cid)) CategoryId = null;
 
         TagChips.Clear();
-        foreach (var tag in _all.SelectMany(t => t.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Take(30))
+        var used = _all.SelectMany(t => t.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).ToList();
+        // the 30 most used, and any tag picked (from a catalog's Tags card) even when it's used less
+        foreach (var tag in used.Where((g, i) => i < 30 || _tags.Contains(g.Key)))
             TagChips.Add(new ChipVM { Label = tag.Key, Count = tag.Count(), IsChecked = _tags.Contains(tag.Key) });
+        _tags.RemoveWhere(t => !used.Any(g => g.Key.Equals(t, StringComparison.OrdinalIgnoreCase)));
 
         ContinueClips.Clear();
         foreach (var c in cont) ContinueClips.Add(new ClipVM(c));
@@ -319,6 +328,14 @@ public sealed partial class HomeVM : PageVM
     }
 
     [RelayCommand]
+    /// <summary>Opens with only the catalogs tagged so (a tag clicked on a catalog's page).</summary>
+    public void ShowTag(string tag)
+    {
+        _tags.Clear();
+        _tags.Add(tag);
+        foreach (var t in TagChips) t.IsChecked = _tags.Contains(t.Label);
+    }
+
     private void ToggleTag(ChipVM chip)
     {
         if (!_tags.Remove(chip.Label)) _tags.Add(chip.Label);
@@ -547,6 +564,7 @@ public sealed partial class HomeVM : PageVM
             Zoom = int.TryParse(S("zoom"), out var z) ? Math.Clamp(z, 0, ZoomMax) : S("size") switch { "sm" => 3, "lg" => 7, _ => DefaultZoom };
             Reading = S("reading") is "unread" or "reading" or "unstarted" or "finished" ? S("reading")! : "any";
             Grouped = S("grouped") == "true";
+            FreezeFilters = S("freeze") == "true";
             FavoritesOnly = S("favorites") == "true";
             MinRating = int.TryParse(S("minRating"), out var r) ? r : 0;
             ClipCount = CountOptions.Any(o => o.Key == S("clips")) ? S("clips")! : "any";

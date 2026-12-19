@@ -31,6 +31,23 @@
             </Style.Triggers>
         </Style>
 
+        <!-- a clip's tag: a click shows only the clips with it (again: all of them) -->
+        <DataTemplate x:Key="TagPill">
+            <Border x:Name="pill" CornerRadius="8" Padding="7,1,7,2" Margin="0,0,4,3" Background="{DynamicResource B.Surface3}" Cursor="Hand"
+                    MouseLeftButtonUp="ClipTag_Click" ToolTip="Only the clips with this tag (click it again for all)">
+                <TextBlock x:Name="text" Text="{Binding}" FontSize="10.5" Foreground="{DynamicResource B.TextDim}" />
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="pill" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="pill" Property="Background" Value="{DynamicResource B.AccentSoft}" />
+                    <Setter TargetName="text" Property="Foreground" Value="{DynamicResource B.Accent}" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="WrapItems">
+            <WrapPanel />
+        </ItemsPanelTemplate>
+
         <!-- ===================== clip tile (grid view) ===================== -->
         <DataTemplate x:Key="ClipTile" DataType="{x:Type vm:ClipVM}">
             <StackPanel x:Name="root" Background="Transparent" Cursor="Hand"
@@ -84,6 +101,8 @@
                     <c:StarRating Value="{Binding Rating}" StarSize="11" Rated="ClipRated" />
                     <TextBlock Text="{Binding StatusText}" Style="{StaticResource Mute}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
+                <ItemsControl ItemsSource="{Binding Tags}" ItemTemplate="{StaticResource TagPill}" ItemsPanel="{StaticResource WrapItems}" Focusable="False"
+                              Margin="2,6,0,0" MaxHeight="21" ClipToBounds="True" Visibility="{Binding HasTags, Converter={StaticResource Vis}}" />
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Watched}" Value="True">
@@ -138,6 +157,8 @@
                     <StackPanel Grid.Column="2" Margin="14,0" VerticalAlignment="Center">
                         <TextBlock x:Name="title" Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Meta}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
+                        <ItemsControl ItemsSource="{Binding Tags}" ItemTemplate="{StaticResource TagPill}" ItemsPanel="{StaticResource WrapItems}" Focusable="False"
+                                      Margin="0,5,0,0" MaxHeight="21" ClipToBounds="True" Visibility="{Binding HasTags, Converter={StaticResource Vis}}" />
                     </StackPanel>
                     <c:StarRating Grid.Column="3" Value="{Binding Rating}" StarSize="12" Rated="ClipRated" VerticalAlignment="Center" Margin="0,0,14,0" />
                     <TextBlock Grid.Column="4" Text="{Binding StatusText}" Style="{StaticResource Mute}" VerticalAlignment="Center" />
@@ -200,6 +221,8 @@
                                    MaxHeight="42" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Note}" Foreground="{DynamicResource B.TextDim}" TextWrapping="Wrap" MaxHeight="40" TextTrimming="WordEllipsis" Margin="0,4,0,0"
                                    Visibility="{Binding Note, Converter={StaticResource Vis}}" />
+                        <ItemsControl ItemsSource="{Binding Tags}" ItemTemplate="{StaticResource TagPill}" ItemsPanel="{StaticResource WrapItems}" Focusable="False"
+                                      Margin="0,6,0,0" MaxHeight="21" ClipToBounds="True" Visibility="{Binding HasTags, Converter={StaticResource Vis}}" />
                         <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
                             <Border Style="{StaticResource Pill}" Background="{DynamicResource B.Accent}" Margin="0,0,10,0" Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
                                 <TextBlock Text="UP NEXT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource B.AccentText}" />
@@ -255,6 +278,9 @@
                     <DockPanel Grid.Column="2" VerticalAlignment="Center">
                         <TextBlock x:Name="linkGlyph" Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource LinkRed}"
                                    Margin="0,0,7,0" VerticalAlignment="Center" ToolTip="A link" Visibility="{Binding IsLink, Converter={StaticResource Vis}}" />
+                        <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Tags}" ItemTemplate="{StaticResource TagPill}" ItemsPanel="{StaticResource WrapItems}"
+                                      Focusable="False" Margin="10,3,0,0" MaxHeight="21" MaxWidth="280" ClipToBounds="True" VerticalAlignment="Center"
+                                      Visibility="{Binding HasTags, Converter={StaticResource Vis}}" />
                         <TextBlock x:Name="title" Text="{Binding Title}" Foreground="{DynamicResource B.Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </DockPanel>
                     <Border Grid.Column="3" Style="{StaticResource Pill}" Background="{DynamicResource B.AccentSoft}" Margin="10,0,0,0" Visibility="{Binding IsNext, Converter={StaticResource Vis}}">
@@ -372,6 +398,126 @@
             </StackPanel>
         </DataTemplate>
 
+        <!-- ===================== the cards under the About: in the header, or the first row while the top is frozen ===================== -->
+        <DataTemplate x:Key="Header.cards">
+            <StackPanel>
+                <!-- comic: the chapter to read next (click anywhere to read) -->
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16,12" Cursor="Hand" MouseLeftButtonUp="ReadNext_Click"
+                        ToolTip="Open the reader here" Visibility="{Binding ShowReadNext, Converter={StaticResource Vis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.AccentSoft}" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="{DynamicResource B.Accent}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ReadNextCaption}" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" Margin="0"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding ReadNext.Label}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding ReadNextSub}" Style="{StaticResource Mute}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="64">
+                            <TextBlock Text="{Binding ReadNext.StateText}" Style="{StaticResource Dim}" HorizontalAlignment="Right" />
+                            <ProgressBar Height="4" Margin="0,6,0,0" Maximum="1" Value="{Binding ReadNext.Progress, Mode=OneWay}"
+                                         Visibility="{Binding ReadNext.Started, Converter={StaticResource Vis}}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <!-- spotlight -->
+                <Border Margin="0,14,0,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource B.Warn}" Background="{DynamicResource B.WarnSoft}" Padding="12"
+                        Visibility="{Binding ShowSpotlight, Converter={StaticResource Vis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="176" Height="99" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Spotlight_Click">
+                            <c:CoverView Source="{Binding Spotlight.Thumb}" Fallback="{Binding Spotlight.Fallback}" Initials="{Binding Spotlight.FallbackGlyph}" IsIcon="True" Radius="8" />
+                            <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource B.Pill}">
+                                <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="White" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" Margin="2,0,0,0" />
+                            </Border>
+                        </Grid>
+                        <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="spotCap" Text="SPOTLIGHT" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource B.Warn}" />
+                            <TextBlock Text="{Binding Spotlight.Title}" Style="{StaticResource H3}" TextWrapping="Wrap" MaxHeight="40" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding Spotlight.Meta}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
+                            <c:StarRating Value="{Binding Spotlight.Rating, Mode=OneWay}" IsReadOnly="True" StarSize="11" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72C;" ToolTip="Pick another" Command="{Binding RerollSpotlightCommand}" />
+                            <Button Style="{StaticResource BtnIcon}" ToolTip="Pin or unpin this spotlight" Command="{Binding PinSpotlightCommand}" Margin="0,4,0,0">
+                                <TextBlock x:Name="pin" Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="14" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <!-- series: the next episode (click anywhere to play) -->
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="12" Cursor="Hand" MouseLeftButtonUp="NextUp_Click" ToolTip="Play the next episode"
+                        Visibility="{Binding ShowUpNextCard, Converter={StaticResource Vis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="208" Height="117">
+                            <c:CoverView Source="{Binding NextUp.Thumb}" Fallback="{Binding NextUp.Fallback}" Initials="{Binding NextUp.FallbackGlyph}" IsIcon="True" Radius="8" />
+                            <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.Pill}">
+                                <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="White" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" Margin="3,0,0,0" />
+                            </Border>
+                            <ProgressBar VerticalAlignment="Bottom" Height="4" Margin="8,0,8,4" Maximum="1" Value="{Binding NextUp.Progress, Mode=OneWay}"
+                                         Visibility="{Binding NextUp.HasProgress, Converter={StaticResource Vis}}" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" Margin="16,0,4,0" VerticalAlignment="Center">
+                            <TextBlock Text="UP NEXT" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" />
+                            <TextBlock Text="{Binding NextUpTag}" Style="{StaticResource Dim}" />
+                            <TextBlock Text="{Binding NextUp.Title}" Style="{StaticResource H3}" TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding NextUp.Note}" Style="{StaticResource Mute}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="WordEllipsis" Margin="0,4,0,0"
+                                       Visibility="{Binding NextUp.Note, Converter={StaticResource Vis}}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <!-- course: overall progress and the next lesson -->
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="{Binding IsCourse, Converter={StaticResource Vis}}">
+                    <StackPanel>
+                        <TextBlock Text="COURSE PROGRESS" Style="{StaticResource Caption}" />
+                        <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Dim}" Margin="0,4,0,10" />
+                        <ProgressBar Height="8" Maximum="1" Value="{Binding Progress, Mode=OneWay}" />
+                        <StackPanel Margin="0,16,0,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="NextUp_Click" ToolTip="Play the next lesson"
+                                    Visibility="{Binding NextUp, Converter={StaticResource Vis}}">
+                            <TextBlock Text="NEXT LESSON" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" />
+                            <TextBlock Text="{Binding NextUpTag}" Style="{StaticResource Mute}" />
+                            <TextBlock Text="{Binding NextUp.Title}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding SpotlightPinned}" Value="True">
+                    <Setter TargetName="spotCap" Property="Text" Value="PINNED SPOTLIGHT" />
+                    <Setter TargetName="pin" Property="Text" Value="&#xE77A;" />
+                    <Setter TargetName="pin" Property="Foreground" Value="{DynamicResource B.Warn}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <!-- with the top frozen: the same cards, in the About's column (the cover's width and gap on the left, the info column's on the right) -->
+        <DataTemplate x:Key="Row.cards">
+            <Grid DataContext="{Binding Page}" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="198" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="318" />
+                </Grid.ColumnDefinitions>
+                <ContentControl Grid.Column="1" Content="{Binding}" ContentTemplate="{StaticResource Header.cards}" Focusable="False" />
+            </Grid>
+        </DataTemplate>
+
         <!-- ===================== page header: hero, title, overview, gallery ===================== -->
         <DataTemplate x:Key="Row.header">
             <StackPanel DataContext="{Binding Page}" Margin="0,22,0,6">
@@ -472,6 +618,7 @@
                         <Button Content="Chapters" c:Ui.Icon="&#xE710;" Click="ComicAdd_Click" Margin="8,0,0,0"
                                 ToolTip="Add chapters: folders of pictures, .cbz files, or from a web page"
                                 Visibility="{Binding IsComic, Converter={StaticResource Vis}}" />
+                        <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE718;" IsChecked="{Binding FreezeTop}" ToolTip="{Binding FreezeTip}" Margin="6,0,0,0" />
                         <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE712;" ToolTip="More" Click="CatalogMore_Click" Margin="6,0,0,0" />
                     </StackPanel>
                 </Grid>
@@ -664,102 +811,9 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
-                        <!-- comic: the chapter to read next (click anywhere to read) -->
-                        <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16,12" Cursor="Hand" MouseLeftButtonUp="ReadNext_Click"
-                                ToolTip="Open the reader here" Visibility="{Binding ShowReadNext, Converter={StaticResource Vis}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.AccentSoft}" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE736;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="{DynamicResource B.Accent}"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding ReadNextCaption}" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" Margin="0"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding ReadNext.Label}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding ReadNextSub}" Style="{StaticResource Mute}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="64">
-                                    <TextBlock Text="{Binding ReadNext.StateText}" Style="{StaticResource Dim}" HorizontalAlignment="Right" />
-                                    <ProgressBar Height="4" Margin="0,6,0,0" Maximum="1" Value="{Binding ReadNext.Progress, Mode=OneWay}"
-                                                 Visibility="{Binding ReadNext.Started, Converter={StaticResource Vis}}" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <!-- spotlight -->
-                        <Border Margin="0,14,0,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource B.Warn}" Background="{DynamicResource B.WarnSoft}" Padding="12"
-                                Visibility="{Binding ShowSpotlight, Converter={StaticResource Vis}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Width="176" Height="99" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="Spotlight_Click">
-                                    <c:CoverView Source="{Binding Spotlight.Thumb}" Fallback="{Binding Spotlight.Fallback}" Initials="{Binding Spotlight.FallbackGlyph}" IsIcon="True" Radius="8" />
-                                    <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource B.Pill}">
-                                        <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="White" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" Margin="2,0,0,0" />
-                                    </Border>
-                                </Grid>
-                                <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="spotCap" Text="SPOTLIGHT" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource B.Warn}" />
-                                    <TextBlock Text="{Binding Spotlight.Title}" Style="{StaticResource H3}" TextWrapping="Wrap" MaxHeight="40" Margin="0,4,0,0" />
-                                    <TextBlock Text="{Binding Spotlight.Meta}" Style="{StaticResource Mute}" Margin="0,3,0,0" />
-                                    <c:StarRating Value="{Binding Spotlight.Rating, Mode=OneWay}" IsReadOnly="True" StarSize="11" Margin="0,4,0,0" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE72C;" ToolTip="Pick another" Command="{Binding RerollSpotlightCommand}" />
-                                    <Button Style="{StaticResource BtnIcon}" ToolTip="Pin or unpin this spotlight" Command="{Binding PinSpotlightCommand}" Margin="0,4,0,0">
-                                        <TextBlock x:Name="pin" Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="14" />
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <!-- series: the next episode (click anywhere to play) -->
-                        <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="12" Cursor="Hand" MouseLeftButtonUp="NextUp_Click" ToolTip="Play the next episode"
-                                Visibility="{Binding ShowUpNextCard, Converter={StaticResource Vis}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Width="208" Height="117">
-                                    <c:CoverView Source="{Binding NextUp.Thumb}" Fallback="{Binding NextUp.Fallback}" Initials="{Binding NextUp.FallbackGlyph}" IsIcon="True" Radius="8" />
-                                    <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource B.Pill}">
-                                        <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="White" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" Margin="3,0,0,0" />
-                                    </Border>
-                                    <ProgressBar VerticalAlignment="Bottom" Height="4" Margin="8,0,8,4" Maximum="1" Value="{Binding NextUp.Progress, Mode=OneWay}"
-                                                 Visibility="{Binding NextUp.HasProgress, Converter={StaticResource Vis}}" />
-                                </Grid>
-                                <StackPanel Grid.Column="1" Margin="16,0,4,0" VerticalAlignment="Center">
-                                    <TextBlock Text="UP NEXT" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" />
-                                    <TextBlock Text="{Binding NextUpTag}" Style="{StaticResource Dim}" />
-                                    <TextBlock Text="{Binding NextUp.Title}" Style="{StaticResource H3}" TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding NextUp.Note}" Style="{StaticResource Mute}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="WordEllipsis" Margin="0,4,0,0"
-                                               Visibility="{Binding NextUp.Note, Converter={StaticResource Vis}}" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <!-- course: overall progress and the next lesson -->
-                        <Border Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="{Binding IsCourse, Converter={StaticResource Vis}}">
-                            <StackPanel>
-                                <TextBlock Text="COURSE PROGRESS" Style="{StaticResource Caption}" />
-                                <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Dim}" Margin="0,4,0,10" />
-                                <ProgressBar Height="8" Maximum="1" Value="{Binding Progress, Mode=OneWay}" />
-                                <StackPanel Margin="0,16,0,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="NextUp_Click" ToolTip="Play the next lesson"
-                                            Visibility="{Binding NextUp, Converter={StaticResource Vis}}">
-                                    <TextBlock Text="NEXT LESSON" Style="{StaticResource Caption}" Foreground="{DynamicResource B.Accent}" />
-                                    <TextBlock Text="{Binding NextUpTag}" Style="{StaticResource Mute}" />
-                                    <TextBlock Text="{Binding NextUp.Title}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
+                        <!-- the cards under the About (read next, spotlight, up next, course progress); with the top frozen they scroll instead (Row.cards) -->
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Header.cards}" Focusable="False"
+                                        Visibility="{Binding FreezeTop, Converter={StaticResource Vis}, ConverterParameter=not}" />
                     </StackPanel>
                     <!-- info column -->
                     <Border Grid.Column="2" Style="{StaticResource Card}" VerticalAlignment="Top">
@@ -777,28 +831,10 @@
                             <TextBlock Text="PAGE STYLE" Style="{StaticResource Caption}" Margin="0,14,0,6" Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
                             <ComboBox ItemsSource="{Binding StyleChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding StyleChoice}"
                                       Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
-                            <TextBlock Text="TAGS" Style="{StaticResource Caption}" Margin="0,14,0,6" />
-                            <ItemsControl ItemsSource="{Binding Tags}" Focusable="False">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource SoftPill}" Margin="0,0,6,6" Padding="9,2,3,2">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource B.Text}" VerticalAlignment="Center" />
-                                                <Button Style="{StaticResource BtnIcon}" MinWidth="20" MinHeight="20" Padding="2" Margin="4,0,0,0" ToolTip="Remove tag"
-                                                        Command="{Binding DataContext.RemoveTagCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
-                                                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="9" />
-                                                </Button>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBox c:Ui.Placeholder="Add a tag, press Enter" Text="{Binding NewTag, UpdateSourceTrigger=PropertyChanged}" v:Behave.EnterCommand="{Binding AddTagCommand}" />
+                            <TextBlock Text="TAGS" Style="{StaticResource Caption}" Margin="0,14,0,6"
+                                       ToolTip="The catalog's tags: the Catalogs page filters by them. A click on a tag's name shows every catalog with it." />
+                            <c:TagBox Tags="{Binding Tags}" Suggestions="{Binding TagSuggestions}" Lowercase="True" NamesClickable="True" MaxSuggestions="8"
+                                      ClickTip="Show every catalog tagged {0}" Changed="CatalogTags_Changed" TagClicked="CatalogTag_Click" />
                             <CheckBox Content="Exclude from rankings" IsChecked="{Binding ExcludeFromRankings}" Margin="0,14,0,0"
                                       Visibility="{Binding IsNotComic, Converter={StaticResource Vis}}" />
                         </StackPanel>
@@ -824,11 +860,6 @@
                 <DataTrigger Binding="{Binding Page.Favorite}" Value="True">
                     <Setter TargetName="heart" Property="Text" Value="&#xEB52;" />
                     <Setter TargetName="heart" Property="Foreground" Value="{DynamicResource B.Heart}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Page.SpotlightPinned}" Value="True">
-                    <Setter TargetName="spotCap" Property="Text" Value="PINNED SPOTLIGHT" />
-                    <Setter TargetName="pin" Property="Text" Value="&#xE77A;" />
-                    <Setter TargetName="pin" Property="Foreground" Value="{DynamicResource B.Warn}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -986,6 +1017,27 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <!-- the clips' tags: pick some to see only the clips that have them all -->
+                <DockPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,2,0,0" Visibility="{Binding HasClipTags, Converter={StaticResource Vis}}">
+                    <TextBlock DockPanel.Dock="Left" Text="&#xE8EC;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{DynamicResource B.TextMute}"
+                               VerticalAlignment="Top" Margin="2,7,10,0" ToolTip="The clips' tags: pick some to see only the clips that have them all" />
+                    <Button DockPanel.Dock="Right" Style="{StaticResource BtnGhost}" Content="Show all" c:Ui.Icon="&#xE894;" Command="{Binding ClearTagFilterCommand}"
+                            VerticalAlignment="Top" Margin="6,0,0,6" Visibility="{Binding HasTagFilter, Converter={StaticResource Vis}}" />
+                    <ItemsControl ItemsSource="{Binding ClipTagChips}" ItemsPanel="{StaticResource WrapItems}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ChipVM}">
+                                <ToggleButton Style="{StaticResource Chip}" Padding="9,3" FontSize="12" Content="{Binding Label}" c:Ui.Badge="{Binding CountText}"
+                                              IsChecked="{Binding IsChecked}" ToolTip="Only the clips with this tag (with other tags picked: those with all of them)"
+                                              Command="{Binding DataContext.ToggleClipTagCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                              CommandParameter="{Binding}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
                 <WrapPanel>
                     <TextBox Width="230" Margin="0,0,8,6" c:Ui.Icon="&#xE721;" c:Ui.Placeholder="Search clips, notes, tags"
                              Text="{Binding ClipSearch, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
@@ -1303,18 +1355,30 @@
     </UserControl.Resources>
 
     <Grid>
-        <ItemsControl x:Name="List" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" AllowDrop="True"
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <!-- the frozen top (the pin in the title row): the header's row, out of the list; it scrolls on its own only when taller than most of the page -->
+        <Border x:Name="FrozenBox" Visibility="Collapsed" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource B.Border}" AllowDrop="True"
+                DragEnter="List_DragOver" DragOver="List_DragOver" DragLeave="List_DragLeave" Drop="List_Drop" PreviewMouseWheel="Frozen_Wheel">
+            <ScrollViewer x:Name="FrozenScroll" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="28,0,38,0">
+                <ContentControl x:Name="Frozen" Focusable="False" ContentTemplate="{StaticResource Row.header}" />
+            </ScrollViewer>
+        </Border>
+
+        <ItemsControl x:Name="List" Grid.Row="1" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" AllowDrop="True"
                       PreviewMouseLeftButtonDown="List_PreviewDown" PreviewMouseMove="List_PreviewMove"
                       DragEnter="List_DragOver" DragOver="List_DragOver" DragLeave="List_DragLeave" Drop="List_Drop" />
 
         <!-- what a drop will do -->
-        <Border x:Name="DropHint" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Padding="14,8" CornerRadius="12" IsHitTestVisible="False"
+        <Border x:Name="DropHint" Grid.RowSpan="2" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Padding="14,8" CornerRadius="12" IsHitTestVisible="False"
                 Background="{DynamicResource B.Accent}" Visibility="Collapsed">
             <TextBlock x:Name="DropHintText" Foreground="{DynamicResource B.AccentText}" FontWeight="SemiBold" />
         </Border>
 
         <!-- bulk actions for the selection -->
-        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
+        <Border Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
                 Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
                 Visibility="{Binding SelectedCount, Converter={StaticResource Vis}}">
             <Border.Effect>
@@ -1324,10 +1388,13 @@
                 <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Margin="6,0,14,0" Foreground="{DynamicResource B.Text}">
                     <Run Text="{Binding SelectedCount, Mode=OneWay}" /><Run Text=" selected" />
                 </TextBlock>
+                <Button Content="Play" c:Ui.Icon="&#xE768;" Click="BulkPlay_Click" Margin="0,0,6,0"
+                        ToolTip="Play the selected clips; while the player plays: now, next, or at the end of its queue" />
                 <Button Content="Play together" c:Ui.Icon="&#xF0E2;" Click="BulkTogether_Click" Margin="0,0,6,0" ToolTip="Play the selected clips at once, side by side" />
                 <Button Content="Watched" c:Ui.Icon="&#xE73E;" Click="BulkWatched_Click" />
                 <Button Content="Not watched" Style="{StaticResource BtnGhost}" Click="BulkUnwatched_Click" Margin="6,0,0,0" />
                 <Button Content="Favorite" c:Ui.Icon="&#xEB51;" Click="BulkFavorite_Click" Margin="6,0,0,0" />
+                <Button Content="Tags" c:Ui.Icon="&#xE8EC;" Click="BulkTags_Click" Margin="6,0,0,0" ToolTip="Add tags to the selected clips, or take one off" />
                 <Button Content="Move to" c:Ui.Icon="&#xE8A4;" Click="BulkMove_Click" Margin="6,0,0,0" />
                 <Button Content="Copy to…" c:Ui.Icon="&#xE8C8;" Click="BulkCopy_Click" Margin="6,0,0,0" />
                 <Button Content="Remove" Style="{StaticResource BtnDanger}" c:Ui.Icon="&#xE74D;" Click="BulkRemove_Click" Margin="6,0,0,0" />
@@ -1336,7 +1403,7 @@
         </Border>
 
         <!-- a comic: what to do with the picked chapters -->
-        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
+        <Border Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
                 Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
                 Visibility="{Binding ChapterSelectedCount, Converter={StaticResource Vis}}">
             <Border.Effect>

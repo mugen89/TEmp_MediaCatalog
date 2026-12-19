@@ -16,7 +16,7 @@ machine, user names or e-mail addresses. Demo and test data must be synthetic (`
 
 ```powershell
 dotnet build BasicMediaDesktop.sln -c Debug -nologo -v q
-src\BasicMedia.Desktop\bin\Debug\net9.0-windows\BasicMedia.exe --data <dir> --seed-demo      # demo library in <dir>
+src\BasicMedia.Desktop\bin\Debug\net9.0-windows10.0.17763.0\BasicMedia.exe --data <dir> --seed-demo      # demo library in <dir>
 # Render pages to PNG and exit: the way to check a UI change visually.
 BasicMedia.exe --data <dir> --dev-shot <outDir> --themes matrix,daylight --shots catalog-series,folders --size 1440x900
 .\publish.ps1 -Version 0.2.0 [-Out <dir>] [-NoZip]                                          # portable package + release zip
@@ -29,6 +29,15 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   `player` with `--play <link or file> [--wait 8]`: the real player window (off screen, muted) plays it, then the
   window is saved and `shots.txt` logs the plan, notes, blocked count, focus state and the page's `<video>` state. Test
   web playback against synthetic pages served from 127.0.0.1, never real sites.
+  Editing where clips play (`--play <video file>`, which becomes a clip of the first catalog): `player-edit` rates and
+  renames it from the player's bar, plays from a screenshot in the side panel (seek), changes the run with Add to the
+  queue, Play next and Undo, and saves it as a playlist (`-queue.png` shows the Queue tab); `grid-edit` renames a tile
+  in the page (double-click, Enter), opens its screenshots beside the tiles and jumps the tile to one;
+  `rankings-incard` plays two battle cards in place at once, takes a screenshot in one, then Stop them. Pinned tops:
+  `catalog-frozen`, `catalog-frozen-series`, `home-frozen` log the pinned part's height and that it left the list
+  (`catalog-frozen-start` keeps the list at its start, where the cards under the About come first). Tags:
+  `catalog-tags`, `catalog-tag-filter`, `clip-edit-tags`, `catalog-tag-bulk` (add, take off, Undo) and
+  `catalog-tag-home` (a catalog's tag opens the Catalogs page filtered by it).
   Reading (`Dev/DevShot.Comics.cs`): `read-home`, `read-comic`, `reader`, `reader-panel` and `reader-seams` draw
   synthetic comics under `--data` (`demo-comics/`, always Demo Tower, Moonlit Harbor, Quiet Garden in that order);
   `reader-seams` checks every page boundary at page zoom 1–1.75 and
@@ -143,7 +152,12 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `CatalogRepo.ReplaceAssetWithEdit`: the picture editor's save. It writes a new sealed `-edit` file and repoints every
     row (gallery, covers, backdrops, sections, clips, profiles, screenshots), so no cached thumbnail of the old file shows.
   - `TournamentRepo.ResetRankings` (Settings › Developer tools): ELO back to 1000 / 0 matches, and/or every tournament.
-  - `ClipRepo.Relink`: point a file clip at another file (catalog page drop).
+  - `ClipRepo.Relink`: point a file clip at another file (catalog page drop). `ClipRepo.AddInOrder(catalogId, sources)`
+    (`ClipSource`: a clip, a link or a file) appends clips in that order and skips those already there: the player's
+    Save as a playlist. `CatalogRepo.TagUse(profileId)`: every tag of the profile's catalogs and clips with its count,
+    most used first (the tag boxes' suggestions).
+  - `Clip.DisplayTitle`: a clip's own name wins over its link's title (`HasOwnTitle`: a title that isn't just the
+    link's address). Up to 0.13.0 a link clip always showed the link's title, so renaming one seemed to do nothing.
   - `WebRepo.ClearDump` (the Dump's **Clear Dump**, a recycle bin): unused dump links are deleted; links any clip uses
     move to `Shelves.Filed` ("filed", no shelf, only under Web links › All) so no clip is lost.
   - `FileRefRepo` (`Library.FileRefs`): what in the library points at files on disk. `RemoveAll` (Settings › Developer
@@ -225,6 +239,8 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 **`src/BasicMedia.Desktop`** (WPF, AssemblyName `BasicMedia`, RootNamespace `BasicMedia.Desktop`)
 - `App.xaml.cs` parses the arguments. `--apply-update` switches to installer mode (`Infrastructure/UpdateRunner`) before
   any UI.
+- The project targets `net9.0-windows10.0.17763.0`, not `net9.0-windows`: `WebView2CompositionControl` (the in-card
+  player) needs the Windows SDK projection, which ships `Microsoft.Windows.SDK.NET.dll` (about 24 MB, 6 MB zipped).
 - `Theming/Palettes.cs` holds 11 palettes, applied as `B.*` brushes and `C.*` colors. Always use them with
   `DynamicResource`. `Theming/Controls.xaml` holds every style (Btn*, Card, Pill, Chip, Segment, RowList, …).
   Links vs files: put a `LinkFrame` border over a thumbnail and use `BadgePill` for its badge; both read `IsLink` and
@@ -234,6 +250,19 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - Row types: `PageRow`, `SectionRow`, `ClipRow`, `ClipLineRow`, `TileRow`, `EmptyRow`, `SpacerRow`.
   - `RowTemplateSelector` picks `Row.<kind>`, `Line.<kind>` or `Section.<kind>`.
   - Code-behind rebuilds the rows through a `Debouncer` and diffs them with `Rows.Sync`; `Rows.Fit` computes grid columns.
+  - Pinned tops: a catalog page's pin button (`CatalogVM.FreezeTop`, pref `catalog.freeze`) takes the header row
+    (`Row.header`: backdrop, title row, cover, About, info column) out of the list into `FrozenBox` above it, so it stays
+    while the clips scroll. The cards under the About (`Header.cards`: Read next, Spotlight, Up next, Course progress)
+    then scroll as the list's first row (`Row.cards`), so the pinned part ends at the cover's bottom. It is capped at
+    the page's height − 220 and scrolls itself when taller; the wheel over it scrolls the list. The Catalogs,
+    Playlists and Read pages pin their filter rows the same way (`HomeVM.FreezeFilters`, `Row.filters`, prefs
+    `freeze`, `pl.freeze`, `rd.freeze`).
+  - Tags: `Controls/TagBox` is the tag editor everywhere (chips with ×; Enter, comma or Tab adds, Backspace takes the
+    last off; suggestions of tags used before with their counts, from `CatalogRepo.TagUse`; a typed tag takes the
+    spelling already used). The catalog's Tags card (a chip opens the Catalogs or Playlists page filtered by it,
+    `HomeVM.ShowTag`), Edit catalog and Edit clip use it. Clip tags show as pills on tiles and rows (a click filters
+    the page); the catalog toolbar's second row lists the clips' tags as toggles (`CatalogVM.ClipTagChips`, `ShowTag`;
+    every one picked must match) and the selection bar's Tags adds tags or takes one off, with Undo.
 - `Controls/ImageLoader` decodes every picture through `ImageLoader.Vault`; `Infrastructure/PictureExport` is **Save a
   copy…** and **Export pictures…** (pictures have no "Show in folder": the files there open nowhere else).
   - A `thumb:<path>` source (`ImageLoader.Thumb(path)`) asks Windows for a file's own thumbnail (`Controls/ShellThumbs`:
@@ -288,6 +317,28 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
     Enter in its search box plays the first match. `pw.queue` (Ctrl+L) or the bar's list button toggles it (pref
     `player.queue`, shown by default); it hides in fullscreen. While its search box has focus, text keys stay there
     (`IsTextKey`). A new run clears the search.
+  - The panel has two tabs, Queue and Screenshots (`pw.shots` Ctrl+J or the bar's pictures button; pref
+    `player.panel`). Screenshots is `Player/ShotsPanel` (the grid uses it too): a click plays from that moment (the
+    `seek` message), right-click makes one the cover, saves a copy or deletes it (asked in the panel). The bar also
+    rates the clip and renames it (pencil or `pw.rename` F2: the title becomes a box; empty goes back to the link's or
+    file's own name). The run changes while it plays: `PlayerWindow.IsOpen`, `Enqueue(clips, next)` (at the end, or
+    after the clip playing, which also moves one already in the run up), `Dequeue` (the undo). The queue's menu moves
+    and removes; **Save as a playlist** makes a new playlist or adds to one (`ClipRepo.AddInOrder`; the name box is in
+    the panel).
+  - `Views/ClipActions`: a clip's edits wherever it shows or plays (`Rate`, `Rename`/`RenameAsync`, `Refresh` after a
+    screenshot, `EditItems` = Rating, Rename…, Screenshots… for menus) and the queue (`QueueItems` = Play next and Add
+    to the queue, only while the player plays; `QueueClick`: Ctrl+click on a clip that plays on a click goes into the
+    queue while the player plays, except on a catalog page in Select mode, where Ctrl picks; `Enqueue`, toast with
+    Undo). Its static `Edited` event keeps the player and the grid showing a clip's new name and rating.
+  - Grid tiles rename in place (pencil, or double-click the name: `rename`; `state` carries the `title`) and open their
+    screenshots beside the tiles (pictures button: `shots`; `_shotsFor` is the tile, a click posts it `seek`).
+  - `Player/InlinePlayer` (Rankings' **In the cards**, pref `rank.incard`): a clip plays inside its card, several at
+    once, each in a `WebView2CompositionControl` (drawn as a WPF element, so it clips to the card and scrolls with it)
+    on `player.html` with `inline` in the `load` message (a compact bar; digits are posted back as `key` so 1–9 still
+    pick). One shared `MediaServer`; the clip started last is heard (dev runs are muted). Page, external and missing
+    plans show a message with Open in the player; fullscreen and Open in the player hand over to `PlayerWindow` at the
+    current second (`window.__bmNow()`). A screenshot saves the frame as it is (no crop step). It stops when the card
+    unloads or hides, and on a new draw.
   - Settings keys: `player.autoNext`, `player.focusVideo`, `player.adblock`, `player.adblock.custom`,
     `player.adblock.lists`, `player.adblock.updated`.
 - `ViewModels/` use CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
@@ -336,7 +387,7 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
   - `Controls/ImageViewer`: the full-window picture viewer, drawn on the shell's dialog layer (`Dialogs.Layer`), with
     page-specific actions (`ViewerAction`). The Gallery page and a catalog's gallery both use it.
   - `Infrastructure/`: `Prefs` (per-profile UI settings in `profiles.prefs`: `gallery.*`, `dump.*`, `shots.zoom`, `catalog.strip.zoom`, `grid.*`, `web.layout`, `web.size`, `rank.mode`, `rank.size`, `tourn.size`, `tourn.mode`, `web.strip`,
-    `assign.*`, `folders.*`, `catalog.gallery.open`, `catalog.shots.open`, `player.queue`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
+    `assign.*`, `folders.*`, `catalog.gallery.open`, `catalog.shots.open`, `player.queue`, `player.panel`, `rank.incard`, `catalog.freeze`, `freeze`/`pl.freeze`/`rd.freeze`), `LinkProber` (reads link pages in the background, 3 at a time, and raises the static `Probed`
     event), `LinkActions` (edit, delete, open, copy shared by Web links and the Dump).
   - `KeyMap`: every customizable shortcut (`KeyAction`: id, group, label, default; kind `App` = WPF gesture string
     "Ctrl+Shift+C" from `Key.ToString()`, kind `Player` = one browser `e.key` for `player.html`), user keys in the setting
@@ -492,6 +543,10 @@ tools\BasicMedia.Cli\bin\Debug\net9.0\bmcli.exe --data <dir> stats|check|preview
 - `AddScriptToExecuteOnDocumentCreatedAsync` runs in iframes too; `NavigationStarting` fires only for the top level.
 - A syntax error anywhere in `player.html`'s (or `grid.html`'s) script silently breaks all built-in playback (the page
   never posts `ready`). Run `node --check` on the script after editing; watch for apostrophes inside single-quoted strings.
+- `WebView2CompositionControl` (web content drawn as a WPF element: no airspace, clipped like any element) needs the
+  Windows SDK projection: without the `-windows10.0.17763.0` target it throws `FileNotFoundException:
+  Microsoft.Windows.SDK.NET` on its first frame. `RenderTargetBitmap` doesn't capture it (dev shots draw
+  `CapturePreviewAsync` frames over the window), and `FpsDivider` is internal in SDK 1.0.4314.
 
 ## WPF traps (learned the hard way)
 

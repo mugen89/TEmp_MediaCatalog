@@ -29,7 +29,8 @@ public static class CatalogEditor
             cat = f.Combo("Category", new[] { ("", "None") }.Concat(cats.Select(g => (g.Id.ToString(), g.Name))), c.CategoryId?.ToString() ?? "");
         var style = f.Combo("Page style", new[] { ("", "Inherit from category / profile") }.Concat(PageStyles.All.Select(s => (s.Id, $"{s.Label} — {s.Hint}"))), c.PageStyle ?? "");
         var desc = f.Text("Description", c.Description, multiline: true);
-        var tags = f.Text("Tags", string.Join(", ", Lib.Catalogs.TagsOf(id)), "comma separated");
+        var tagBox = new TagBox { Tags = Lib.Catalogs.TagsOf(id), Suggestions = Lib.Catalogs.TagUse(c.ProfileId), Lowercase = true, AlwaysSuggest = true, MaxSuggestions = 14 };
+        f.Add("Tags", tagBox, "Type a tag and press Enter (or a comma); a click on one below adds it. × takes one off.");
         var rating = f.Segments("Rating", Enumerable.Range(0, 6).Select(i => (i.ToString(), i == 0 ? "–" : new string('★', i))), c.Rating.ToString());
         var fav = f.Check("Favorite", c.Favorite);
         var excl = f.Check("Exclude from rankings", c.ExcludeFromRankings);
@@ -47,7 +48,7 @@ public static class CatalogEditor
         Lib.Catalogs.Set(id, "favorite", fav());
         Lib.Catalogs.Set(id, "exclude_from_rankings", excl());
         if (kind() is { } k && k != c.Kind) Lib.Catalogs.Set(id, "kind", k);
-        Lib.Catalogs.SetTags(id, tags().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Lib.Catalogs.SetTags(id, tagBox.Value());
         return true;
     }
 

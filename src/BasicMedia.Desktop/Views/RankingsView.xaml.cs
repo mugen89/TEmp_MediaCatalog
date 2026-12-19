@@ -83,7 +83,7 @@ public partial class RankingsView : UserControl
             vm.PickNumber(n);
             e.Handled = true;
         }
-        else if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
+        else if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && !InPlayer(e.OriginalSource))
         {
             vm.DrawCommand.Execute(null);
             e.Handled = true;
@@ -92,11 +92,18 @@ public partial class RankingsView : UserControl
 
     private static BattleCardVM? Card(object sender) => (sender as FrameworkElement)?.DataContext as BattleCardVM;
 
+    /// <summary>A key pressed in a clip playing in its card: Space is the video's (play / pause), not "skip these".</summary>
+    private static bool InPlayer(object source) =>
+        source is DependencyObject d && (d is Player.InlinePlayer || Behave.FindAncestor<Player.InlinePlayer>(d) is not null);
+
     private void SideBySide_Click(object sender, RoutedEventArgs e) => _vm?.WatchTogether();
 
     private void Watch_Click(object sender, MouseButtonEventArgs e)
     {
-        if (Card(sender) is { } card) _vm?.Watch(card);
+        if (Card(sender) is not { } card || _vm is not { } vm || card.IsPlaying) return; // a playing card's clicks are the video's
+        if (ClipActions.QueueClick(card.Clip)) return; // Ctrl+click while the player plays: into its queue
+        if (vm.InCard) card.IsPlaying = true;
+        else vm.Watch(card);
     }
 
     private async void Pick_Click(object sender, RoutedEventArgs e)
@@ -117,11 +124,15 @@ public partial class RankingsView : UserControl
         e.Handled = true;
         Menus.Show(fe,
         [
-            Menus.Item("Watch", Glyph.Play, () => vm.Watch(card)),
+            card.IsPlaying
+                ? Menus.Item("Stop it here", Glyph.Close, () => card.IsPlaying = false)
+                : Menus.Item("Play it here, in its card", Glyph.Video, () => card.IsPlaying = true),
+            Menus.Item("Watch in the player", Glyph.Play, () => vm.Watch(card)),
+            .. ClipActions.QueueItems([card.Clip]),
             Menus.Item(vm.IsRandom ? "Pick it" : vm.BattleSize > 2 ? "Pick it as the best" : "Pick it", Glyph.Trophy, () => _ = vm.Pick(card)),
             Menus.Sep(),
+            .. ClipActions.EditItems(card.Clip),
             Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(card.Clip)),
-            Menus.Item(card.Clip.ShotCount > 0 ? $"Screenshots ({card.Clip.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(card.Clip, null)),
             Menus.Sep(),
             Menus.Item("Skip these", Glyph.Next, () => vm.DrawCommand.Execute(null)),
         ]);
@@ -129,7 +140,7 @@ public partial class RankingsView : UserControl
 
     private void Standing_Click(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is StandingVM s) _vm?.Play(s.Clip);
+        if ((sender as FrameworkElement)?.DataContext is StandingVM s && !ClipActions.QueueClick(s.Clip)) _vm?.Play(s.Clip);
     }
 
     private void Standing_Menu(object sender, MouseButtonEventArgs e)
@@ -139,14 +150,16 @@ public partial class RankingsView : UserControl
         Menus.Show(fe,
         [
             Menus.Item("Play", Glyph.Play, () => vm.Play(s.Clip)),
+            .. ClipActions.QueueItems([s.Clip]),
+            Menus.Sep(),
+            .. ClipActions.EditItems(s.Clip),
             Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(s.Clip)),
-            Menus.Item(s.Clip.ShotCount > 0 ? $"Screenshots ({s.Clip.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(s.Clip, null)),
         ]);
     }
 
     private void PickChip_Click(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is ClipVM clip) _vm?.Play(clip);
+        if ((sender as FrameworkElement)?.DataContext is ClipVM clip && !ClipActions.QueueClick(clip)) _vm?.Play(clip);
     }
 
     private void PickRemove_Click(object sender, RoutedEventArgs e)

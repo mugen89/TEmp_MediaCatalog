@@ -370,6 +370,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -411,6 +412,7 @@
                                      IsChecked="{Binding TileSize, Converter={StaticResource Eq}, ConverterParameter=lg}" />
                     </StackPanel>
                 </Border>
+                <ToggleButton Style="{StaticResource ToolToggle}" c:Ui.Icon="&#xE718;" Margin="8,0,0,0" IsChecked="{Binding FreezeFilters}" ToolTip="{Binding FreezeTip}" />
                 <Button Style="{StaticResource BtnIcon}" c:Ui.Icon="&#xE8EC;" ToolTip="Categories" Margin="8,0,0,0" Command="{Binding ManageCategoriesCommand}"
                         Visibility="{Binding IsCatalogs, Converter={StaticResource Vis}}" />
                 <Button Style="{StaticResource BtnPrimary}" c:Ui.Icon="&#xE710;" Margin="8,0,0,0" Content="{Binding NewLabel}" Command="{Binding NewCatalogCommand}"
@@ -425,10 +427,17 @@
             </StackPanel>
         </Grid>
 
-        <ItemsControl x:Name="List" Grid.Row="1" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" />
+        <!-- the frozen filters (the pin in the header): the filters' row, out of the list -->
+        <Border x:Name="FrozenBox" Grid.Row="1" Visibility="Collapsed" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource B.Border}" Margin="0,0,0,10">
+            <ScrollViewer x:Name="FrozenScroll" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="28,0,38,0">
+                <ContentControl x:Name="Frozen" Focusable="False" ContentTemplate="{StaticResource Row.filters}" />
+            </ScrollViewer>
+        </Border>
+
+        <ItemsControl x:Name="List" Grid.Row="2" Style="{StaticResource RowList}" Padding="28,0,28,0" ItemTemplateSelector="{StaticResource RowSelector}" />
 
         <!-- the Read page: what to do with the picked comics -->
-        <Border Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
+        <Border Grid.Row="2" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22" Padding="12,9" CornerRadius="14"
                 Background="{DynamicResource B.Surface3}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
                 Visibility="{Binding SelectedCount, Converter={StaticResource Vis}}">
             <Border.Effect>

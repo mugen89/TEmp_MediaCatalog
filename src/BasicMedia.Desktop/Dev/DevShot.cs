@@ -32,7 +32,9 @@ public static partial class DevShot
                                      "keys,key-editor,catalog-backdrop,catalog-fit,fieldset-edit,catalog-drop,dump-clear," +
                                      "folders-tiles,folders-strip,folders-moved,catalog-strips,catalog-links,clip-hover,gallery-gif," +
                                      "read-home,read-comic,reader,reader-panel,reader-seams," +
-                                     "read-comic-tiles,read-comic-picked,read-comic-marked,read-home-select,read-home-marked,reader-dim,reader-auto";
+                                     "read-comic-tiles,read-comic-picked,read-comic-marked,read-home-select,read-home-marked,reader-dim,reader-auto," +
+                                     "catalog-frozen,catalog-frozen-start,catalog-frozen-series,home-frozen,rankings-incard," +
+                                     "catalog-tags,catalog-tag-filter,clip-edit-tags,catalog-tag-bulk,catalog-tag-home";
 
     public static async Task RunAsync(ShellWindow shell, StartupArgs args)
     {
@@ -58,13 +60,15 @@ public static partial class DevShot
                 try
                 {
                     if (shot is "player" or "player-queue") { log.Add(await PlayerShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-queue")); continue; }
+                    if (shot is "player-edit") { log.Add(await PlayerEditShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
                     if (shot is "player-crop" or "player-from") { log.Add(await PlayerCropShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot == "player-from")); continue; }
-                    if (shot is "grid" or "grid-panel" or "grid-9") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
+                    if (shot is "grid" or "grid-panel" or "grid-9" or "grid-edit") { log.Add(await GridShot(args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot is "reader" or "reader-panel" or "reader-seams" or "reader-dim" or "reader-auto") { log.Add(await ReaderShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, shot)); continue; }
                     if (shot == "pull") { log.Add(await PullShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "check") { log.Add(await CheckShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "getnew") { log.Add(await GetNewShot(Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
                     if (shot == "save") { log.Add(await SaveShot(shell, Path.Combine(outDir, $"{theme}-{shot}.png"), theme, args)); continue; }
+                    if (shot == "rankings-incard") { log.Add(await InCardShot(shell, args, Path.Combine(outDir, $"{theme}-{shot}.png"), theme)); continue; }
                     if (shot == "signin") { ThemeManager.Apply(theme); log.Add(await SignInWindow.DevShotAsync(Path.Combine(outDir, $"{theme}-signin.png"), args.Wait)); continue; }
                     var (page, extra) = Extra(shot);
                     if (!await Navigate(ShellVM.Instance, page)) { log.Add($"skip {shot}: nothing to show"); continue; }
@@ -148,6 +152,7 @@ public static partial class DevShot
         await Task.Delay(TimeSpan.FromSeconds(args.Wait));
         if (GridWindow.Instance is not { } gw) return $"fail {shot}: no window";
         var before = lib.Clips.Screenshots(clip.Id).Count;
+        if (shot == "grid-edit") return await GridEditShot(gw, file, clip.Id, before);
         gw.DevPin(0);
         gw.DevShot(1);
         if (shot == "grid-panel") gw.DevOpenPanel(2);
@@ -156,6 +161,127 @@ public static partial class DevShot
         var note = await gw.DevCaptureAsync(file);
         gw.Close();
         return $"ok   {file} | {note} | screenshots of the clip: {before} -> {after}";
+    }
+
+    /// <summary>
+    /// player-edit: <c>--play &lt;video file&gt;</c> becomes a clip of the first catalog and plays first in a run of
+    /// three (with two other clips of the catalog). The bar rates it 4 and renames it; the side panel shows its
+    /// screenshots (one is made when it has none) and a click on one plays from there (seek); Add to the queue and Play
+    /// next put two more clips in the run, adding one again changes nothing, Undo takes one out; the run is saved as a
+    /// new playlist. Saved: the screenshots tab (<c>player-edit.png</c>) and the queue tab (<c>-queue.png</c>). It
+    /// changes the library under --data.
+    /// </summary>
+    private static async Task<string> PlayerEditShot(StartupArgs args, string file, string theme)
+    {
+        if (args.Play is not { Length: > 0 } target || !File.Exists(target)) return "skip player-edit: give --play <video file>";
+        ThemeManager.Apply(theme);
+        var lib = App.Lib;
+        if ((ShellVM.Instance.Profile ?? lib.Profiles.All().FirstOrDefault()) is not { } profile
+            || lib.Catalogs.Cards(profile.Id).FirstOrDefault() is not { } card) return "skip player-edit: no catalog";
+        var path = Path.GetFullPath(target);
+        lib.Clips.AssignFiles(card.Id, [path]);
+        var clip = lib.Clips.ForCatalog(card.Id).Last(c => string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase));
+        var others = lib.Clips.ForCatalog(card.Id).Where(c => c.Id != clip.Id).Select(c => new ClipVM(c)).ToList();
+        if (others.Count < 4) return "skip player-edit: the catalog needs five clips";
+        if (lib.Clips.Screenshots(clip.Id).Count == 0) lib.Clips.AddScreenshot(clip.Id, SolidJpeg(Color.FromRgb(0x2E, 0x86, 0x5F)), 2);
+        if (ShellVM.Instance.Profile?.Id != profile.Id) await ShellVM.Instance.OpenProfileAsync(profile, askPin: false); // the queue is saved into the open profile
+        var panelPref = Prefs.Get("player.panel");
+        var me = new ClipVM(lib.Clips.Get(clip.Id)!);
+        PlayerWindow.Play([me, others[0], others[1]], 0, null);
+        await Task.Delay(TimeSpan.FromSeconds(args.Wait));
+        if (PlayerWindow.Instance is not { } pw) return "fail player-edit: no window";
+        var log = new List<string>();
+        try
+        {
+            pw.DevRate(4);
+            pw.DevRename("Renamed in the player");
+            var fresh = lib.Clips.Get(clip.Id)!;
+            log.Add($"rated {fresh.Rating}, named \"{fresh.DisplayTitle}\" (bar \"{pw.DevTitle}\")");
+            ClipActions.Enqueue([others[2]], next: false);
+            ClipActions.Enqueue([others[3]], next: true);
+            log.Add($"queue: {pw.DevQueue}");
+            var again = PlayerWindow.Enqueue([others[2]], next: false);
+            log.Add($"again: {again?.Added.Count} added, {again?.Moved} moved");
+            PlayerWindow.Dequeue([others[2]]);
+            log.Add($"after the undo: {pw.DevQueue}");
+            var name = $"Saved queue {DateTime.Now:HHmmss}";
+            await pw.DevSaveQueue(name);
+            var saved = lib.Catalogs.Cards(profile.Id, "playlist").FirstOrDefault(p => p.Name == name);
+            log.Add(saved is null ? "save: no playlist" : $"saved \"{name}\": {string.Join(", ", lib.Clips.ForCatalog(saved.Id).Select(c => c.DisplayTitle))}");
+            pw.DevPanel("shots");
+            await Task.Delay(900);
+            var at = lib.Clips.Screenshots(clip.Id).Min(s => s.T);
+            pw.DevSeek(at);
+            await Task.Delay(800);
+            log.Add($"panel {pw.DevPanelState}; seek to {at:0.0}: {await pw.DevVideoState()}");
+            log.Add(await pw.DevCaptureAsync(file));
+            pw.DevPanel("queue");
+            await Task.Delay(500);
+            log.Add(await pw.DevCaptureAsync(Path.ChangeExtension(file, null) + "-queue.png"));
+        }
+        finally
+        {
+            Prefs.Set("player.panel", panelPref ?? "queue");
+            pw.Close();
+        }
+        return $"ok   {file} | {string.Join(" | ", log)}";
+    }
+
+    /// <summary>A small one-colour JPEG: a screenshot for clips that have none.</summary>
+    private static byte[] SolidJpeg(Color color)
+    {
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(color), null, new Rect(0, 0, 320, 180));
+        var bmp = new RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(dv);
+        var enc = new JpegBitmapEncoder { QualityLevel = 90 };
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var ms = new MemoryStream();
+        enc.Save(ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// grid-edit: tile 1 is renamed in the page (double-click on its name, a new name, Enter), tile 2 takes a screenshot
+    /// and its pictures button opens its screenshots beside the tiles, then the first screenshot's moment plays (seek).
+    /// Logged: the clip's name in the library and on the tile, the screenshots before and after, the panel, the times.
+    /// </summary>
+    private static async Task<string> GridEditShot(GridWindow gw, string file, long clipId, int before)
+    {
+        var lib = App.Lib;
+        const string name = "Renamed in the grid";
+        var typed = await gw.DevEval($$"""
+            (() => {
+              const t = document.querySelectorAll('.tile')[0];
+              t.querySelector('.title b').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+              const box = t.querySelector('.title input');
+              if (!box) return 'no box';
+              box.value = '{{name}}';
+              box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+              return 'typed';
+            })()
+            """);
+        gw.DevShot(1);
+        await Task.Delay(1500);
+        var dbName = lib.Clips.Get(clipId)?.Title;
+        var tileName = await gw.DevEval("document.querySelectorAll('.tile')[0].querySelector('.title b').textContent");
+        var after = lib.Clips.Screenshots(clipId).Count;
+        gw.DevPin(1);
+        gw.DevOpenShots(1);
+        await Task.Delay(1200);
+        var panel = $"{gw.DevPanelTitle}: {gw.DevShotsCount} shown";
+        var first = lib.Clips.Screenshots(clipId).OrderBy(s => s.T).FirstOrDefault()?.T ?? 1;
+        var at = Math.Max(0.5, first);
+        gw.DevSeek(at);
+        await Task.Delay(700);
+        var tiles = await gw.DevTiles();
+        // the rename box, open on tile 3 for the picture (Esc-free: it closes with the window)
+        await gw.DevEval("document.querySelectorAll('.tile')[2].querySelector('.title b').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+        gw.DevPin(2);
+        await Task.Delay(300);
+        var note = await gw.DevCaptureAsync(file);
+        gw.Close();
+        return $"ok   {file} | {note} | rename {typed}: library \"{dbName}\", tile {tileName} | screenshots {before} -> {after} | panel {panel} | seek to {at:0.0}: {tiles}";
     }
 
     /// <summary>
@@ -301,6 +427,15 @@ public static partial class DevShot
         "settings-hide" => ("settings", "store-hide"),
         "settings-stored" => ("settings", "store-done"),
         "folders-keys" => ("folders", "folders-keys"),
+        "catalog-frozen" => ("catalog-general", "freeze-top"),
+        "catalog-frozen-start" => ("catalog-general", "freeze-top-start"),
+        "catalog-frozen-series" => ("catalog-series", "freeze-top"),
+        "home-frozen" => ("home", "freeze-filters"),
+        "catalog-tags" => ("catalog-general", "tags-shown"),
+        "catalog-tag-filter" => ("catalog-general", "tag-filter"),
+        "clip-edit-tags" => ("catalog-general", "edit-tags"),
+        "catalog-tag-bulk" => ("catalog-general", "tag-bulk"),
+        "catalog-tag-home" => ("catalog-general", "tag-home"),
         "dump-keys" => ("dump", "dump-keys"),
         _ => (shot, null),
     };
@@ -1007,6 +1142,76 @@ public static partial class DevShot
                 return $"{clips} clip(s) went; copies of the library: {before} -> {Copies()}; " +
                        $"the file {(File.Exists(f.File.Path) ? "is still on disk" : "is gone from disk")}";
             }
+            case "tags-shown" or "tag-filter" when page is CatalogVM c:
+            {
+                for (var i = 0; i < 60 && c.Catalog is null; i++) await Task.Delay(50);
+                var note = $"{c.ClipTagChips.Count} tag chips ({string.Join(", ", c.ClipTagChips.Select(x => $"{x.Label} {x.Count}"))}), {c.All.Count(x => x.HasTags)} of {c.All.Count} clips tagged";
+                if (extra == "tag-filter" && c.ClipTagChips.FirstOrDefault() is { } chip)
+                {
+                    var shown = c.ShowTag(chip.Label);
+                    note += $"; only “{chip.Label}”: {shown} shown, all have it: {c.FlatClips.All(x => x.Tags.Contains(chip.Label, StringComparer.OrdinalIgnoreCase))}";
+                }
+                await Task.Delay(300);
+                if (Find<CatalogView>(Application.Current.MainWindow, _ => true) is { } view && Behave.FindScroll(view.List) is { } sv
+                    && view.List.Items.OfType<PageRow>().FirstOrDefault(r => r.Kind == "toolbar") is { } bar
+                    && view.List.ItemContainerGenerator.ContainerFromItem(bar) is FrameworkElement row)
+                    sv.ScrollToVerticalOffset(sv.VerticalOffset + row.TransformToAncestor(sv).Transform(new Point(0, 0)).Y - 8);
+                return note;
+            }
+            case "edit-tags" when page is CatalogVM c && c.All.FirstOrDefault(x => x.HasTags) is { } tagged:
+                _ = c.EditClip(tagged);
+                await Task.Delay(400);
+                return $"editing “{tagged.Title}”: {string.Join(", ", tagged.Tags)}; {c.TagSuggestions.Count} tags to suggest";
+            case "tag-bulk" when page is CatalogVM c && c.All.Count >= 3:
+            {
+                var sel = c.All.Take(3).ToList();
+                c.SelectMode = true;
+                foreach (var x in sel) x.IsSelected = true;
+                c.UpdateSelection();
+                var tag = sel.SelectMany(x => x.Tags).FirstOrDefault() ?? "";
+                int Has() => sel.Count(x => x.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+                var before = Has();
+                c.UntagClips(sel, tag);
+                var after = Has();
+                var toast = shell.Toasts.LastOrDefault(x => x.HasAction);
+                if (toast is not null) await shell.RunToastActionCommand.ExecuteAsync(toast);
+                await Task.Delay(200);
+                var note = $"“{tag}” on {before} of 3, taken off: {after}, after Undo: {Has()}";
+                _ = c.TagClips(sel); // the Add tags dialog, for the picture
+                await Task.Delay(400);
+                return note;
+            }
+            case "tag-home" when page is CatalogVM c && c.Tags.FirstOrDefault() is { } ctag:
+            {
+                var home = new HomeVM("catalog");
+                home.ShowTag(ctag);
+                shell.Go(home);
+                for (var i = 0; i < 60 && home.TagChips.Count == 0; i++) await Task.Delay(50);
+                await Task.Delay(300);
+                return $"catalogs tagged “{ctag}”: {home.Tiles.Count} (all tagged: {home.Tiles.All(t => t.Tags.Contains(ctag, StringComparer.OrdinalIgnoreCase))}); chip on: {home.TagChips.FirstOrDefault(x => x.Label == ctag)?.IsChecked}";
+            }
+            case "freeze-top" or "freeze-top-start" when page is CatalogVM c:
+            {
+                c.FreezeTop = true;
+                Prefs.Set("catalog.freeze", false); // this page only: the next shots open as before
+                await Task.Delay(500);
+                if (Find<CatalogView>(Application.Current.MainWindow, _ => true) is not { } view || Behave.FindScroll(view.List) is not { } sv) return "no list";
+                if (extra == "freeze-top") sv.ScrollToVerticalOffset(Math.Min(sv.ScrollableHeight, 600)); // -start: the cards under the About come first
+                await Task.Delay(400);
+                return $"frozen top {view.FrozenBox.ActualHeight:0} px (shown {view.FrozenBox.IsVisible}), list at {sv.VerticalOffset:0} of {sv.ScrollableHeight:0}, " +
+                       $"header still in the list: {view.List.Items.OfType<PageRow>().Any(r => r.Kind == "header")}";
+            }
+            case "freeze-filters" when page is HomeVM h:
+            {
+                h.FreezeFilters = true;
+                Prefs.Set("freeze", false);
+                await Task.Delay(500);
+                if (Find<HomeView>(Application.Current.MainWindow, _ => true) is not { } view || Behave.FindScroll(view.List) is not { } sv) return "no list";
+                sv.ScrollToEnd();
+                await Task.Delay(400);
+                return $"frozen filters {view.FrozenBox.ActualHeight:0} px (shown {view.FrozenBox.IsVisible}), list at {sv.VerticalOffset:0} of {sv.ScrollableHeight:0}, " +
+                       $"filters still in the list: {view.List.Items.OfType<PageRow>().Any(r => r.Kind == "filters")}";
+            }
             case "clear-continue" when page is HomeVM h && h.ContinueClips.Count > 0:
             {
                 var before = h.ContinueClips.Count;
@@ -1231,7 +1436,57 @@ public static partial class DevShot
         return hash.ToString("x8");
     }
 
-    private static void Save(Window window, string file)
+    /// <summary>
+    /// Rankings with In the cards on: with <c>--play &lt;video file&gt;</c> the battle's first two clips are relinked to
+    /// it (the library under --data changes) and both play in their cards for <c>--wait</c> seconds, the second heard
+    /// (a dev run mutes them all). The log gives each card's video, a screenshot taken in the first card (saved on its
+    /// clip), and Stop them. The picture draws each card's frame, as its browser captures it, over the window.
+    /// </summary>
+    private static async Task<string> InCardShot(ShellWindow shell, StartupArgs args, string file, string theme)
+    {
+        if (args.Play is not { Length: > 0 } target || !File.Exists(target)) return "skip rankings-incard: give --play <video file>";
+        if (!await Navigate(ShellVM.Instance, "rankings")) return "skip rankings-incard: nothing to show";
+        ThemeManager.Apply(theme);
+        await Settle(shell);
+        if (ShellVM.Instance.Page is not RankingsVM r) return "fail rankings-incard: no rankings page";
+        r.Size = "4";
+        await r.Draw();
+        await Settle(shell);
+        if (r.Cards.Count < 2) return "skip rankings-incard: fewer than 2 clips";
+        var path = Path.GetFullPath(target);
+        foreach (var card in r.Cards.Take(2))
+        {
+            App.Lib.Clips.Relink(card.Clip.Id, path);
+            if (App.Lib.Clips.Get(card.Clip.Id) is { } fresh) card.Clip.Reload(fresh);
+        }
+        r.InCard = true;
+        Prefs.Set("rank.incard", false); // this run only
+        r.Cards[0].IsPlaying = true;
+        await Task.Delay(800);
+        r.Cards[1].IsPlaying = true; // started last: the one heard
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(4, args.Wait)));
+        await Settle(shell);
+        var notes = new List<string>();
+        foreach (var p in InlinePlayer.DevActive.ToList()) notes.Add($"{p.Item?.Title}: {await p.DevStateAsync()} heard={p.DevHeard}");
+        var frames = new List<(Rect, BitmapSource)>();
+        foreach (var p in InlinePlayer.DevActive.ToList())
+            if (await p.DevCaptureAsync() is { } bmp && shell.Content is Visual root)
+                frames.Add((p.TransformToAncestor(root).TransformBounds(new Rect(0, 0, p.ActualWidth, p.ActualHeight)), bmp));
+        Save(shell, file, frames);
+
+        var first = r.Cards[0].Clip;
+        var shotsBefore = first.ShotCount;
+        InlinePlayer.DevActive.FirstOrDefault(p => ReferenceEquals(p.Item, first))?.DevShot();
+        for (var i = 0; i < 40 && first.ShotCount == shotsBefore; i++) await Task.Delay(100);
+        notes.Add($"screenshot in card 1: {shotsBefore} -> {first.ShotCount}; toast: {ShellVM.Instance.Toasts.LastOrDefault()?.Text}");
+        r.StopAll();
+        await Task.Delay(300);
+        notes.Add($"after Stop them: {InlinePlayer.DevActive.Count} playing, cards playing {r.Cards.Count(c => c.IsPlaying)}");
+        r.InCard = false;
+        return $"ok   {file} | " + string.Join(" | ", notes);
+    }
+
+    private static void Save(Window window, string file, IReadOnlyList<(Rect Where, BitmapSource Frame)>? frames = null)
     {
         if (window.Content is not FrameworkElement root) return;
         var width = (int)Math.Ceiling(root.ActualWidth);
@@ -1242,6 +1497,13 @@ public static partial class DevShot
             dc.DrawRectangle(Application.Current.Resources["B.Bg"] as Brush ?? Brushes.Black, null, new Rect(0, 0, width, height));
         rtb.Render(bg);
         rtb.Render(root);
+        if (frames is { Count: > 0 })
+        {
+            var over = new DrawingVisual();
+            using (var dc = over.RenderOpen())
+                foreach (var (where, frame) in frames) dc.DrawImage(frame, where);
+            rtb.Render(over);
+        }
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(rtb));
         using var fs = File.Create(file);

@@ -95,7 +95,7 @@ public partial class TournamentsView : UserControl
 
     private void Watch_Click(object sender, MouseButtonEventArgs e)
     {
-        if (Item<ContenderVM>(sender) is { } side) _vm?.Watch(side);
+        if (Item<ContenderVM>(sender) is { } side && !(side.Clip is { } c && ClipActions.QueueClick(c))) _vm?.Watch(side);
     }
 
     private async void Pick_Click(object sender, RoutedEventArgs e)
@@ -123,11 +123,12 @@ public partial class TournamentsView : UserControl
         Menus.Show(fe,
         [
             clip is null ? null : Menus.Item("Watch", Glyph.Play, () => vm.Watch(side)),
+            .. (clip is null ? [] : ClipActions.QueueItems([clip])),
             Menus.Item("Wins this match", Glyph.Trophy, () => _ = vm.Pick(side), vm.CanPick),
             Menus.Sep(),
             clip is null ? null : Menus.Check("Favorite", clip.Favorite, () => vm.SetFavorite(clip, !clip.Favorite)),
             clip is null ? null : Menus.Check("Watched", clip.Watched, () => vm.SetWatched(clip, !clip.Watched)),
-            clip is null ? null : Menus.Item(clip.ShotCount > 0 ? $"Screenshots ({clip.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(clip, null)),
+            .. (clip is null ? [] : ClipActions.EditItems(clip)),
             Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(side.Entrant.CatalogId)),
             Menus.Sep(),
             Menus.Item("Another match", Glyph.Next, () => vm.NextMatchCommand.Execute(null), vm.CanNextMatch),
@@ -143,7 +144,7 @@ public partial class TournamentsView : UserControl
 
     private void Placing_Click(object sender, MouseButtonEventArgs e)
     {
-        if (Item<EntrantVM>(sender) is { } entrant) _vm?.Play(entrant.Clip);
+        if (Item<EntrantVM>(sender) is { } entrant && !(entrant.Clip is { } c && ClipActions.QueueClick(c))) _vm?.Play(entrant.Clip);
     }
 
     private void Placing_Menu(object sender, MouseButtonEventArgs e)
@@ -157,7 +158,7 @@ public partial class TournamentsView : UserControl
 
     private void ChampionPicture_Click(object sender, MouseButtonEventArgs e)
     {
-        if (_vm?.Champion is { } champion) _vm.Play(champion.Clip);
+        if (_vm?.Champion is { } champion && !(champion.Clip is { } c && ClipActions.QueueClick(c))) _vm.Play(champion.Clip);
     }
 
     private void ChampionCatalog_Click(object sender, RoutedEventArgs e)
@@ -169,7 +170,7 @@ public partial class TournamentsView : UserControl
 
     private void ClipStanding_Click(object sender, MouseButtonEventArgs e)
     {
-        if (Item<ClipStandingVM>(sender) is { } s) _vm?.Play(s.Clip);
+        if (Item<ClipStandingVM>(sender) is { } s && !(s.Clip is { } c && ClipActions.QueueClick(c))) _vm?.Play(s.Clip);
     }
 
     private void ClipStanding_Menu(object sender, MouseButtonEventArgs e)
@@ -192,8 +193,10 @@ public partial class TournamentsView : UserControl
         Menus.Show(fe,
         [
             clip is null ? null : Menus.Item("Play", Glyph.Play, () => vm.Play(clip)),
+            .. (clip is null ? [] : ClipActions.QueueItems([clip])),
             Menus.Item("Open the catalog", Glyph.Library, () => vm.OpenCatalog(catalogId)),
-            clip is null ? null : Menus.Item(clip.ShotCount > 0 ? $"Screenshots ({clip.ShotCount})…" : "Screenshots…", Glyph.Camera, () => _ = ClipShots.ShowAsync(clip, null)),
+            Menus.Sep(),
+            .. (clip is null ? [] : ClipActions.EditItems(clip)),
         ]);
     }
 

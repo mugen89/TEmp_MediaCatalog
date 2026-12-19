@@ -16,6 +16,13 @@ public sealed class ImageMove
 }
 
 /// <summary>A catalog's About as stored: its description, piece values (JSON map), own pieces (JSON list) and set.</summary>
+/// <summary>A tag and how many catalogs and clips carry it.</summary>
+public sealed class TagUse
+{
+    public string Name { get; set; } = "";
+    public int Count { get; set; }
+}
+
 public sealed record AboutState
 {
     public long Id { get; init; }
@@ -273,6 +280,25 @@ public sealed class CatalogRepo(Db db, AppPaths paths, AssetVault vault)
     {
         using var c = db.Open();
         return c.Query<string>("SELECT t.name FROM catalog_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.catalog_id=@catalogId ORDER BY t.name", new { catalogId }).ToList();
+    }
+
+    /// <summary>
+    /// Every tag the profile uses, catalog and clip tags together (one spelling for each, case aside), the most used
+    /// first: the tag editors suggest them.
+    /// </summary>
+    public List<TagUse> TagUse(long profileId)
+    {
+        using var c = db.Open();
+        return c.Query<TagUse>("""
+            SELECT name, SUM(n) AS count FROM (
+              SELECT t.name AS name, COUNT(*) AS n FROM catalog_tags ct JOIN tags t ON t.id = ct.tag_id JOIN catalogs k ON k.id = ct.catalog_id
+               WHERE k.profile_id = @profileId GROUP BY t.name
+              UNION ALL
+              SELECT j.value AS name, COUNT(*) AS n FROM items i JOIN catalogs k ON k.id = i.catalog_id,
+                     json_each(CASE WHEN json_valid(i.tags) THEN i.tags ELSE '[]' END) j
+               WHERE k.profile_id = @profileId AND j.type = 'text' AND trim(j.value) <> '' GROUP BY j.value)
+            GROUP BY name COLLATE NOCASE ORDER BY count DESC, name COLLATE NOCASE
+            """, new { profileId }).ToList();
     }
 
     public void SetTags(long catalogId, IEnumerable<string> tags) => db.Tx((c, t) =>
