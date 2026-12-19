@@ -797,7 +797,7 @@ public partial class PlayerWindow : Window
                 var jpeg = outMs.ToArray();
                 await Task.Run(() => App.Lib.Clips.AddScreenshot(clip.Id, jpeg, t));
                 ClipActions.Refresh(clip, _owner); // its count, on the page it came from too
-                if (ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
+                if (ReferenceEquals(Shots.Item, clip)) _ = Shots.ReloadAsync();
                 Toast(whole ? "Screenshot saved" : $"Screenshot saved ({r.Width} × {r.Height})");
             }
             catch (Exception e)
@@ -924,7 +924,7 @@ public partial class PlayerWindow : Window
         finally { _painting = false; }
         if (!show) return;
         if (tab == "queue") FillQueue(scroll);
-        else Shots.Clip = Current;
+        else Shots.Item = Current;
     }
 
     private void FillQueue(bool scroll)

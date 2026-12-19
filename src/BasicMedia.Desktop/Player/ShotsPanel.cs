@@ -45,7 +45,7 @@ public sealed class ShotsPanel : Grid
     }
 
     /// <summary>The clip whose screenshots show (null: none).</summary>
-    public ClipVM? Clip
+    public ClipVM? Item
     {
         get => _clip;
         set

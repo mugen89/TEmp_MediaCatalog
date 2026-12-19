@@ -466,7 +466,7 @@ public partial class GridWindow : Window
     {
         for (var k = 0; k < _tiles.Length; k++)
             if (_tiles[k] == c) Post(new { type = "state", i = k, state = new { title = c.Title, rating = c.Rating, fav = c.Favorite, watched = c.Watched } });
-        if (_shotsFor >= 0 && ReferenceEquals(Shots.Clip, c)) PanelHint.Text = c.Title;
+        if (_shotsFor >= 0 && ReferenceEquals(Shots.Item, c)) PanelHint.Text = c.Title;
     }
 
     private void OpenInPlayer(ClipVM clip, double t)
@@ -530,7 +530,7 @@ public partial class GridWindow : Window
         {
             await Task.Run(() => App.Lib.Clips.AddScreenshot(clip.Id, jpeg, t));
             ClipActions.Refresh(clip, _owner); // its count (and a first screenshot may be its picture now)
-            if (_shotsFor >= 0 && ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
+            if (_shotsFor >= 0 && ReferenceEquals(Shots.Item, clip)) _ = Shots.ReloadAsync();
             Toast("Screenshot saved");
             return true;
         }
@@ -575,8 +575,8 @@ public partial class GridWindow : Window
         _shotsFor = slot;
         PanelTitle.Text = $"Tile {slot + 1}: screenshots";
         PanelHint.Text = clip.Title;
-        if (ReferenceEquals(Shots.Clip, clip)) _ = Shots.ReloadAsync();
-        else Shots.Clip = clip;
+        if (ReferenceEquals(Shots.Item, clip)) _ = Shots.ReloadAsync();
+        else Shots.Item = clip;
         Panel.Visibility = Visibility.Visible;
         ClipsBtn.IsChecked = false;
     }
@@ -586,7 +586,7 @@ public partial class GridWindow : Window
         if (!on)
         {
             _shotsFor = -1;
-            Shots.Clip = null;
+            Shots.Item = null;
         }
         Shots.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         PanelSearch.Visibility = PanelList.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
@@ -610,7 +610,7 @@ public partial class GridWindow : Window
         {
             // the tile got another clip: its screenshots, or the panel goes when the tile is empty
             if (_shotsFor >= _tiles.Length || _tiles[_shotsFor] is not { } shown) { ClosePanel(); return; }
-            Shots.Clip = shown;
+            Shots.Item = shown;
             PanelHint.Text = shown.Title;
             return;
         }
